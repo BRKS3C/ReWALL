@@ -1,0 +1,108 @@
+# tests/ — Pruebas de ReWALL
+
+Toda función nueva o modificación se testea aquí **antes** de fusionarse con `main`, la
+aplicación oficial. La política completa está en `CLAUDE.md`, en "Regla de oro"; los
+principios de seguridad que estos tests deben respetar, en "Seguridad".
+
+## Estructura
+
+| Carpeta | Qué contiene | Cómo se ejecuta |
+| --- | --- | --- |
+| `integration/` | Tests que combinan varios módulos **sin tocar WFP real**: motor de diagnóstico con fixtures, traducción de rutas NT, protocolo del named pipe | `cargo test --workspace` |
+| `admin/` | Tests que **necesitan administrador**: crear y borrar objetos WFP reales, leer el estado real, instalar el servicio | aparte, en consola elevada (ver abajo) |
+| `fixtures/` | Estados de WFP (`netsh wfp show state` / `show filters`) y eventos de descarte, **anonimizados**. Su origen se anota en `fixtures/README.md` | los usan los tests de arriba |
+| `golden/` | Salidas esperadas (por ejemplo, la explicación que da el motor de diagnóstico para un evento) | los usan los tests de arriba |
+| `reports/` | Un informe por cada ejecución de tests previa a una fusión, a partir de `reports/_PLANTILLA.md` | se escriben a mano o con un script |
+
+Los **tests unitarios** no van aquí. En Rust viven junto al código que prueban, en un módulo
+`#[cfg(test)] mod tests` dentro del mismo archivo, y nunca necesitan administrador.
+
+Cuando exista el workspace de Cargo, esta carpeta se compilará como un crate miembro (nombre
+provisional `rewall-tests`), para que `cargo test --workspace` ejecute `integration/` junto a
+todo lo demás.
+
+## Tests que necesitan administrador
+
+Crear, borrar o leer objetos de la WFP real exige permisos de administrador. Esos tests se
+separan para que `cargo test --workspace` funcione siempre en una consola normal y sin efectos
+sobre la red del PC.
+
+### Cómo se separan
+
+1. Viven en `admin/`, que se compila como un test aparte con `required-features =
+   ["admin-tests"]`. Sin esa *feature* ni siquiera se compilan, así que `cargo test
+   --workspace` no los ejecuta.
+2. Cada test empieza llamando a un ayudante `require_admin()`, que comprueba que el token del
+   proceso está elevado. Si no lo está, el test **falla** con un mensaje claro ("ejecuta los
+   tests de administrador desde una consola elevada"). Nunca se salta en silencio ni da un
+   falso verde.
+3. No se usa `#[ignore]` para separarlos: en este proyecto `#[ignore]` solo se usa con la
+   aprobación del usuario (ver "Regla de oro").
+4. El motor de diagnóstico **no** necesita administrador para testearse: trabaja con fixtures
+   de `fixtures/`. Solo la capa que lee o escribe la WFP real se prueba en `admin/`.
+
+### Cómo se ejecutan
+
+Desde una consola de PowerShell **abierta como administrador**, en la raíz del repositorio:
+
+```powershell
+cargo test -p rewall-tests --features admin-tests -- --test-threads=1
+```
+
+`--test-threads=1` es obligatorio: todos los tests comparten el mismo motor WFP y en paralelo
+podrían interferir entre sí.
+
+Claude Code no se ejecuta elevado. Para lanzarlos, abre una consola elevada (el usuario acepta
+el aviso de UAC), espera a que termine y lee el log:
+
+```powershell
+$repo = (Get-Location).Path
+$cmd  = "cd /d `"$repo`" && cargo test -p rewall-tests --features admin-tests -- --test-threads=1 > target\admin-tests.log 2>&1"
+$p = Start-Process cmd -Verb RunAs -Wait -PassThru -ArgumentList '/c', $cmd
+"exit code: $($p.ExitCode)"
+Get-Content target\admin-tests.log -Tail 40
+```
+
+Esta receta **todavía no está comprobada** (aún no hay código). Cuando funcione, se pasa a
+`SKILLS.md` con los ajustes que hagan falta. El nombre del crate (`rewall-tests`) es
+provisional y se fija en el plan.
+
+## Los tests que crean filtros usan sesiones WFP dinámicas
+
+Un test que falla a medias no puede dejar filtros en el sistema: es exactamente el problema que
+dejaron simplewall y amwall. Por eso, **todo test que cree objetos WFP**:
+
+1. **Abre el motor con una sesión dinámica**: `FwpmEngineOpen0` con un `FWPM_SESSION0` cuyo
+   campo `flags` incluye `FWPM_SESSION_FLAG_DYNAMIC`. Windows borra todos los objetos creados
+   en esa sesión cuando se cierra el handle **o cuando el proceso muere** (pánico, Ctrl+C,
+   cierre de la consola).
+2. **Nunca crea objetos persistentes ni de arranque** (`FWPM_FILTER_FLAG_PERSISTENT`,
+   `FWPM_PROVIDER_FLAG_PERSISTENT`, `FWPM_FILTER_FLAG_BOOTTIME` y equivalentes).
+3. **Usa el proveedor y la subcapa de los tests**, con los GUID de `CLAUDE.md` ("Seguridad"),
+   distintos de los de ReWALL. Así un test nunca puede tocar una instalación real.
+4. **Limita sus filtros**: a un ejecutable de prueba compilado para ese fin o a direcciones
+   reservadas para documentación (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`). Nunca
+   bloquea todo el tráfico: el PC, y Claude Code con él, se quedaría sin red mientras dura el
+   test.
+5. **No toca filtros ajenos**. Los casos de "desactivar o borrar una regla ajena" se prueban
+   contra objetos que el propio test ha creado, en su sesión dinámica, con otro proveedor de
+   prueba.
+
+Al acabar una ejecución de `admin/`, se comprueba que no quedan restos: en una carpeta
+temporal (no en el repositorio), `netsh wfp show filters` y buscar el GUID del proveedor de los
+tests. Debe haber **cero** coincidencias. El resultado se anota en el informe.
+
+## Convenciones
+
+- **Nombres de los tests**: describen el comportamiento, en español.
+  Ejemplo: `filtro_de_proveedor_desinstalado_se_marca_como_huerfano`.
+- **Fixtures**: `fixtures/<tipo>/<origen>/<archivo>`.
+  Ejemplo: `fixtures/wfp/2026-12-18-amwall/filters.xml`. Se guardan tal cual (sin
+  conversión de finales de línea, ver `.gitattributes`), solo con lo necesario y
+  **anonimizados**: rutas de usuario, SID y nombre del equipo sustituidos por valores
+  inventados y fijos. Origen y anonimización se anotan en `fixtures/README.md`.
+- **Golden**: misma ruta que el fixture del que salen, con la extensión de la salida.
+  Ejemplo: `golden/wfp/2026-12-18-amwall/helium-sin-red.json`.
+- **Informes**: `reports/AAAA-MM-DD-<rama>.md`, a partir de `reports/_PLANTILLA.md`.
+- **Bugs**: cada bug arreglado deja un test que lo reproduce, con el nombre
+  `regresion_<descripción>`.

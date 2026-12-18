@@ -3,14 +3,27 @@
 Instrucciones para Claude Code en este repositorio. Claude Code carga este archivo
 automáticamente al empezar cada sesión, también después de un `/clear`.
 
-**ReWALL** es un cortafuegos de aplicaciones para Windows 10 y 11 escrito completamente en
-Rust. Su función propia es explicar por qué un programa no tiene internet (aunque lo bloquee
-una regla ajena) y ofrecer darle acceso. La especificación de partida está en
-`prompts/especificacion.md`.
+## Qué es este proyecto
 
-> Este archivo es provisional. El prompt 01 lo amplía con el resto de reglas del proyecto;
-> las secciones "Memoria", "Documentos", "Al empezar…", "Al terminar…" y "Prompts por
-> partes" deben conservarse.
+**ReWALL** es un cortafuegos de aplicaciones para **Windows 10 22H2 y Windows 11** (versión
+actual), escrito **completamente en Rust** para que sea rápido y consuma poco. Como simplewall,
+permite o bloquea internet a cada programa usando la **Windows Filtering Platform (WFP)**.
+
+Su función propia, y su razón de ser, es responder a **"¿por qué este programa no tiene
+internet?"**. Cuando un programa se queda sin red, ReWALL avisa y dice:
+
+1. **Qué programa es**: nombre, ejecutable, ruta y editor o firma digital.
+2. **Qué lo bloquea**, aunque no sea una regla de ReWALL: Firewall de Windows, filtros
+   persistentes que dejó otro cortafuegos al desinstalarse (simplewall, amwall…), una VPN o un
+   antivirus. Da el nombre del filtro, el de su proveedor y si ese proveedor sigue instalado.
+3. **Ofrece darle acceso, y lo consigue de verdad**. Si una regla propia no basta para ganar a
+   la ajena, ofrece desactivar o borrar la ajena, con confirmación y copia previa de WFP.
+
+Arquitectura propuesta (se valida en el plan): un servicio de Windows que gestiona WFP, una app
+de bandeja por usuario que habla con él por named pipe y un motor de diagnóstico independiente
+y testeable. La prueba de aceptación es el incidente real del 2026-12-18 (ver `MEMORY.md`).
+La especificación completa está en `prompts/especificacion.md`; los requisitos, fases y
+decisiones, en `PLANS.md`.
 
 ## Memoria del proyecto (se carga sola)
 
@@ -25,16 +38,10 @@ una regla ajena) y ofrecer darle acceso. La especificación de partida está en
 | `PROGRESS.md` | Diario: qué se hizo, en qué estado quedó y cuál es el siguiente paso | **Al final de cada sesión o prompt** |
 | `PLANS.md` | Requisitos, especificaciones, arquitectura, fases y decisiones | Cuando se decide algo o cambia el alcance |
 | `SKILLS.md` | Recetario: comandos, técnicas y lecciones aprendidas y **comprobadas** | Cuando se aprende cómo hacer algo |
+| `tests/README.md` | Política y estructura de los tests, incluidos los de administrador | Cuando cambia la forma de testear |
 | `prompts/README.md` | Índice de los prompts por partes y su estado | Al crear un prompt o al terminarlo |
 
 `SKILLS.md` es documentación del proyecto. No tiene relación con las "skills" de Claude Code.
-
-## Al terminar cada sesión o prompt
-
-1. Actualizar `PROGRESS.md`: "Estado actual" y una entrada nueva arriba del historial.
-2. Recetas nuevas, a `SKILLS.md`; cambios de plan, a `PLANS.md`; preferencias o decisiones
-   duraderas del usuario, a `MEMORY.md`.
-3. Hacer commit y push a GitHub. Nada debe quedarse solo en local.
 
 ## Al empezar cada sesión (leyendo lo mínimo)
 
@@ -71,3 +78,142 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    Terminado cuando: …
    Al acabar: regla 4 de "Prompts por partes" (CLAUDE.md). Siguiente: prompts/…
    ```
+
+## Al terminar cada sesión o prompt
+
+1. Actualizar `PROGRESS.md`: "Estado actual" y una entrada nueva arriba del historial, con la
+   fecha, lo que se hizo, el estado de los tests y el siguiente paso.
+2. Recetas nuevas, a `SKILLS.md`; cambios de plan, a `PLANS.md`; preferencias o decisiones
+   duraderas del usuario, a `MEMORY.md`.
+3. Hacer commit y push a GitHub. Nada debe quedarse solo en local.
+
+## Regla de oro: nada llega a `main` sin tests
+
+`main` es la aplicación "oficial". Todo lo que entra ahí ha pasado sus tests.
+
+1. Cada función nueva o modificación se desarrolla en su propia rama: `feat/<nombre>`,
+   `fix/<nombre>` o `refactor/<nombre>`.
+2. La función se entrega con sus tests: unitarios junto al código y, si combina módulos o toca
+   WFP, tests en `tests/` (ver `tests/README.md`).
+3. Antes de fusionar con `main` deben pasar todas estas comprobaciones:
+   - `cargo fmt --all -- --check`
+   - `cargo clippy --workspace --all-targets -- -D warnings`
+   - `cargo test --workspace`
+   - **tests de administrador**, si el cambio toca WFP, el servicio o el named pipe. Se
+     ejecutan aparte, desde una consola elevada (ver `tests/README.md`).
+4. El resultado se registra en `tests/reports/` con la plantilla `tests/reports/_PLANTILLA.md`.
+5. Si algo falla, no se fusiona. Nunca se borra, se ignora (`#[ignore]`) ni se debilita un
+   test para que pase sin que el usuario lo apruebe explícitamente.
+6. Para arreglar un bug, primero se escribe un test que lo reproduzca y después el arreglo.
+7. Los cambios **solo de documentación** (sin código ni configuración de compilación) pueden
+   ir directos a `main`, porque no hay nada que testear.
+
+## Seguridad: no dejar sin red, no dejar basura, no abrir agujeros
+
+Un cortafuegos que falla puede dejar el PC sin red o abierto. Estos principios no se relajan
+sin la aprobación explícita del usuario.
+
+- **Identidad propia y fija**. Todo objeto WFP de ReWALL cuelga de este proveedor y esta
+  subcapa. No se cambian nunca: de ellos depende poder borrarlo todo.
+
+  | Objeto | GUID |
+  | --- | --- |
+  | Proveedor de ReWALL | `f8e9033f-19be-4a90-8429-34183a59d599` |
+  | Subcapa de ReWALL | `352516a2-27b9-4e09-9d28-1d51f897830e` |
+  | Proveedor de los tests | `3d4d005d-b15a-424e-adae-662b52d73c33` |
+  | Subcapa de los tests | `eb208613-0b6b-4415-b97c-e7deb022a719` |
+
+  Los tests usan sus propios GUID para que nunca puedan tocar una instalación real de ReWALL.
+  El peso de la subcapa se decide en el plan, tras la investigación de WFP.
+- **Salida limpia**. Desinstalar ReWALL, o ejecutar `rewall remove-all`, borra todo lo suyo
+  (filtros, subcapa y proveedor) sin más preguntas: justo lo contrario de lo que hicieron
+  simplewall y amwall. Habrá también un **comando de emergencia** que funcione aunque ReWALL no
+  arranque; se define en el plan y se documenta aquí y en `SKILLS.md`.
+- **Lo ajeno no se toca sin permiso**. Nunca se borra ni se desactiva un filtro de otro
+  proveedor sin una confirmación explícita del usuario y sin guardar antes `netsh wfp show
+  state` y `netsh wfp show filters` en una carpeta con fecha. Esto vale para ReWALL y también
+  para Claude mientras desarrolla.
+- **Lo imprescindible siempre pasa**: loopback, DHCP y el DNS del sistema se permiten siempre,
+  salvo que el usuario diga lo contrario.
+- **Solo el usuario desbloquea**. Las peticiones de "permitir" solo se aceptan desde la
+  interfaz del usuario: named pipe con ACL y verificación del proceso cliente. Ningún programa
+  puede pedirle al servicio que lo desbloquee.
+- **Los tests no dejan restos**. Los que crean filtros usan **sesiones WFP dinámicas**
+  (`FWPM_SESSION_FLAG_DYNAMIC`): si el test o el programa se caen, Windows borra esos objetos.
+  Sus filtros se limitan a un ejecutable de prueba o a direcciones de documentación
+  (`192.0.2.0/24`), nunca a todo el tráfico. Detalles en `tests/README.md`.
+- **Privacidad**: nada sale del PC. Sin telemetría, sin cuenta y sin conexiones propias de
+  ReWALL salvo que el usuario las pida.
+
+## Convenciones
+
+- **Idioma**: documentación, mensajes de commit y comentarios en español. Los identificadores
+  de código (funciones, tipos, crates) van en inglés.
+- **Commits**: `tipo(ámbito): descripción`, con tipo `feat`, `fix`, `test`, `docs`,
+  `refactor`, `chore` o `ci`. Ejemplo: `feat(diag): explicar filtros de proveedores ausentes`.
+- **`unsafe`**: las llamadas a la API de Windows se encierran en un módulo o crate envoltorio,
+  y el resto del código es Rust seguro. Cada bloque `unsafe` lleva un comentario `// SAFETY:`
+  que explica por qué es correcto. Los handles y la memoria de WFP se liberan con `Drop`
+  (`FwpmEngineClose0`, `FwpmFreeMemory0`), nunca a mano.
+- **Sin pánicos en el servicio**: fuera de los tests no se usa `unwrap()` ni `expect()` en
+  código que pueda fallar en producción; los errores se propagan con contexto.
+- **Scripts de PowerShell**: solo caracteres ASCII (PowerShell 5.1 lee los `.ps1` sin BOM
+  como ANSI).
+- **Datos personales**: el estado real de WFP contiene rutas de usuario, SID y el nombre del
+  equipo. Nunca se sube sin anonimizar. Los fixtures se anonimizan y su origen se anota en
+  `tests/fixtures/README.md`.
+- **Secretos**: nunca se suben certificados de firma (`*.pfx`, `*.p12`), claves, `.env` ni
+  credenciales. `.gitignore` ya los excluye.
+- **Licencias**: si se porta código o lógica sustancial de un proyecto de terceros (por
+  ejemplo, de simplewall), se conserva su aviso de copyright en `THIRD_PARTY_NOTICES.md` (se
+  creará cuando haga falta).
+
+## Herramientas de Claude en este proyecto
+
+- **graphify** (skill `/graphify`): **para ahorrar tokens**. Cuando el código crezca,
+  construir el grafo con `/graphify` y, si existe `graphify-out/`, consultarlo
+  (`/graphify query "…"`) antes de leer archivos a mano. Tras cambios grandes, actualizarlo
+  con `/graphify . --update`. `graphify-out/` se puede regenerar, así que no se sube.
+- **Navegador**: usar el MCP **`helium`** (navegador Helium), no Chrome, para cualquier tarea
+  web: documentación de Microsoft, pruebas o capturas.
+
+## Estructura del repositorio
+
+```
+ReWALL/
+├── CLAUDE.md  MEMORY.md  PROGRESS.md  PLANS.md  SKILLS.md
+├── .gitignore  .gitattributes
+├── prompts/               Especificación y prompts por partes (ver prompts/README.md)
+└── tests/                 Tests y material de pruebas (ver tests/README.md)
+    ├── integration/       Tests de integración sin permisos especiales
+    ├── admin/             Tests que necesitan administrador (WFP real, servicio)
+    ├── fixtures/          Estados de WFP y eventos de ejemplo, anonimizados
+    ├── golden/            Salidas esperadas para comparar
+    └── reports/           Informe de cada ejecución de tests antes de fusionar
+```
+
+El workspace de Cargo se añadirá cuando el plan fije la arquitectura y el framework de
+interfaz (ver `PLANS.md`).
+
+## Entorno
+
+- **Equipo**: Windows 11 Pro, Ryzen 5 5600 y 32 GB de RAM.
+- **Herramientas**: Rust 1.100.1 (stable, MSVC), Visual Studio 2022 Build Tools (MSVC 14.44),
+  git y gh (cuenta `BRKS3C`). Shells: PowerShell 5.1 y Git Bash.
+- **Trampas conocidas** (detalle en el `SKILLS.md` de ProDOCS):
+  - PowerShell 5.1 lee los `.ps1` sin BOM como ANSI: scripts solo en ASCII.
+  - En P/Invoke, PowerShell convierte `$null` en `""`: hay que pasar `IntPtr`.
+  - Git Bash convierte `/c` en `C:/`: usar PowerShell o `MSYS_NO_PATHCONV=1`.
+  - Los XML de `netsh wfp` traen basura al final y hay que recortarlos.
+  - `netsh wfp show filters` y `show state` escriben `filters.xml` y `wfpstate.xml` en la
+    carpeta actual: no ejecutarlos en la raíz del repositorio (`.gitignore` los excluye por si
+    acaso).
+- **Sin cortafuegos activo**: el Firewall de Windows está desactivado por decisión del
+  usuario, y simplewall y los restos de amwall ya se eliminaron. No hay que activarlo.
+- **Fixture real**: `%LOCALAPPDATA%\wfp-backup-2026-12-18` guarda el estado de WFP de antes de
+  la limpieza (`filters.xml` y `state.xml`, con amwall instalado). Se copia a
+  `tests/fixtures/` solo lo necesario y anonimizado.
+- **Administrador**: Claude Code no se ejecuta elevado. Lo que necesite administrador se lanza
+  en una consola elevada (el usuario acepta el aviso de UAC) y deja la salida en un archivo que
+  Claude lee después (ver `tests/README.md`).
+- **GitHub**: repositorio **privado** `BRKS3C/ReWALL`, rama `main`, remoto `origin`.

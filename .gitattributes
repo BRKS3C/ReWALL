@@ -1,0 +1,24 @@
+# Finales de línea LF en el repositorio y en la copia de trabajo, aunque core.autocrlf=true.
+* text=auto eol=lf
+
+# Archivos de Windows que necesitan CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Fixtures: se guardan byte a byte, sin conversión de finales de línea ni diff de texto
+# (los XML de netsh pueden venir en UTF-16, con CRLF y con basura al final).
+tests/fixtures/** -text
+# Excepto su README, que es documentación normal.
+tests/fixtures/README.md text eol=lf
+
+# Binarios.
+*.png binary
+*.ico binary
+*.jpg binary
+*.gif binary
+*.exe binary
+*.dll binary
+*.sys binary
+*.cab binary
+*.etl binary
+*.zip binary

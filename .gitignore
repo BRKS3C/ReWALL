@@ -1,0 +1,40 @@
+# --- Rust / Cargo ---
+# Cargo.lock SÍ se sube: ReWALL es una aplicación, no una biblioteca.
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# --- Secretos (nunca se suben) ---
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.snk
+credentials*.json
+secrets*.json
+.claude/settings.local.json
+
+# --- Volcados de WFP generados en local ---
+# netsh escribe estos archivos en la carpeta actual y contienen rutas de usuario, SID y el
+# nombre del equipo. Solo se ignoran en la raíz: los fixtures anonimizados de
+# tests/fixtures/ sí se suben.
+/filters.xml
+/wfpstate.xml
+/netevents.xml
+/wfpdiag.cab
+*.etl
+
+# --- graphify (se regenera con /graphify) ---
+graphify-out/
+
+# --- Editores y sistema ---
+.vs/
+.vscode/
+.idea/
+*.swp
+*.log
+Thumbs.db
+desktop.ini

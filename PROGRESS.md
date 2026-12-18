@@ -6,12 +6,39 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 0. Preparación.
-- **Último hito**: repositorio privado creado, con la especificación de partida, los prompts
-  por partes (01–03) y los documentos base (`CLAUDE.md`, `MEMORY.md`, `PROGRESS.md`,
-  `PLANS.md` y `SKILLS.md`).
-- **Siguiente paso**: `prompts/01-base-del-proyecto.md`.
+- **Último hito**: prompt 01 terminado. `CLAUDE.md` completo (qué es ReWALL, regla de oro,
+  seguridad con los GUID fijos, convenciones y entorno), carpeta `tests/` con su política y
+  `.gitignore` y `.gitattributes`. Todavía no hay código.
+- **Siguiente paso**: `prompts/02-investigacion-wfp.md`.
 
 ## Historial
+
+### 2026-12-18 — Prompt 01: base del proyecto
+
+**Hecho**
+- `CLAUDE.md` ampliado con el mismo esquema que ProDOCS: resumen de la especificación, regla
+  de oro, principios de seguridad, convenciones, herramientas, estructura y entorno. Se
+  conservan las secciones de memoria, documentos, inicio y fin de sesión y prompts por partes.
+- **GUID fijos generados** y documentados en `CLAUDE.md` ("Seguridad"): proveedor y subcapa
+  de ReWALL, y proveedor y subcapa propios de los tests, para que un test nunca toque una
+  instalación real.
+- Regla nueva en la regla de oro: los cambios solo de documentación pueden ir directos a
+  `main`.
+- `tests/` con `integration/`, `admin/`, `fixtures/` (con `README.md` para anotar el origen),
+  `golden/` y `reports/_PLANTILLA.md`. `tests/README.md` explica cómo se separan los tests de
+  administrador (*feature* `admin-tests`, `require_admin()` que falla si no hay elevación) y
+  cómo se ejecutan, y que los que crean filtros usan sesiones WFP dinámicas con filtros
+  acotados.
+- `.gitignore` (Rust, secretos, volcados de `netsh wfp` en la raíz, `graphify-out/`) y
+  `.gitattributes` (LF; fixtures con `-text`; `.bat`/`.cmd` con CRLF).
+
+**Pendiente de comprobar**: la receta para lanzar los tests de administrador desde Claude Code
+(`Start-Process -Verb RunAs`, en `tests/README.md`). Se comprobará con los primeros tests y
+entonces pasará a `SKILLS.md`.
+
+**Tests**: no aplica (todavía no hay código).
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-18 — Creación del proyecto (desde una sesión de ProDOCS)
 

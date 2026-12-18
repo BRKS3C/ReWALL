@@ -9,7 +9,7 @@ el siguiente.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 01 | [Base del proyecto: documentación, tests y repositorio](01-base-del-proyecto.md) | pendiente |
+| 01 | [Base del proyecto: documentación, tests y repositorio](01-base-del-proyecto.md) | hecho (2026-12-18) |
 | 02 | [Investigación de WFP y prueba de concepto de solo lectura](02-investigacion-wfp.md) | pendiente |
 | 03 | [Plan del proyecto y prompts de la fase 1](03-plan.md) | pendiente |
 
