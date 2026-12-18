@@ -130,6 +130,8 @@ se hace**, no solo al final de la sesión.
    - `cargo test --workspace`
    - **tests de administrador**, si el cambio toca WFP, el servicio o el named pipe. Se
      ejecutan aparte, con la tarea de administrador (ver `tests/README.md`).
+   - **revisión de seguridad**, si el cambio la pide (ver "Revisión de seguridad de cada
+     cambio").
 4. El resultado se registra en `tests/reports/` con la plantilla `tests/reports/_PLANTILLA.md`.
 5. Si algo falla, no se fusiona. Nunca se borra, se ignora (`#[ignore]`) ni se debilita un
    test para que pase sin que el usuario lo apruebe explícitamente.
@@ -173,6 +175,32 @@ sin la aprobación explícita del usuario.
   (`192.0.2.0/24`), nunca a todo el tráfico. Detalles en `tests/README.md`.
 - **Privacidad**: nada sale del PC. Sin telemetría, sin cuenta y sin conexiones propias de
   ReWALL salvo que el usuario las pida.
+
+### Revisión de seguridad de cada cambio
+
+Decisión del usuario (2026-12-18): **cada vez que se cambia el proyecto, si el cambio lo pide,
+se buscan vulnerabilidades** antes de darlo por bueno. Claude decide si hace falta con esta
+guía, y el resultado va al informe de `tests/reports/` (filas "`cargo audit`" y "Revisión de
+seguridad" de la plantilla).
+
+- **No hace falta** en cambios solo de documentación ni en los que no tocan código,
+  dependencias ni scripts.
+- **`cargo audit`** (avisos de RustSec sobre las dependencias) siempre que cambie
+  `Cargo.lock`: dependencia nueva, actualizada o quitada. Receta en `SKILLS.md`.
+- **Revisión del cambio** (el diff de la rama, con la skill `/security-review` de Claude Code
+  y esta lista) si toca alguno de estos puntos:
+  - `unsafe` o `rewall-sys`: `// SAFETY:` correcto, tamaños y punteros de la API comprobados,
+    memoria y handles liberados con `Drop`.
+  - Datos que llegan de fuera: XML de netsh, eventos de WFP, mensajes del named pipe,
+    registro, rutas y nombres de archivo. Que un dato malformado o enorme no provoque un
+    pánico, un consumo sin límite ni una ruta o un comando construidos con él.
+  - El servicio, el named pipe y su ACL, la verificación del proceso cliente o cualquier cosa
+    que decida quién puede permitir tráfico.
+  - Escribir o borrar objetos de WFP, sobre todo ajenos.
+  - Scripts que se ejecutan como administrador (`\Claude\AdminRunner`, `tests\admin\`).
+  - Secretos o datos personales que pudieran acabar en el repositorio.
+- **Si se encuentra algo**, es un bug: test que lo reproduzca, arreglo y nueva revisión. No se
+  fusiona hasta que esté resuelto, salvo que el usuario lo acepte de forma explícita.
 
 ## Convenciones
 

@@ -28,6 +28,10 @@ se borra.
   segundo plano; aquí y en ProDOCS. (2026-12-18)
 - Tiene otro proyecto Rust, **ProDOCS** (`..\ProDOCS`), con la misma organización.
   (2026-12-18)
+- **Tras cada cambio, si hace falta, pruebas de vulnerabilidades** (`cargo audit` y revisión
+  del cambio). Regla en `CLAUDE.md`, "Revisión de seguridad de cada cambio". (2026-12-18)
+- **La interfaz de ReWALL tiene que verse lo más moderna posible**, que no quede fea.
+  Requisito R39 en `PLANS.md`. (2026-12-18)
 
 ## Origen y decisiones
 

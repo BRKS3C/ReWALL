@@ -72,6 +72,7 @@ versión 1) y **Deseable** (después). La fase es la de "Fases", más abajo.
 | R30 | Solo el usuario desbloquea: named pipe con ACL y verificación del proceso cliente | Imprescindible | 2 |
 | R31 | Los tests no dejan restos: sesiones dinámicas, GUID de test, `192.0.2.0/24` | Imprescindible | todas |
 | R32 | Privacidad: nada sale del PC | Imprescindible | todas |
+| R40 | Revisión de seguridad de cada cambio que la pida: `cargo audit` si cambia `Cargo.lock` y revisión del diff si toca `unsafe`, datos de fuera, el servicio o el pipe, WFP o scripts de administrador (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Petición del usuario | Imprescindible | todas |
 
 ### No funcionales
 
@@ -83,6 +84,7 @@ versión 1) y **Deseable** (después). La fase es la de "Fases", más abajo.
 | R36 | Sin pánicos en el servicio; `unsafe` encerrado en un crate y con `// SAFETY:` | Imprescindible | todas |
 | R37 | Instalador y desinstalador que lo dejan todo limpio | Importante | 5 |
 | R38 | Ejecutables firmados | Deseable | 5 |
+| R39 | **Interfaz lo más moderna posible**, que no quede fea (petición del usuario): aspecto de Windows 11 (Fluent), modo claro y oscuro según el sistema, esquinas redondeadas, fondo Mica donde exista, tipografía Segoe UI Variable, iconos actuales y animaciones suaves. En Windows 10 22H2, lo más parecido que se pueda, sin romperse. Cuenta para la bandeja, los avisos y la ventana | Imprescindible | 2 y 5 |
 
 ## Especificación del diagnóstico
 
@@ -285,6 +287,10 @@ En la fase 1 la CLI lee WFP ella misma y necesita una consola de administrador (
   "Ver por qué" (los botones de acción llegan con las fases 3 y 4).
 - La ventana completa (reglas, registro, "por qué") se abre bajo demanda; el framework se
   elige con un prototipo (D1).
+- **Aspecto (R39)**: lo más moderno posible. Los avisos *toast* ya tienen el aspecto del
+  sistema; el menú de la bandeja y la ventana deben seguir el estilo de Windows 11 (Fluent,
+  modo claro y oscuro, Mica ⚠️ solo en Windows 11) y no parecer una aplicación Win32 antigua.
+  Antes de dar por buena una pantalla, se mira en los dos modos y en Windows 10 y 11.
 
 ### Reglas en WFP (fase 3)
 
@@ -314,7 +320,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 
 | # | Decisión | Recomendación | Se cierra |
 | --- | --- | --- | --- |
-| D1 | Framework de la ventana: Win32 nativo (`windows`), egui o Slint | Se elige con un prototipo que mida RAM y arranque. Ya decidido: bandeja y avisos en Win32 nativo y la ventana en un proceso aparte, bajo demanda | Inicio de la fase 2 |
+| D1 | Framework de la ventana: Win32 nativo (`windows`), egui o Slint | Se elige con un prototipo que mida RAM, arranque **y aspecto**: tiene que verse moderno (R39), con capturas en modo claro y oscuro para que el usuario elija. Los controles comunes de Win32 se ven anticuados sin mucho trabajo propio ⚠️; Slint trae un estilo `fluent` ⚠️. Ya decidido: bandeja y avisos en Win32 nativo y la ventana en un proceso aparte, bajo demanda | Inicio de la fase 2 |
 | D2 | Instalador: MSI con WiX, Inno Setup o `rewall install` propio | MSI con WiX: instala el servicio de forma estándar y la desinstalación ejecuta `rewall remove-all` | Fase 5 |
 | D3 | Firma de los ejecutables: certificado comercial, firma en la nube de Microsoft o sin firma (SmartScreen avisará) | Depende de D8 | Fase 5 |
 | D4 | Peso de la subcapa de ReWALL | **Aprobada**: `0xFFFF`, por encima de todo lo visto (Windows llega a `0xC000`; amwall usaba `0xFFFE`). Si otro usa también `0xFFFF`, el orden no está definido: el diagnóstico lo detectará y lo dirá | Fase 3, tras el test de arbitraje |
@@ -343,6 +349,8 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-18 | **D11**: borrar o desactivar filtros ajenos se confirma en la ventana de ReWALL, sin UAC ni contraseña, siempre con copia previa. Se documenta el límite del malware con la misma cuenta | El servicio ya tiene los permisos; el usuario no quiere avisos de UAC |
 | 2026-12-18 | **D12**: comando de emergencia en tres niveles: `rewall remove-all` (sin servicio); `rewall-rescue.ps1` (ASCII, en la instalación y en el repositorio), que borra por GUID con P/Invoke; y, si D5 se confirma, deshabilitar el servicio y reiniciar. Se implementa en la fase 3, antes del primer objeto persistente, y se documenta en `CLAUDE.md` y `SKILLS.md` | Salir limpio aunque ReWALL no arranque |
 | 2026-12-18 | Crates del workspace: `rewall-model`, `rewall-netsh`, `rewall-diag`, `rewall-sys`, `rewall-cli` y `rewall-tests` en la fase 1 (ver "Arquitectura") | Separar lo puro (testeable sin administrador) de lo que llama a Windows |
+| 2026-12-18 | **R39**: la interfaz tiene que verse lo más moderna posible (estilo Windows 11) | Petición del usuario: que no quede fea |
+| 2026-12-18 | **R40**: revisión de seguridad de cada cambio que la pida (`cargo audit` y revisión del diff), anotada en el informe de tests | Petición del usuario: que todo esté en orden |
 | 2026-12-18 | En el modelo, las claves de capas, subcapas, proveedores, campos y callouts son `Key`: un `Guid` o, si la fuente solo dio un nombre que no está en la tabla de `fwpmu.h`, ese nombre (`Key::Unknown`). Los nombres de la tabla se convierten en su GUID, así que la API y netsh dan la misma clave. Lo mismo con flags (`Flags::unknown`), acciones, comparaciones y valores (`Unknown`) | `netsh` escribe nombres en vez de GUID; leer un estado nunca debe fallar por un valor nuevo (en Windows 11 26300 ya aparece la flag `HAS_FILTER_ORIGIN`, que el SDK 26100 no trae) |
 
 ## Fases
