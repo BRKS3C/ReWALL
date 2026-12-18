@@ -1,0 +1,41 @@
+# Comprobaciones de la regla de oro (CLAUDE.md) antes de fusionar con main:
+#   cargo fmt --all -- --check
+#   cargo clippy --workspace --all-targets -- -D warnings
+#   cargo test --workspace
+# Se ejecutan en orden desde la raiz del repositorio. Para en el primer fallo y devuelve su
+# codigo de salida; si todo pasa, devuelve 0.
+# Los tests de administrador van aparte (ver tests/README.md).
+#
+# Uso: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
+#
+# Solo ASCII: PowerShell 5.1 lee los .ps1 sin BOM como ANSI.
+
+$root = Split-Path -Parent $PSScriptRoot
+
+$steps = @(
+    @('fmt', '--all', '--', '--check'),
+    @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'),
+    @('test', '--workspace')
+)
+
+Push-Location $root
+try {
+    foreach ($step in $steps) {
+        $line = 'cargo ' + ($step -join ' ')
+        Write-Host ''
+        Write-Host "==> $line" -ForegroundColor Cyan
+        & cargo @step
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+            Write-Host ''
+            Write-Host "FALLO ($code): $line" -ForegroundColor Red
+            exit $code
+        }
+    }
+    Write-Host ''
+    Write-Host 'OK: fmt, clippy y test pasan.' -ForegroundColor Green
+    exit 0
+}
+finally {
+    Pop-Location
+}

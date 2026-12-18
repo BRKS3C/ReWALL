@@ -1,0 +1,143 @@
+//! `SystemProbe`: lo que el diagnóstico pregunta al sistema.
+//!
+//! El motor de diagnóstico (`rewall-diag`) no habla con Windows: pregunta a través de este
+//! *trait*. `rewall-sys` da la implementación real (`LiveProbe`) y los tests usan una falsa.
+//! El prompt 10 le añade la identidad del programa (versión y firma).
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// No se pudo responder a una pregunta (por ejemplo, acceso denegado). No es lo mismo que
+/// "no existe": el diagnóstico debe decir que no lo sabe.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("no se pudo comprobar {what}: {reason}")]
+pub struct ProbeError {
+    /// Qué se quería comprobar.
+    pub what: String,
+    /// Por qué no se pudo.
+    pub reason: String,
+}
+
+/// Tipo de arranque de un servicio (`SERVICE_*_START`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StartType {
+    Boot,
+    System,
+    Automatic,
+    Manual,
+    Disabled,
+    Other(u32),
+}
+
+impl StartType {
+    pub fn from_raw(value: u32) -> Self {
+        match value {
+            0 => Self::Boot,
+            1 => Self::System,
+            2 => Self::Automatic,
+            3 => Self::Manual,
+            4 => Self::Disabled,
+            other => Self::Other(other),
+        }
+    }
+}
+
+/// Estado de un servicio de Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ServiceState {
+    /// No hay ningún servicio con ese nombre.
+    Missing,
+    /// El servicio existe.
+    Present {
+        start_type: StartType,
+        running: bool,
+    },
+}
+
+/// Una entrada de "Programas y características" (`...\CurrentVersion\Uninstall\*`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UninstallEntry {
+    /// Nombre de la subclave del registro.
+    pub key_name: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub publisher: Option<String>,
+    #[serde(default)]
+    pub display_version: Option<String>,
+    #[serde(default)]
+    pub install_location: Option<String>,
+    #[serde(default)]
+    pub uninstall_string: Option<String>,
+}
+
+/// Lo que el diagnóstico pregunta al sistema.
+pub trait SystemProbe {
+    /// ¿Existe este archivo? Acepta rutas normales (`C:\…`).
+    fn file_exists(&self, path: &Path) -> Result<bool, ProbeError>;
+
+    /// Estado del servicio con ese nombre corto (`mpssvc`, `BFE`…).
+    fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError>;
+
+    /// Programas instalados, de la máquina y del usuario, en 64 y 32 bits.
+    fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Una sonda falsa, para comprobar que el *trait* se puede implementar y usar como objeto.
+    struct Fake;
+
+    impl SystemProbe for Fake {
+        fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
+            Ok(path.ends_with("amwall.exe"))
+        }
+
+        fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
+            match name {
+                "mpssvc" => Ok(ServiceState::Present {
+                    start_type: StartType::Automatic,
+                    running: true,
+                }),
+                "secreto" => Err(ProbeError {
+                    what: format!("el servicio {name}"),
+                    reason: "acceso denegado".into(),
+                }),
+                _ => Ok(ServiceState::Missing),
+            }
+        }
+
+        fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn trait_object() {
+        let probe: &dyn SystemProbe = &Fake;
+        assert_eq!(
+            probe.file_exists(Path::new(r"C:\amwall\amwall.exe")),
+            Ok(true)
+        );
+        assert_eq!(probe.service_state("amwall"), Ok(ServiceState::Missing));
+        assert!(matches!(
+            probe.service_state("mpssvc"),
+            Ok(ServiceState::Present { running: true, .. })
+        ));
+        let err = probe.service_state("secreto").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "no se pudo comprobar el servicio secreto: acceso denegado"
+        );
+        assert!(probe.uninstall_entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn start_types() {
+        assert_eq!(StartType::from_raw(2), StartType::Automatic);
+        assert_eq!(StartType::from_raw(4), StartType::Disabled);
+        assert_eq!(StartType::from_raw(9), StartType::Other(9));
+    }
+}

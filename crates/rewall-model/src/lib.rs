@@ -1,0 +1,39 @@
+//! Modelo de datos de ReWALL: tipos puros de WFP, sin Windows ni `unsafe`.
+//!
+//! - [`Guid`] y [`Key`] (GUID o nombre desconocido), con la tabla de nombres de `fwpmu.h`
+//!   ([`wellknown`], [`known_name`], [`known_guid`]).
+//! - Capas que importan a ReWALL ([`layer`]).
+//! - Proveedores, subcapas, capas y filtros ([`Provider`], [`SubLayer`], [`LayerInfo`],
+//!   [`Filter`]), con sus condiciones ([`Condition`]), acciones ([`FilterAction`]) y flags
+//!   ([`flags`]).
+//! - Fuerza de una acción en el arbitraje ([`ActionStrength`]).
+//! - Eventos de red ([`NetEvent`]) y la foto del estado de WFP ([`WfpSnapshot`]).
+//! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]).
+//!
+//! Todo lo que llega de fuera se guarda aunque no se conozca (variantes `Unknown`): leer un
+//! estado de WFP nunca falla por un valor nuevo.
+
+#![forbid(unsafe_code)]
+
+pub mod action;
+pub mod condition;
+pub mod event;
+pub mod flags;
+mod guid;
+mod key;
+pub mod layer;
+mod object;
+pub mod probe;
+mod snapshot;
+pub mod wellknown;
+
+pub use action::{ActionStrength, ActionType, FilterAction};
+pub use condition::{Condition, ConditionValue, MatchType};
+pub use event::{Direction, NetEvent, NetEventKind, UtcTime};
+pub use flags::Flags;
+pub use guid::{Guid, GuidParseError};
+pub use key::{Key, known_guid, known_name};
+pub use layer::{IpVersion, KnownLayer};
+pub use object::{Filter, LayerInfo, Provider, RequestedWeight, SubLayer};
+pub use probe::{ProbeError, ServiceState, StartType, SystemProbe, UninstallEntry};
+pub use snapshot::{SnapshotParts, WfpSnapshot};
