@@ -7,8 +7,8 @@ reglas están en `CLAUDE.md`, en "Prompts por partes".
 con el primero de la tabla. Cuando Claude diga que ha terminado, haz `/clear` y pásale el
 siguiente.
 
-**Solo hay prompts vivos**: cuando uno termina o queda obsoleto, Claude lo borra del PC y de
-GitHub y quita su fila (regla 6 de "Prompts por partes" en `CLAUDE.md`). Lo que se hizo queda
+**Solo hay prompts vivos**: cuando uno termina o queda obsoleto, Claude lo borra sin dejar
+rastro (del PC, de GitHub y del historial de git) y quita su fila (regla 6 de "Prompts por partes" en `CLAUDE.md`). Lo que se hizo queda
 en `PROGRESS.md`.
 
 | # | Prompt | Estado |

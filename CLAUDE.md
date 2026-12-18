@@ -78,15 +78,18 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    Terminado cuando: …
    Al acabar: regla 4 de "Prompts por partes" (CLAUDE.md). Siguiente: prompts/…
    ```
-6. **Un prompt que ya no sirve se borra, del PC y de GitHub, siempre y sin preguntar**
-   (decisión del usuario, 2026-12-18; vale igual en ReWALL y en ProDOCS). Ya no sirve cuando
-   está terminado o cuando un cambio de plan lo deja obsoleto o sustituido. Cómo:
+6. **Un prompt que ya no sirve se borra sin dejar rastro (del PC, de GitHub y del historial
+   de git), siempre y sin preguntar** (decisión del usuario, 2026-12-18; vale igual en ReWALL
+   y en ProDOCS). Ya no sirve cuando está terminado o cuando un cambio de plan lo deja
+   obsoleto o sustituido. Cómo (receta en `SKILLS.md`, "Git y GitHub"):
    - Antes, lo que haya que conservar de él pasa a `PROGRESS.md`, `PLANS.md` o `SKILLS.md`.
-   - `git rm prompts/NN-nombre.md`, quitar su fila de `prompts/README.md` y corregir los
-     enlaces que apuntaban a él.
-   - Commit `docs(prompts): borrar prompt NN (terminado|obsoleto)` y push.
-   - El historial de git no se reescribe: el archivo deja de estar en el PC y en GitHub, pero
-     sigue en commits antiguos.
+   - `git rm prompts/NN-nombre.md`, quitar su fila de `prompts/README.md`, corregir los
+     enlaces que apuntaban a él y hacer commit
+     `docs(prompts): borrar prompt NN (terminado|obsoleto)`.
+   - Sacarlo del historial de `main` con `git filter-branch`, subirlo con
+     `git push --force-with-lease` y limpiar los objetos viejos del PC con `git gc`.
+   - **Solo para lo innecesario**: nunca se reescribe el historial para quitar archivos que
+     siguen vivos ni sus versiones antiguas.
    - `prompts/especificacion.md` no es un prompt y no se borra.
 
 ## Al terminar cada sesión o prompt

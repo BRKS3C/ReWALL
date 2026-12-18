@@ -97,6 +97,46 @@ Es lo que ReWALL debe automatizar.
   `MSYS_NO_PATHCONV=1`.
 - **Comprobado**: 2026-12-18.
 
+### PowerShell 5.1 rompe las comillas dobles en los mensajes de `git commit`
+- **Cuándo**: `git commit -m` con un mensaje que lleva `"`, aunque vaya en un here-string
+  `@'…'@`. Git recibe el mensaje partido y lo toma como rutas (`pathspec did not match`).
+- **Cómo**: escribir el mensaje en un archivo del scratchpad y usar `git commit -F <archivo>`,
+  o hacer el commit desde Git Bash.
+- **Comprobado**: 2026-12-18.
+
+## Git y GitHub
+
+### Borrar un prompt que ya no sirve sin dejar rastro en el historial
+- **Cuándo**: al terminar un prompt o cuando queda obsoleto (regla 6 de "Prompts por partes"
+  en `CLAUDE.md`). Solo para archivos innecesarios, nunca para archivos vivos.
+- **Cómo** (Git Bash, en la raíz del repositorio, con `main` limpio y al día):
+  ```bash
+  P=prompts/NN-nombre.md
+  S=<scratchpad de la sesión>
+  git pull && OLD=$(git rev-parse origin/main)
+  git bundle create "$S/backup.bundle" --all    # copia temporal por si algo sale mal
+  git rm -q "$P"    # y quitar su fila de prompts/README.md y los enlaces a él
+  git commit -F "$S/msg.txt"                    # docs(prompts): borrar prompt NN (...)
+  PRE=$(git rev-parse main)
+  FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --index-filter \
+    "git rm --cached --ignore-unmatch -q $P" --prune-empty -- main
+  git log main --oneline -- "$P"     # debe salir vacío
+  git diff "$PRE" main --stat        # debe salir vacío: los archivos actuales no cambian
+  git push --force-with-lease=main:$OLD origin main
+  rm -rf .git/refs/original
+  git reflog expire --expire=now --all && git gc --prune=now --aggressive -q
+  rm "$S/backup.bundle"              # cuando todo esté comprobado
+  ```
+- **Ojo**:
+  - Reescribir solo `main` (`-- main`). Con `-- --all` también se reescribe `origin/main` y
+    `--force-with-lease` falla.
+  - Cambian los SHA de todos los commits: otra copia del repositorio hay que volver a
+    clonarla.
+  - GitHub sigue sirviendo los commits huérfanos a quien conozca su SHA hasta su limpieza
+    interna. Para borrarlos en el acto: soporte de GitHub o recrear el repositorio.
+  - `git filter-repo` no está instalado; `filter-branch` basta para repositorios pequeños.
+- **Comprobado**: 2026-12-18 (prompt 01 de ReWALL).
+
 ## Rust
 
 ### Toolchain de este PC

@@ -19,8 +19,13 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - Petición del usuario: un prompt terminado u obsoleto se borra del PC y de GitHub, siempre,
   en ReWALL y en ProDOCS. Queda en la regla 6 de "Prompts por partes" (`CLAUDE.md`), en
   `MEMORY.md` y en `prompts/README.md`, aquí y en ProDOCS.
-- Borrado `prompts/01-base-del-proyecto.md` (terminado). Lo que hizo está en la entrada
-  "Prompt 01" de este historial.
+- Borrado `prompts/01-base-del-proyecto.md` (terminado), también del historial de git: se
+  reescribió `main` con `git filter-branch`, se subió con `--force-with-lease` y se limpiaron
+  los objetos viejos del PC. **Cambiaron los SHA de todos los commits.** Lo que hizo el prompt
+  está en la entrada "Prompt 01" de este historial.
+- El usuario pidió después que no quede rastro de lo innecesario: la regla 6 incluye ahora
+  reescribir el historial, y la receta está en `SKILLS.md` ("Git y GitHub").
+- GitHub aún sirve los commits huérfanos a quien conozca su SHA, hasta su limpieza interna.
 - La carpeta de ProDOCS ya es `..\ProDOCS`: corregido en `MEMORY.md` y en
   `prompts/especificacion.md`.
 

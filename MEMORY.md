@@ -16,8 +16,9 @@ se borra.
 - Todo se prueba antes de llegar a `main`. (2026-12-18)
 - Para tareas web usa el navegador **Helium** (MCP `helium`), no Chrome. (2026-12-18)
 - Para ahorrar tokens en código grande, usar **graphify**. (2026-12-18)
-- **Un prompt que ya no sirve (terminado u obsoleto) se borra del PC y de GitHub**, siempre,
-  aquí y en ProDOCS (regla 6 de "Prompts por partes" en `CLAUDE.md`). (2026-12-18)
+- **Un prompt que ya no sirve (terminado u obsoleto) se borra sin dejar rastro**: del PC, de
+  GitHub y del historial de git, siempre, aquí y en ProDOCS. Solo lo innecesario (regla 6 de
+  "Prompts por partes" en `CLAUDE.md`). (2026-12-18)
 - Tiene otro proyecto Rust, **ProDOCS** (`..\ProDOCS`), con la misma organización.
   (2026-12-18)
 
