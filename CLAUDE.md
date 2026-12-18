@@ -9,7 +9,32 @@ una regla ajena) y ofrecer darle acceso. La especificación de partida está en
 `prompts/especificacion.md`.
 
 > Este archivo es provisional. El prompt 01 lo amplía con el resto de reglas del proyecto;
-> la sección "Prompts por partes" debe conservarse.
+> las secciones "Memoria", "Documentos", "Al empezar…", "Al terminar…" y "Prompts por
+> partes" deben conservarse.
+
+## Memoria del proyecto (se carga sola)
+
+@MEMORY.md
+
+## Documentos del proyecto
+
+| Archivo | Para qué sirve | Cuándo se actualiza |
+| --- | --- | --- |
+| `CLAUDE.md` | Reglas y convenciones del proyecto (este archivo) | Cuando cambia una regla o convención |
+| `MEMORY.md` | Memoria duradera: cómo quiere trabajar el usuario, qué ha decidido o rechazado y datos fijos. Se importa en este archivo | Cuando el usuario expresa una preferencia o toma una decisión que hay que recordar |
+| `PROGRESS.md` | Diario: qué se hizo, en qué estado quedó y cuál es el siguiente paso | **Al final de cada sesión o prompt** |
+| `PLANS.md` | Requisitos, especificaciones, arquitectura, fases y decisiones | Cuando se decide algo o cambia el alcance |
+| `SKILLS.md` | Recetario: comandos, técnicas y lecciones aprendidas y **comprobadas** | Cuando se aprende cómo hacer algo |
+| `prompts/README.md` | Índice de los prompts por partes y su estado | Al crear un prompt o al terminarlo |
+
+`SKILLS.md` es documentación del proyecto. No tiene relación con las "skills" de Claude Code.
+
+## Al terminar cada sesión o prompt
+
+1. Actualizar `PROGRESS.md`: "Estado actual" y una entrada nueva arriba del historial.
+2. Recetas nuevas, a `SKILLS.md`; cambios de plan, a `PLANS.md`; preferencias o decisiones
+   duraderas del usuario, a `MEMORY.md`.
+3. Hacer commit y push a GitHub. Nada debe quedarse solo en local.
 
 ## Al empezar cada sesión (leyendo lo mínimo)
 
@@ -34,7 +59,8 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    graphify si el código es grande), qué hacer y cuándo está terminado, con criterios
    comprobables.
 4. **Al terminar un prompt**: marcarlo como hecho en `prompts/README.md`, actualizar
-   `PROGRESS.md`, hacer commit y push, y decir al usuario: *"Prompt NN terminado. Haz
+   `PROGRESS.md` (y `MEMORY.md` si hubo alguna preferencia o decisión duradera), hacer commit
+   y push, y decir al usuario: *"Prompt NN terminado. Haz
    `/clear` y pásame `prompts/<siguiente>.md`."*
 5. Plantilla:
    ```

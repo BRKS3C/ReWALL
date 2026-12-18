@@ -1,0 +1,38 @@
+# MEMORY.md — Memoria del proyecto
+
+Hechos y preferencias duraderas que Claude debe tener siempre presentes. `CLAUDE.md` importa
+este archivo, así que se carga solo en cada sesión. Debe ser **breve**: una línea por hecho,
+con su fecha.
+
+**Lo que no va aquí**: el progreso (`PROGRESS.md`), los requisitos y decisiones de producto
+(`PLANS.md`) y las recetas técnicas (`SKILLS.md`). Si un hecho deja de ser cierto, se corrige o
+se borra.
+
+## El usuario y cómo quiere trabajar
+
+- Habla en español. La documentación y los commits, en español. (2026-12-18)
+- Trabaja con **prompts por partes** y hace `/clear` entre uno y otro para ahorrar tokens.
+  Prefiere que Claude lea lo mínimo. (2026-12-18)
+- Todo se prueba antes de llegar a `main`. (2026-12-18)
+- Para tareas web usa el navegador **Helium** (MCP `helium`), no Chrome. (2026-12-18)
+- Para ahorrar tokens en código grande, usar **graphify**. (2026-12-18)
+- Tiene otro proyecto Rust, **ProDOCS** (`..\OmnitextPRO`, o `..\ProDOCS` si lo renombró), con
+  la misma organización. (2026-12-18)
+
+## Origen y decisiones
+
+- ReWALL nace del incidente del 2026-12-18: programas sin red por filtros persistentes de
+  **amwall** y **simplewall**, ya desinstalados. Ese caso es su prueba de aceptación.
+  (2026-12-18)
+- Desinstalar simplewall fue petición suya. **No quiso activar el Firewall de Windows**, así
+  que ahora mismo el PC no tiene ningún cortafuegos activo. (2026-12-18)
+- No quiso que Claude escribiera en su `CLAUDE.md` global (`~/.claude/CLAUDE.md`).
+  (2026-12-18)
+
+## Datos fijos
+
+- GitHub: cuenta `BRKS3C`, repositorio **privado** `BRKS3C/ReWALL`, rama `main`. Los commits
+  usan el email *noreply* de GitHub, configurado solo en este repositorio.
+- Carpeta local: `C:\Users\zJuanlx\Desktop\A\VM\ReWALL`.
+- Copia del estado de WFP de antes de la limpieza (fixture real):
+  `%LOCALAPPDATA%\wfp-backup-2026-12-18`.
