@@ -9,16 +9,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Último hito**: prompt 04 terminado. Hay workspace de Cargo con `rewall-model` completo
   (36 tests), los demás crates vacíos, el binario `rewall` (imprime la versión) y
   `scripts/check.ps1`, que pasa en verde. El plan está en `PLANS.md`; quedan los prompts 05–14.
-- **Pendiente antes del prompt 05** (quedó a medias el 2026-12-18 por falta de tokens):
-  1. Comprobar `cargo audit --version`; si no está, `cargo install cargo-audit --locked` (se
-     dejó instalándose en segundo plano).
-  2. `cargo audit` en la raíz, sobre las dependencias que entraron en el prompt 04 (`serde`,
-     `serde_json`, `thiserror`).
-  3. Anotar el resultado en `tests/reports/2026-12-18-feat-workspace-model.md` (fila
-     "`cargo audit`", hecha después de fusionar) y la receta comprobada en `SKILLS.md`, "Rust"
-     (la regla ya la cita: `CLAUDE.md`, "Revisión de seguridad de cada cambio").
-  4. Entrada en este historial, commit y push (solo documentación: directo a `main`).
-- **Siguiente paso**: lo pendiente de arriba y después `prompts/05-fixture-amwall.md`.
+- **Siguiente paso**: `prompts/04a-cargo-audit.md` (primera revisión con `cargo audit`, que
+  quedó pendiente el 2026-12-18) y después `prompts/05-fixture-amwall.md`.
 
 ## Historial
 
@@ -33,7 +25,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   "Bandeja y ventana" y D1 (el prototipo elige también por aspecto).
 - Las dos preferencias, en `MEMORY.md`.
 
-**Tests**: sin código; solo documentación. `cargo audit` quedó pendiente (ver "Estado actual").
+**Tests**: sin código; solo documentación. `cargo audit` quedó pendiente: `prompts/04a-cargo-audit.md`.
 
 **Siguiente paso**: ver "Estado actual".
 

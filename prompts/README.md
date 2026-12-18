@@ -13,6 +13,7 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
+| 04a | [Primera revisión de dependencias con `cargo audit`](04a-cargo-audit.md) | pendiente |
 | 05 | [Fixture del caso amwall, anonimizado](05-fixture-amwall.md) | pendiente |
 | 06 | [`rewall-netsh`: leer una copia de `netsh wfp show state`](06-lector-netsh.md) | pendiente |
 | 07 | [Diagnóstico I: explicar un evento de descarte (CA1)](07-diagnostico-evento.md) | pendiente |
