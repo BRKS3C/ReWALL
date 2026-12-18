@@ -6,12 +6,44 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 0. Preparación.
-- **Último hito**: prompt 01 terminado. `CLAUDE.md` completo (qué es ReWALL, regla de oro,
-  seguridad con los GUID fijos, convenciones y entorno), carpeta `tests/` con su política y
-  `.gitignore` y `.gitattributes`. Todavía no hay código.
-- **Siguiente paso**: `prompts/02-investigacion-wfp.md`.
+- **Último hito**: prompt 02 terminado. `SKILLS.md` tiene la sección "WFP: arbitraje y API"
+  (arbitraje, cómo desbloquear, eventos de red, rutas NT y qué explica el caso amwall). La
+  prueba de concepto `prototypes/wfp-read` (rama `proto/wfp-read`, **sin fusionar** con
+  `main`) lee proveedores, subcapas, filtros y descartes reales y recibe eventos en tiempo
+  real.
+- **Siguiente paso**: `prompts/03-plan.md`.
 
 ## Historial
+
+### 2026-12-18 — Prompt 02: investigación de WFP y prueba de concepto de solo lectura
+
+**Hecho**
+- Documentación de Microsoft leída con Helium; las versiones mínimas de `FwpmNetEventEnum5` y
+  `FwpmNetEventSubscribe4` (Windows 10 1809) salen de `fwpmu.h` del SDK. Todo en `SKILLS.md`,
+  "WFP: arbitraje y API", con enlaces.
+- Prueba de concepto `prototypes/wfp-read` (Rust, crate `windows` 0.101) en la rama
+  `proto/wfp-read`, subida pero **sin fusionar**: el plan decidirá si sirve de base. Se
+  ejecutó dos veces como administrador; la salida se quedó fuera del repositorio porque lleva
+  rutas e IP reales.
+- Copia de amwall analizada: evento + filtro + subcapa (peso `0xFFFE`) + proveedor (sin
+  `serviceName`) bastan para explicar el caso. Además, `netsh wfp show filters` ocultaba 6 de
+  sus 472 filtros (`verbose=off` por defecto).
+- Hallazgos para el plan:
+  - Un permitir duro en una subcapa de más peso gana a un bloqueo de filtro; contra un bloqueo
+    en una subcapa de más peso solo cabe borrarlo. Falta comprobarlo con un test de
+    administrador (casos en `SKILLS.md`).
+  - El registro de eventos guarda unos 120 y se vacía al reiniciar: el servicio tiene que
+    suscribirse. La suscripción funciona (44 descartes en 3 minutos).
+  - Sin administrador no se puede leer WFP: hace falta el servicio.
+  - Casi todos los descartes de este PC son ruido de entrada del Firewall de Windows.
+- **El Firewall de Windows está activado** en los tres perfiles, aunque `CLAUDE.md` y
+  `MEMORY.md` decían que estaba desactivado: corregidos. No se ha tocado su estado.
+- Prompt 02 borrado, también del historial de git.
+
+**Tests**: prototipo con `cargo fmt --check`, `cargo clippy -D warnings` y `cargo test` (11
+tests) en verde. No se fusiona con `main`, así que no hay informe en `tests/reports/`.
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-18 — Regla: borrar los prompts que ya no sirven
 

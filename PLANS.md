@@ -28,7 +28,11 @@ darle acceso aunque ya esté bloqueado.
 1. Framework de interfaz: Win32 nativo con el crate `windows`, egui o Slint. Se elegirá con
    un prototipo que mida RAM y tiempo de arranque.
 2. Instalador y desinstalador; firma del ejecutable.
-3. Cómo "permitir aunque esté bloqueado" según el arbitraje de WFP (depende del prompt 02).
+3. Cómo "permitir aunque esté bloqueado". El arbitraje ya está investigado (`SKILLS.md`, "WFP:
+   arbitraje y API", apartado "Desbloquear"). Falta decidir el peso de la subcapa de ReWALL y
+   comprobar los casos con un test de administrador en sesión dinámica.
+4. Si el proveedor de ReWALL lleva el `serviceName` de su servicio: así BFE no aplicaría sus
+   filtros persistentes si el servicio deja de arrancar solo (ver `SKILLS.md`).
 
 ## Decisiones tomadas
 

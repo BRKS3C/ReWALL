@@ -27,8 +27,9 @@ se borra.
 - ReWALL nace del incidente del 2026-12-18: programas sin red por filtros persistentes de
   **amwall** y **simplewall**, ya desinstalados. Ese caso es su prueba de aceptación.
   (2026-12-18)
-- Desinstalar simplewall fue petición suya. **No quiso activar el Firewall de Windows**, así
-  que ahora mismo el PC no tiene ningún cortafuegos activo. (2026-12-18)
+- Desinstalar simplewall fue petición suya. **No quiso activar el Firewall de Windows**; aun
+  así, en el prompt 02 estaba activado en los tres perfiles (`netsh advfirewall`). Su estado
+  no se toca sin que lo pida. (2026-12-18)
 - No quiso que Claude escribiera en su `CLAUDE.md` global (`~/.claude/CLAUDE.md`).
   (2026-12-18)
 

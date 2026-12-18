@@ -35,7 +35,10 @@ Es lo que ReWALL debe automatizar.
     antes de analizarlos.
   - Puede haber filtros **sin `providerKey`** pero dentro de la subcapa de un cortafuegos;
     hay que buscar también por `subLayerKey`.
-  - Los filtros de las capas `*_DISCARD` **no salen** en `show filters`, solo en `show state`.
+  - `show filters` tiene `verbose=off` por defecto y **oculta** los filtros que cree que no
+    afectan a la conectividad. En la copia del caso amwall faltaban 6 de sus 472 filtros: los
+    `default-catch-all` de entrada (`ALE_AUTH_RECV_ACCEPT` v4 y v6) y 4 con callout, dos de
+    ellos en capas `*_DISCARD`. `show state` los trae todos; `verbose=on` ⚠️ no comprobado.
   - Un proveedor sin filtros puede seguir registrado. Las herramientas que comprueban "¿estoy
     instalado?" mirando solo el proveedor fallan cuando quedan filtros huérfanos.
 - **Comprobado**: 2026-12-18. Caso amwall: el filtro `amwall default-catch-all` (bloqueo,
@@ -67,7 +70,265 @@ Es lo que ReWALL debe automatizar.
 
 ## WFP: arbitraje y API
 
-*(Pendiente: prompt 02).*
+Investigado en el prompt 02 (2026-12-18) con la documentación de Microsoft, la cabecera
+`fwpmu.h` del Windows SDK 10.0.26100 y la prueba de concepto `prototypes/wfp-read` (rama
+`proto/wfp-read`). Lo marcado con ⚠️ sale de la documentación o se deduce de ella, pero **no
+se ha probado** en este PC.
+
+**Fuentes** (Microsoft Learn, consultadas el 2026-12-18):
+- Conceptos: [Filter Arbitration](https://learn.microsoft.com/en-us/windows/win32/fwp/filter-arbitration),
+  [Filter Weight Assignment](https://learn.microsoft.com/en-us/windows/win32/fwp/filter-weight-assignment),
+  [Filter Weight Identifiers](https://learn.microsoft.com/en-us/windows/win32/fwp/filter-weight-identifiers),
+  [Object Management](https://learn.microsoft.com/en-us/windows/win32/fwp/object-management),
+  [Access Control](https://learn.microsoft.com/en-us/windows/win32/fwp/access-control),
+  [Logging](https://learn.microsoft.com/en-us/windows/win32/fwp/logging),
+  [Filtering sublayer identifiers](https://learn.microsoft.com/en-us/windows/win32/fwp/management-filtering-sublayer-identifiers),
+  [Filtering layer identifiers](https://learn.microsoft.com/en-us/windows/win32/fwp/management-filtering-layer-identifiers-),
+  [Version-independent names](https://learn.microsoft.com/en-us/windows/win32/fwp/wfp-version-independent-names-and-targeting-specific-versions-of-windows).
+- Estructuras: [FWPM_FILTER0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_filter0),
+  [FWPM_SUBLAYER0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_sublayer0),
+  [FWPM_PROVIDER0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_provider0),
+  [FWPM_SESSION0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_session0),
+  [FWPM_NET_EVENT5](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_net_event5),
+  [FWPM_NET_EVENT_HEADER3](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_net_event_header3),
+  [FWPM_NET_EVENT_CLASSIFY_DROP2](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_net_event_classify_drop2),
+  [FWPM_NET_EVENT_ENUM_TEMPLATE0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_net_event_enum_template0),
+  [FWPM_NET_EVENT_TYPE](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ne-fwpmtypes-fwpm_net_event_type),
+  [FWPM_ENGINE_OPTION](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ne-fwpmtypes-fwpm_engine_option).
+- Funciones: [FwpmEngineOpen0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmengineopen0),
+  [FwpmEngineSetOption0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmenginesetoption0),
+  [FwpmNetEventCreateEnumHandle0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmneteventcreateenumhandle0),
+  [FwpmNetEventEnum5](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmneteventenum5),
+  [FwpmNetEventSubscribe4](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmneteventsubscribe4),
+  [FwpmFilterGetById0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmfiltergetbyid0),
+  [FwpmFilterDeleteByKey0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmfilterdeletebykey0),
+  [FwpmGetAppIdFromFileName0](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmgetappidfromfilename0),
+  [QueryDosDeviceW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-querydosdevicew).
+
+### Cómo decide WFP: capas, subcapas y pesos
+- **Capa**: un punto de la pila, con versión v4 y v6. Las que importan a ReWALL:
+  `ALE_AUTH_CONNECT` (conexión saliente o primer paquete UDP saliente), `ALE_AUTH_RECV_ACCEPT`
+  (entrante), `ALE_RESOURCE_ASSIGNMENT` (bind) y `ALE_AUTH_LISTEN`. Las `*_DISCARD` sirven para
+  inspeccionar lo que ya se descartó. **No hay arbitraje entre capas**: permitir en una no
+  impide que otra bloquee.
+- **Subcapa**: cada capa se divide en subcapas con un peso `UINT16`
+  (`FWPM_SUBLAYER0.weight`). Se recorren **de mayor a menor peso** y se evalúan **todas**,
+  aunque una ya haya bloqueado.
+- **Dentro de una subcapa**: de los filtros que coinciden, se recorren de mayor a menor peso
+  hasta el primero que devuelve Permit o Block. La subcapa devuelve esa acción; los demás
+  filtros de esa subcapa no se miran.
+- **Peso de un filtro** (`UINT64`): con `FWP_EMPTY`, BFE lo calcula en [0, 2⁶⁰) según las
+  condiciones; con `FWP_UINT8` 0–15, ese valor va a los 4 bits altos (el "rango") y los 60
+  bajos son automáticos; con `FWP_UINT64`, se usa tal cual. El resultado está en
+  `effectiveWeight`. Ejemplo: el catch-all de amwall pidió el rango 8, que da
+  `0x8000000000000000`.
+
+### Permitir y bloquear, blandos y duros; vetos
+La acción que sale de cada subcapa lleva el derecho `FWPS_RIGHT_ACTION_WRITE`, que dice si una
+subcapa de **menos** peso puede cambiarla. `FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT` lo quita.
+
+| Acción | ¿Puede cambiarla una subcapa de menos peso? | Nombre |
+| --- | --- | --- |
+| Permit con el derecho | Sí, puede bloquear | permitir blando |
+| Permit sin el derecho (`CLEAR_ACTION_RIGHT`) | Solo con un **veto** de un callout | permitir duro |
+| Block con el derecho | Sí, puede permitir | bloqueo blando |
+| Block sin el derecho | No | bloqueo duro |
+
+- **Por defecto**: el permit de un filtro es **blando**; el block de un filtro es **duro**,
+  lleve o no `CLEAR_ACTION_RIGHT`; el permit y el block de un callout son blandos.
+- **Veto**: un Block que devuelve un **callout** (un driver de kernel) cuando el derecho ya
+  estaba quitado. Anula un permitir duro, y WFP genera un evento de auditoría y una
+  notificación. Solo los callouts pueden vetar.
+- Microsoft: para anular en silencio un permitir duro, un cortafuegos tiene que poner sus
+  filtros en una subcapa de más prioridad.
+- **Regla práctica** (deducida de la tabla ⚠️): manda la subcapa de más peso que dé una
+  acción dura. Contra un bloqueo de filtro en una subcapa de más peso que la propia no hay
+  filtro que valga. Un permitir duro en una subcapa de más peso gana a cualquier bloqueo de
+  filtro que esté debajo, salvo veto de un callout. Si dos subcapas pesan lo mismo, el orden no
+  está documentado.
+
+### Persistentes, de arranque, estáticos y dinámicos
+- **Dinámico**: se crea en una sesión con `FWPM_SESSION_FLAG_DYNAMIC` y se borra al cerrarse
+  la sesión o morir el proceso.
+- **Estático** (por defecto): dura hasta que se borra, se para BFE o se apaga el equipo.
+- **Persistente** (`FWPM_*_FLAG_PERSISTENT`): dura hasta que se borra; BFE lo vuelve a añadir
+  cada vez que arranca. Es lo que dejaron amwall y simplewall.
+- **De arranque** (`FWPM_FILTER_FLAG_BOOTTIME`, solo capas de kernel e incompatible con
+  `PERSISTENT`): se aplica al arrancar TCP/IP, antes que BFE, y se retira cuando BFE termina de
+  iniciar. amwall dejó 16.
+- **Proveedor con servicio**: si `FWPM_PROVIDER0.serviceName` está puesto y ese servicio no
+  arranca solo, BFE no aplica sus objetos persistentes al arrancar. Sus filtros salen con
+  `FWPM_FILTER_FLAG_DISABLED` y el proveedor con `FWPM_PROVIDER_FLAG_DISABLED` (en este PC, el
+  proveedor de `Policyagent`, de inicio manual). **Sin `serviceName` se aplican siempre**: es el
+  caso de amwall. La página de `FWPM_FILTER0` dice lo contrario para "sin servicio", pero
+  "Object Management" y el caso real dicen esto.
+  - **Idea para el plan** ⚠️: dar al proveedor de ReWALL el `serviceName` de su servicio. Si
+    el servicio se deshabilita o desaparece sin limpiar, BFE deja de aplicar sus filtros
+    persistentes en el siguiente arranque. Es una red de seguridad contra la basura, pero
+    también apaga la protección.
+- Un objeto no se puede borrar mientras otro lo use (`FWP_E_IN_USE`, `0x8032000A`): primero
+  los filtros y después la subcapa y el proveedor. Un objeto persistente no puede apuntar a
+  uno estático o dinámico.
+- WFP **no sabe "desactivar"** un filtro: solo se puede borrar. Para ReWALL, desactivar es
+  guardar la definición completa del filtro y borrarlo, para poder volver a crearlo con la
+  misma clave ⚠️.
+
+### Desbloquear: qué puede hacer ReWALL
+Primero hay que saber qué filtro descarta (evento de red), en qué subcapa está y cuánto pesa.
+
+1. **El bloqueo está en una subcapa de menos peso que la de ReWALL** (por ejemplo, el
+   Firewall de Windows, `MPSSVC_WF`, peso 2): basta un **permitir duro** (`FWP_ACTION_PERMIT`
+   con `FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT`) en la subcapa de ReWALL, en la **misma capa**
+   (v4 y v6) y con la condición `FWPM_CONDITION_ALE_APP_ID` (la ruta NT que da
+   `FwpmGetAppIdFromFileName0`). Gana salvo veto de un callout ⚠️.
+2. **El bloqueo está en una subcapa que pesa más o lo mismo**: ningún filtro de ReWALL puede
+   ganarle.
+   - Si su dueño sigue instalado (una VPN con *kill switch*, un antivirus): explicarlo y
+     remitir a ese programa. Borrar sus filtros puede romperlo, y los volverá a crear.
+   - Si es huérfano (proveedor sin servicio, servicio que no existe o programa desinstalado):
+     ofrecer borrar ese filtro o todo el proveedor, con confirmación y copia previa
+     (`FwpmFilterDeleteByKey0`, que pide acceso `DELETE` al filtro; en la práctica,
+     administrador). Es lo que se hizo a mano con amwall.
+3. **Lo bloquea un callout** (acción `FWP_ACTION_CALLOUT_*`): decide su driver, que puede vetar
+   incluso un permitir duro. Solo se puede explicar. En este PC, los callouts "Port scan" del
+   Firewall de Windows.
+4. **Firewall de Windows**: sus filtros los crea y los vuelve a crear el servicio `mpssvc` a
+   partir de sus reglas, así que borrarlos en WFP no dura. Sirve el permitir duro del caso 1,
+   o cambiar la regla con la API del firewall (`INetFwPolicy2`) ⚠️.
+5. **Peso de la subcapa de ReWALL**: lo decide el plan. En este PC, Microsoft usa como mucho
+   `0xC000` (auditoría RPC); amwall usaba `0xFFFE` y el máximo es `0xFFFF`. Con `0xFFFF`,
+   ReWALL quedaría por encima de todo lo visto, pero empataría con quien también lo use.
+6. **Comprobarlo antes de programarlo** con un test de administrador en sesión dinámica, con
+   el proveedor y la subcapa de los tests y el destino `192.0.2.1:9`. Un bloqueo da 10013
+   (`WSAEACCES`) en el acto; si se permite, la conexión expira. Casos: bloqueo duro en una
+   subcapa baja con permitir duro en una alta (debe conectar); al revés (debe dar 10013);
+   permitir blando arriba con bloqueo abajo (debe dar 10013).
+
+### Eventos de red
+- **Funciones** (`fwpuclnt.dll`; en el crate `windows`, módulo
+  `Win32::NetworkManagement::WindowsFilteringPlatform`):
+  - Leer el registro: `FwpmNetEventCreateEnumHandle0`, después `FwpmNetEventEnum5` por páginas
+    (el array se libera con `FwpmFreeMemory0`) y al final `FwpmNetEventDestroyEnumHandle0`.
+    Devuelve una foto del momento en que se creó el handle.
+  - En tiempo real: `FwpmNetEventSubscribe4`, con un callback `FWPM_NET_EVENT_CALLBACK4` que
+    recibe un `FWPM_NET_EVENT5`, y `FwpmNetEventUnsubscribe0`. No funciona dentro de una
+    transacción.
+  - Versiones según `fwpmu.h` (SDK 10.0.26100): `Enum5` y `Subscribe4` exigen
+    `NTDDI_WIN10_RS5` (1809, compilación 17763); `Enum4`/`Subscribe3`, RS4 (1803);
+    `Enum3`/`Subscribe2`, 1507; `Enum2`/`Subscribe1`, Windows 8. **Windows 10 22H2 (19045) y
+    Windows 11 tienen `Enum5` y `Subscribe4`**, así que no hacen falta alternativas. La web de
+    Microsoft no da la versión mínima de estas dos: sale de la cabecera.
+- **Qué trae un descarte**: `type == FWPM_NET_EVENT_TYPE_CLASSIFY_DROP` (3) y un
+  `classifyDrop` (`FWPM_NET_EVENT_CLASSIFY_DROP2`) con:
+  - `filterId` (`u64`): el `filterId` del filtro. `FwpmFilterGetById0` da su nombre,
+    `providerKey`, `subLayerKey`, flags, acción y peso.
+  - `layerId` (`u16`): `FwpmLayerGetById0` da la capa.
+  - `msFwpDirection`: `0x3900` entrada, `0x3901` salida, `0x3902` reenvío. También trae
+    `isLoopback`, los perfiles y `reauthReason`.
+  - La cabecera (`FWPM_NET_EVENT_HEADER3`): `timeStamp` (FILETIME en UTC); `flags`, que dice
+    qué campos son válidos (`IP_PROTOCOL_SET` 0x1, `LOCAL_ADDR_SET` 0x2, `REMOTE_ADDR_SET`
+    0x4, `LOCAL_PORT_SET` 0x8, `REMOTE_PORT_SET` 0x10, `APP_ID_SET` 0x20, `USER_ID_SET` 0x40,
+    `PACKAGE_ID_SET` 0x400); `ipVersion` e `ipProtocol`; las direcciones (IPv4 en un `u32` en
+    orden de host, IPv6 en 16 bytes) y los puertos; `appId` (la ruta NT del programa en
+    UTF-16LE, con un cero al final); `userId` (SID) y `packageSid` (apps de la Store).
+- **Activar la recogida**: `FwpmEngineGetOption0` y `FwpmEngineSetOption0`, con valores
+  `FWP_UINT32`.
+  - `FWPM_ENGINE_COLLECT_NET_EVENTS`: 1 es activada, y es **lo que viene por defecto**. Con 0,
+    `FwpmNetEventEnum*` devuelve `FWP_E_NET_EVENTS_DISABLED` (`0x80320013`).
+  - `FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS`: 0 por defecto (de salida se registra todo; de
+    entrada, solo unicast). Bits: `INBOUND_MCAST` 1 e `INBOUND_BCAST` 2; el SDK añade
+    `CAPABILITY_DROP` 4, `CAPABILITY_ALLOW` 8, `CLASSIFY_ALLOW` 16 y `PORT_SCANNING_DROP` 32.
+  - Persisten tras reiniciar y afectan a todo el sistema. `SetOption0` pide `FWPM_ACTRL_WRITE`
+    y falla dentro de una sesión dinámica (`FWP_E_DYNAMIC_SESSION_IN_PROGRESS`) o de una
+    transacción.
+- **El registro es pequeño y se borra**: es circular, de 128 KB (de 100 a 150 eventos, según
+  Microsoft), y se vacía al reiniciar. ReWALL tiene que **suscribirse** y no fiarse de él.
+- **Permisos**: cualquiera puede abrir el motor (`FWPM_ACTRL_OPEN` para Everyone), pero leer
+  opciones, enumerar o suscribirse exige ser administrador o uno de los servicios con permiso.
+  La app de bandeja no puede leer WFP: lo hace el servicio.
+- `filterId` es un identificador de ejecución (LUID), no la clave GUID del filtro: se resuelve
+  en el momento ⚠️, porque BFE vuelve a crear los persistentes al arrancar. Si el filtro ya no
+  existe (por ejemplo, era de una sesión dinámica ya cerrada), `FwpmFilterGetById0` devuelve
+  `FWP_E_FILTER_NOT_FOUND` (`0x80320003`).
+
+### Rutas NT a rutas normales
+- WFP identifica al programa por su ruta NT **en minúsculas**:
+  `\device\harddiskvolume2\windows\system32\svchost.exe`. Para crear un filtro con
+  `FWPM_CONDITION_ALE_APP_ID`, la ruta normal se convierte con `FwpmGetAppIdFromFileName0`
+  (el resultado se libera con `FwpmFreeMemory0`).
+- **Al revés**: `GetLogicalDriveStringsW` da las letras de unidad y `QueryDosDeviceW("C:")`,
+  su dispositivo (`\Device\HarddiskVolume2`). Se compara el prefijo sin distinguir mayúsculas
+  y se exige que detrás venga `\`, para que `volume1` no case con `volume13`.
+  `\device\mup\servidor\recurso` es `\\servidor\recurso`. Implementado y con tests en
+  `prototypes/wfp-read/src/paths.rs`.
+- **Ojo**:
+  - Desde LocalSystem (el servicio), `QueryDosDevice` solo ve el espacio de nombres global:
+    las unidades de red de un usuario no salen ⚠️.
+  - La ruta queda en minúsculas. Para mostrarla bien escrita, abrir el archivo y usar
+    `GetFinalPathNameByHandleW` ⚠️.
+  - Puede no ser una ruta (`System`, del kernel) o venir vacía: en este PC, 9 de 30 descartes
+    de entrada llegaron sin `appId`.
+
+### Qué habría bastado para explicar el caso amwall
+Comprobado con la copia `%LOCALAPPDATA%\wfp-backup-2026-12-18` (`state.xml` y `filters.xml`).
+
+1. **Un evento** `CLASSIFY_DROP` de `java.exe`, con su `filterId` (90255 en la copia), su
+   capa (`ALE_AUTH_CONNECT_V4`) y su `appId`. La copia no guarda eventos y el registro se vacía
+   al reiniciar: ReWALL tiene que estar escuchando cuando pasa.
+2. **El filtro**, a partir del `filterId`: `amwall default-catch-all`, `FWP_ACTION_BLOCK`,
+   flags `PERSISTENT|CLEAR_ACTION_RIGHT` y peso de rango 8 (`0x8000000000000000`).
+3. **Su subcapa**: `amwall sublayer`, de peso **`0xFFFE`**, por encima de todas las de Windows
+   (la más alta era `0xC000`). Con eso ya se sabe que ningún permitir en una subcapa de peso
+   menor o igual podía ganarle.
+4. **Su proveedor**: `amwall`, `PERSISTENT`, **sin `serviceName`**, y con la descripción "Rust
+   port of simplewall — Windows Filtering Platform firewall". Sin servicio, Windows no puede
+   decir si sigue instalado. Pistas: sus filtros "Allow amwall.exe" llevan la ruta del programa
+   (`\device\harddiskvolume2\program files\amwall\amwall.exe`), que ya no existiría, y las
+   entradas de desinstalación del registro ⚠️.
+5. **Por qué `curl`, `node` y `winget` sí tenían red**: en la misma subcapa había 172 filtros
+   "Allow <programa>.exe" con más peso (rangos 9 y 13) que el catch-all (rango 8). Para
+   `java.exe` no había ninguno.
+6. **Totales**: 472 filtros de amwall, todos con `providerKey` y 16 de ellos de arranque: 245
+   en `ALE_AUTH_CONNECT_V4`, 75 en la V6 y 68 en cada `ALE_AUTH_RECV_ACCEPT`. `show filters`
+   solo trajo 466 (ver "Averiguar qué filtro bloquea un programa").
+
+**Conclusión**: evento (`filterId`, capa y `appId`), filtro, subcapa (con su peso) y proveedor
+(con `serviceName` y descripción) bastan para el mensaje de la especificación. Saber si el
+dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servicio.
+
+### Prueba de concepto `wfp-read` (rama `proto/wfp-read`)
+- **Cómo**: ver `prototypes/wfp-read/README.md`. Rust con el crate `windows` 0.101. Todo el
+  `unsafe` está en `src/wfp.rs`, y la memoria y los handles se liberan con `Drop`. Se ejecuta
+  elevado con `Start-Process -Verb RunAs` y escribe su salida en un archivo fuera del
+  repositorio, porque lleva rutas e IP reales.
+- **Resultados en este PC** (Windows 11, 2026-12-18):
+  - Sin administrador, `FwpmEngineOpen0` funciona, pero `FwpmEngineGetOption0` devuelve 5
+    (acceso denegado).
+  - Como administrador: 14 proveedores, 20 subcapas y 622 filtros leídos en 47 ms, y 81
+    descartes del registro en 8 ms. El ejecutable de release ocupa 318 KB.
+  - La recogida estaba activa, con las palabras clave en `0x23`
+    (`INBOUND_MCAST|INBOUND_BCAST|PORT_SCANNING_DROP`), que **no es el valor por defecto**:
+    algo lo cambió.
+  - Los 81 descartes eran de entrada y los causaba el **Firewall de Windows** (subcapa
+    `MPSSVC_WF`, peso 2): su filtro "Query User" (SSDP de `svchost.exe`) y los callouts "Port
+    scan". El firewall está **activado** en los tres perfiles.
+  - Suscripción: con `FwpmNetEventSubscribe4` llegaron 44 descartes en 3 minutos, con los
+    mismos datos que los del registro. En la segunda ejecución el registro tenía 120 eventos
+    de los últimos 14 minutos: cuadra con el tamaño que da Microsoft.
+  - **Ruido**: casi todo eran descartes de entrada sin `appId`. Los callouts "Port scan"
+    actúan en las capas `INBOUND_TRANSPORT_*_DISCARD` sobre paquetes que llegan de servidores
+    (puerto 443) a puertos locales ya cerrados, y "Query User" sobre SSDP y NetBIOS. Para
+    "¿por qué este programa no tiene internet?" interesan los descartes con `appId` en
+    `ALE_AUTH_CONNECT` (salida) y `ALE_AUTH_RECV_ACCEPT` (entrada a un programa que escucha);
+    el resto hay que filtrarlo o agruparlo para no saturar.
+- **Ojo**:
+  - En el crate `windows` 0.101, las funciones `Fwpm*` devuelven `u32` (0 es éxito). El
+    `serverName` de `FwpmEngineOpen0` se pasa como `PCWSTR::null()`, y `RPC_C_AUTHN_WINNT` ya
+    es `u32`.
+  - Las uniones (`FWP_VALUE0`, las direcciones del evento y `FWPM_NET_EVENT5`) se leen según
+    su campo `type` o `ipVersion`.
+  - En la edición 2024 de Rust, dentro de una `unsafe fn` también hace falta un bloque
+    `unsafe { }` para cada operación insegura.
 
 ## Entorno Windows: trampas
 

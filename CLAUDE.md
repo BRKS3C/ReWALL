@@ -221,8 +221,12 @@ interfaz (ver `PLANS.md`).
   - `netsh wfp show filters` y `show state` escriben `filters.xml` y `wfpstate.xml` en la
     carpeta actual: no ejecutarlos en la raíz del repositorio (`.gitignore` los excluye por si
     acaso).
-- **Sin cortafuegos activo**: el Firewall de Windows está desactivado por decisión del
-  usuario, y simplewall y los restos de amwall ya se eliminaron. No hay que activarlo.
+  - `netsh wfp show filters` oculta filtros por defecto (`verbose=off`); `show state` los
+    trae todos.
+- **Cortafuegos**: simplewall y los restos de amwall ya se eliminaron. El usuario no quiso
+  activar el Firewall de Windows, pero el 2026-12-18 (prompt 02) estaba **activado** en los
+  tres perfiles y sus filtros descartaban tráfico de entrada. Su estado no se toca sin que el
+  usuario lo pida.
 - **Fixture real**: `%LOCALAPPDATA%\wfp-backup-2026-12-18` guarda el estado de WFP de antes de
   la limpieza (`filters.xml` y `state.xml`, con amwall instalado). Se copia a
   `tests/fixtures/` solo lo necesario y anonimizado.
