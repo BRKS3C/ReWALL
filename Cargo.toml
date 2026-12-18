@@ -1,0 +1,28 @@
+# Workspace de ReWALL. Las piezas y sus fases están en PLANS.md, "Arquitectura".
+[workspace]
+resolver = "3"
+members = ["crates/*", "tests"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# Las features de `windows` se añaden en cada crate que lo usa (solo `rewall-sys`).
+windows = "0.101"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# Los crates del workspace se añaden aquí cuando otro los usa.
+rewall-model = { path = "crates/rewall-model" }
+
+# `windows` se declara ya para fijar su versión, aunque ningún crate lo use hasta el prompt 10.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

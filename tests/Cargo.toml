@@ -1,0 +1,16 @@
+# La carpeta tests/ como crate del workspace (ver tests/README.md).
+[package]
+name = "rewall-tests"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+rewall-model.workspace = true
+
+[[test]]
+name = "integration"
+path = "integration/main.rs"

@@ -455,3 +455,37 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   instalación se describe en el `SKILLS.md` de ProDOCS, en "Rust".
 - **Ojo**: con la edición 2024, exportar una función C se escribe `#[unsafe(no_mangle)]`.
 - **Comprobado**: 2026-12-18.
+
+### Pasar las comprobaciones de la regla de oro
+- **Cuándo**: antes de fusionar una rama con `main` (y cuando se quiera, mientras se trabaja).
+- **Cómo**: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1`. Ejecuta
+  `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y
+  `cargo test --workspace` desde la raíz, para en el primer fallo y devuelve su código de
+  salida (0 si todo pasa). Los tests de administrador van aparte (`tests/README.md`).
+- **Ojo**: `cargo fmt --all` (sin `--check`) corrige el formato antes de volver a probar.
+- **Comprobado**: 2026-12-18 (prompt 04): en verde, y con un fallo de formato provocado para
+  en `fmt` y devuelve 1.
+
+### Workspace: lints compartidos y dependencias declaradas antes de usarse
+- **Cuándo**: al añadir un crate al workspace o una dependencia a `[workspace.dependencies]`.
+- **Cómo**: cada `Cargo.toml` de crate lleva `[lints]` con `workspace = true` (si falta, cargo
+  avisa "missing `[lints]` to inherit `[workspace.lints]`"). Las dependencias que todavía no
+  usa nadie (por ahora `windows`) no avisan gracias a
+  `[workspace.lints.cargo] unused_workspace_dependencies = "allow"` en el `Cargo.toml` raíz.
+  Los crates propios se añaden a `[workspace.dependencies]` cuando otro crate los usa.
+- **Ojo**: esos avisos son de cargo, no de rustc: `-D warnings` de clippy no los convierte en
+  error, pero ensucian la salida.
+- **Comprobado**: 2026-12-18 con cargo 1.100.1.
+
+### Regenerar la tabla de GUID conocidos de WFP
+- **Cuándo**: si cambia el Windows SDK o falta un nombre de `fwpmu.h` en
+  `crates/rewall-model/src/wellknown.rs`.
+- **Cómo**: `python scripts/gen-wellknown.py "C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/um/fwpmu.h"`
+  y después `cargo fmt --all`. Saca los 318 `DEFINE_GUID` (capas, subcapas, campos,
+  proveedores, callouts y módulos de claves), sin GUID repetidos, y dos tablas ordenadas
+  (por nombre y por GUID) para buscar con `binary_search`.
+- **Ojo**: `netsh wfp` escribe los nombres de `fwpmu.h` (`FWPM_SUBLAYER_MPSSVC_WF`) en vez del
+  GUID. Todos los nombres de claves del estado real del 2026-12-18 están en la tabla, pero
+  las flags no salen de ahí: Windows 11 26300 escribe `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`,
+  que el SDK 26100 no define; el modelo la guarda en `Flags::unknown`.
+- **Comprobado**: 2026-12-18 (prompt 04), SDK 10.0.26100.0.
