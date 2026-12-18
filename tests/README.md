@@ -52,20 +52,28 @@ cargo test -p rewall-tests --features admin-tests -- --test-threads=1
 `--test-threads=1` es obligatorio: todos los tests comparten el mismo motor WFP y en paralelo
 podrían interferir entre sí.
 
-Claude Code no se ejecuta elevado. Para lanzarlos, abre una consola elevada (el usuario acepta
-el aviso de UAC), espera a que termine y lee el log:
+Claude Code no se ejecuta elevado y el usuario no quiere aceptar avisos de UAC. Claude los
+lanza con la tarea de administrador (`SKILLS.md`, "Ejecutar como administrador sin aviso de
+UAC"), mediante un script de `tests/admin/` (solo ASCII), por ejemplo
+`tests/admin/run-admin-tests.ps1`:
 
 ```powershell
-$repo = (Get-Location).Path
-$cmd  = "cd /d `"$repo`" && cargo test -p rewall-tests --features admin-tests -- --test-threads=1 > target\admin-tests.log 2>&1"
-$p = Start-Process cmd -Verb RunAs -Wait -PassThru -ArgumentList '/c', $cmd
-"exit code: $($p.ExitCode)"
+# Raiz del repositorio: dos niveles por encima de tests\admin
+Set-Location (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+cmd /c "cargo test -p rewall-tests --features admin-tests -- --test-threads=1 > target\admin-tests.log 2>&1"
+exit $LASTEXITCODE
+```
+
+Se lanza desde una consola normal y después se lee el log:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 Get-Content target\admin-tests.log -Tail 40
 ```
 
-Esta receta **todavía no está comprobada** (aún no hay código). Cuando funcione, se pasa a
-`SKILLS.md` con los ajustes que hagan falta. El nombre del crate (`rewall-tests`) es
-provisional y se fija en el plan.
+La tarea está comprobada; los tests de administrador **todavía no** (aún no hay código).
+Cuando funcione, se pasa a `SKILLS.md` con los ajustes que hagan falta. El nombre del crate
+(`rewall-tests`) es provisional y se fija en el plan.
 
 ## Los tests que crean filtros usan sesiones WFP dinámicas
 

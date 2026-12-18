@@ -19,6 +19,10 @@ se borra.
 - **Un prompt que ya no sirve (terminado u obsoleto) se borra sin dejar rastro**: del PC, de
   GitHub y del historial de git, siempre, aquí y en ProDOCS. Solo lo innecesario (regla 6 de
   "Prompts por partes" en `CLAUDE.md`). (2026-12-18)
+- **No quiere aceptar avisos de UAC** (quiere poder no estar delante del PC): lo que necesite
+  administrador va por la tarea `\Claude\AdminRunner`, aquí y en ProDOCS. (2026-12-18)
+- **El navegador del MCP se cierra en cuanto deja de hacer falta**, para que no se quede en
+  segundo plano; aquí y en ProDOCS. (2026-12-18)
 - Tiene otro proyecto Rust, **ProDOCS** (`..\ProDOCS`), con la misma organización.
   (2026-12-18)
 

@@ -299,8 +299,9 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 ### Prueba de concepto `wfp-read` (rama `proto/wfp-read`)
 - **Cómo**: ver `prototypes/wfp-read/README.md`. Rust con el crate `windows` 0.101. Todo el
   `unsafe` está en `src/wfp.rs`, y la memoria y los handles se liberan con `Drop`. Se ejecuta
-  elevado con `Start-Process -Verb RunAs` y escribe su salida en un archivo fuera del
-  repositorio, porque lleva rutas e IP reales.
+  como administrador con la tarea `\Claude\AdminRunner` (ver "Claude: herramientas para
+  trabajar mejor") y escribe su salida en un archivo fuera del repositorio, porque lleva rutas
+  e IP reales.
 - **Resultados en este PC** (Windows 11, 2026-12-18):
   - Sin administrador, `FwpmEngineOpen0` funciona, pero `FwpmEngineGetOption0` devuelve 5
     (acceso denegado).
@@ -330,6 +331,55 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - En la edición 2024 de Rust, dentro de una `unsafe fn` también hace falta un bloque
     `unsafe { }` para cada operación insegura.
 
+## Claude: herramientas para trabajar mejor
+
+### Ejecutar como administrador sin aviso de UAC
+- **Cuándo**: cualquier cosa que necesite administrador (WFP real, tests de `tests\admin\`,
+  servicios, `netsh wfp show state`…). El usuario no quiere aceptar avisos de UAC: **no usar
+  `Start-Process -Verb RunAs`**. Vale igual en ReWALL y en ProDOCS.
+- **Cómo**: la tarea programada `\Claude\AdminRunner` (privilegios máximos, solo bajo demanda)
+  ejecuta scripts sin aviso. Desde una consola normal:
+  1. Escribir un script `.ps1` (solo ASCII) en `%LOCALAPPDATA%\ClaudeAdmin\jobs\` o en
+     `tests\admin\` del repositorio. Lo que haya que conservar, que lo deje en archivos.
+  2. Lanzarlo:
+     ```powershell
+     powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script <ruta.ps1> -TimeoutSec 600
+     ```
+     Imprime la salida del script y devuelve su código de salida (126 si se rechaza, 124 si se
+     agota el tiempo). Los resultados quedan en `%LOCALAPPDATA%\ClaudeAdmin\results\`.
+  3. Al terminar, borrar el script de `jobs\`.
+- **Ojo**:
+  - Solo acepta `.ps1` de las carpetas de `C:\ProgramData\ClaudeAdmin\allowed-roots.txt`
+    (`jobs\` y `tests\admin\` de ReWALL y ProDOCS); el resto se rechaza. Todo queda en
+    `C:\ProgramData\ClaudeAdmin\audit.log`.
+  - Esa carpeta solo la pueden modificar los administradores. Para cambiar el ejecutor, se hace
+    con un trabajo de la propia tarea. Ahí están también `install.ps1` y un `README.md`.
+  - El trabajo se ejecuta con el mismo usuario (mismo `%LOCALAPPDATA%` y PATH), elevado y sin
+    ventana: no puede pedir nada por pantalla. Uno a la vez.
+  - **Riesgo**: cualquier programa que se ejecute con este usuario podría escribir un script en
+    esas carpetas y lanzar la tarea para conseguir administrador sin aviso.
+  - Desinstalar (como administrador, por ejemplo con un último trabajo):
+    `Unregister-ScheduledTask -TaskPath '\Claude\' -TaskName 'AdminRunner' -Confirm:$false` y
+    borrar `C:\ProgramData\ClaudeAdmin`.
+- **Comprobado**: 2026-12-18. Instalada con un único aviso de UAC. Un script de `jobs\` se
+  ejecutó como administrador sin aviso; uno de fuera se rechazó; el ejecutor no se pudo
+  modificar sin elevar, y `wfp-read` leyó WFP a través de la tarea.
+
+### Cerrar el navegador del MCP de Helium
+- **Cuándo**: siempre, en cuanto se deja de usar el navegador. El usuario no quiere que se
+  quede en segundo plano (ocupaba 9 procesos y unos 600 MB).
+- **Cómo**: `close_page` no cierra la última pestaña y el MCP no tiene herramienta para cerrar
+  el navegador. Se termina su proceso principal, identificado por su perfil propio, para no
+  tocar un Helium personal del usuario:
+  ```powershell
+  Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'chrome.exe' -and $_.CommandLine -like '*chrome-devtools-mcp\chrome-profile*' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+  ```
+- **Ojo**: el ejecutable de Helium se llama `chrome.exe`
+  (`%LOCALAPPDATA%\imput\Helium\Application\`). La siguiente herramienta `mcp__helium__*` lo
+  vuelve a abrir sola.
+- **Comprobado**: 2026-12-18. Se cerró, `list_pages` lo volvió a abrir y se cerró otra vez sin
+  dejar procesos.
+
 ## Entorno Windows: trampas
 
 ### PowerShell 5.1 y los scripts que no son ASCII
@@ -346,11 +396,6 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 ### P/Invoke desde PowerShell: `$null` llega como `""`
 - **Ojo**: si una API espera `NULL` en un parámetro de texto, se declara como `IntPtr` y se
   pasa `[IntPtr]::Zero`. Con `string` y `$null`, `FwpmEngineOpen0` devolvía `0x32`.
-- **Comprobado**: 2026-12-18.
-
-### Elevar permisos desde un shell sin administrador
-- **Cómo**: `Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','<script>.ps1'`.
-  El script escribe su propio log, porque la salida de la ventana elevada no vuelve.
 - **Comprobado**: 2026-12-18.
 
 ### Git Bash convierte `/c` en `C:/`

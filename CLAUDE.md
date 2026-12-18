@@ -113,7 +113,7 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    - `cargo clippy --workspace --all-targets -- -D warnings`
    - `cargo test --workspace`
    - **tests de administrador**, si el cambio toca WFP, el servicio o el named pipe. Se
-     ejecutan aparte, desde una consola elevada (ver `tests/README.md`).
+     ejecutan aparte, con la tarea de administrador (ver `tests/README.md`).
 4. El resultado se registra en `tests/reports/` con la plantilla `tests/reports/_PLANTILLA.md`.
 5. Si algo falla, no se fusiona. Nunca se borra, se ignora (`#[ignore]`) ni se debilita un
    test para que pase sin que el usuario lo apruebe explícitamente.
@@ -188,7 +188,11 @@ sin la aprobación explícita del usuario.
   (`/graphify query "…"`) antes de leer archivos a mano. Tras cambios grandes, actualizarlo
   con `/graphify . --update`. `graphify-out/` se puede regenerar, así que no se sube.
 - **Navegador**: usar el MCP **`helium`** (navegador Helium), no Chrome, para cualquier tarea
-  web: documentación de Microsoft, pruebas o capturas.
+  web: documentación de Microsoft, pruebas o capturas. **En cuanto deje de hacer falta, se
+  cierra** (preferencia del usuario): el MCP no tiene herramienta para cerrarlo, así que se
+  termina su proceso, solo el del perfil `.cache\chrome-devtools-mcp`. Receta en `SKILLS.md`.
+- **Administrador sin UAC**: lo que necesite administrador se lanza con la tarea
+  `\Claude\AdminRunner`, nunca con `Start-Process -Verb RunAs` (ver "Entorno").
 
 ## Estructura del repositorio
 
@@ -230,7 +234,10 @@ interfaz (ver `PLANS.md`).
 - **Fixture real**: `%LOCALAPPDATA%\wfp-backup-2026-12-18` guarda el estado de WFP de antes de
   la limpieza (`filters.xml` y `state.xml`, con amwall instalado). Se copia a
   `tests/fixtures/` solo lo necesario y anonimizado.
-- **Administrador**: Claude Code no se ejecuta elevado. Lo que necesite administrador se lanza
-  en una consola elevada (el usuario acepta el aviso de UAC) y deja la salida en un archivo que
-  Claude lee después (ver `tests/README.md`).
+- **Administrador**: Claude Code no se ejecuta elevado, y el usuario **no quiere tener que
+  aceptar avisos de UAC**. Lo que necesite administrador se escribe como script `.ps1` en
+  `%LOCALAPPDATA%\ClaudeAdmin\jobs\` o en `tests\admin\` y se lanza, sin aviso, con
+  `C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script <ruta>`, que usa la tarea programada
+  `\Claude\AdminRunner` (instalada el 2026-12-18). Receta en `SKILLS.md`, "Ejecutar como
+  administrador sin aviso de UAC".
 - **GitHub**: repositorio **privado** `BRKS3C/ReWALL`, rama `main`, remoto `origin`.

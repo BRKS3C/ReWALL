@@ -15,6 +15,22 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Historial
 
+### 2026-12-18 — Administrador sin UAC y cerrar el navegador del MCP
+
+**Hecho**
+- Petición del usuario: no tener que aceptar avisos de UAC, aquí y en ProDOCS. Instalada la
+  tarea programada `\Claude\AdminRunner` (`C:\ProgramData\ClaudeAdmin`), con un último aviso
+  de UAC. Ejecuta sin aviso los scripts de `%LOCALAPPDATA%\ClaudeAdmin\jobs\` y `tests\admin\`,
+  rechaza los demás y lo registra todo. Receta en `SKILLS.md`; `CLAUDE.md`, `MEMORY.md` y
+  `tests/README.md` actualizados.
+- Petición del usuario: cerrar el navegador del MCP en cuanto no haga falta. Receta en
+  `SKILLS.md`, regla en `CLAUDE.md` y `MEMORY.md`. Lo mismo en ProDOCS.
+
+**Tests**: tarea comprobada (script permitido, script rechazado, ejecutor protegido y
+`wfp-read` a través de ella). Sin cambios de código en el repositorio.
+
+**Siguiente paso**: ver "Estado actual".
+
 ### 2026-12-18 — Prompt 02: investigación de WFP y prueba de concepto de solo lectura
 
 **Hecho**
