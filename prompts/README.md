@@ -13,7 +13,6 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 02 | [Investigación de WFP y prueba de concepto de solo lectura](02-investigacion-wfp.md) | pendiente |
 | 03 | [Plan del proyecto y prompts de la fase 1](03-plan.md) | pendiente |
 
 `especificacion.md` **no es un prompt**: es la especificación de partida que leen los
