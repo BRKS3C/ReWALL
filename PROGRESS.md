@@ -5,15 +5,37 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Estado actual
 
-- **Fase**: 0. Preparación.
-- **Último hito**: prompt 02 terminado. `SKILLS.md` tiene la sección "WFP: arbitraje y API"
-  (arbitraje, cómo desbloquear, eventos de red, rutas NT y qué explica el caso amwall). La
-  prueba de concepto `prototypes/wfp-read` (rama `proto/wfp-read`, **sin fusionar** con
-  `main`) lee proveedores, subcapas, filtros y descartes reales y recibe eventos en tiempo
-  real.
+- **Fase**: 1. Diagnóstico de solo lectura (sin empezar a programar).
+- **Último hito**: prompt 03 terminado. `PLANS.md` tiene el plan **aprobado por el usuario**:
+  requisitos R01–R38, especificación del diagnóstico con los criterios CA1–CA6 (caso amwall),
+  arquitectura por crates, decisiones abiertas y tomadas, y fases. Los prompts de la fase 1
+  (04–14) están en `prompts/`.
 - **Siguiente paso**: `prompts/04-workspace-modelo.md`.
 
 ## Historial
+
+### 2026-12-18 — Prompt 03: plan del proyecto y prompts de la fase 1
+
+**Hecho**
+- `PLANS.md` completo y aprobado por el usuario:
+  - Requisitos R01–R38 con prioridad y fase.
+  - Especificación del diagnóstico: pasos, simulador de arbitraje con lógica de tres valores,
+    casos A–H, salida de ejemplo y criterios CA1–CA6.
+  - Arquitectura: `rewall-model`, `rewall-netsh`, `rewall-diag`, `rewall-sys`, `rewall-cli` y
+    `rewall-tests` en la fase 1; servicio, pipe y bandeja después.
+  - Decisiones aprobadas: D6 (permitir blando, "forzar" duro), D11 (sin UAC para tocar filtros
+    ajenos, con confirmación y copia) y D12 (comando de emergencia en tres niveles). D4
+    (subcapa `0xFFFF`) y D5 (`serviceName`) aprobadas, pendientes de comprobar en la fase 3.
+    D8: uso personal hasta la fase 5.
+  - Cambios de fase respecto a la especificación: análisis estático, `--watch`, `--state` y
+    `rewall status` en la fase 1.
+- Prompts 04–14 de la fase 1 creados y en `prompts/README.md`.
+- Prompt 03 borrado de `main` y también de la rama `proto/wfp-read`, que lo arrastraba en su
+  historial (lección añadida a la receta de `SKILLS.md`).
+
+**Tests**: sin código; solo documentación.
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-18 — Administrador sin UAC y cerrar el navegador del MCP
 

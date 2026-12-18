@@ -441,7 +441,12 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - GitHub sigue sirviendo los commits huérfanos a quien conozca su SHA hasta su limpieza
     interna. Para borrarlos en el acto: soporte de GitHub o recrear el repositorio.
   - `git filter-repo` no está instalado; `filter-branch` basta para repositorios pequeños.
-- **Comprobado**: 2026-12-18 (prompt 01 de ReWALL).
+  - **Otras ramas**: si una rama viva (por ejemplo, `proto/wfp-read`) contiene el prompt en
+    su historial (`git log --all --oneline -- "$P"`), después de subir `main` se reescribe
+    también: el mismo `filter-branch` con `-- <rama>` (antes, `rm -rf .git/refs/original`) y
+    `git push --force-with-lease=<rama>:<sha remoto> origin <rama>`. Los commits que comparte
+    con `main` salen con los mismos SHA nuevos, porque `filter-branch` es determinista.
+- **Comprobado**: 2026-12-18 (prompt 01 de ReWALL; otras ramas, prompt 03).
 
 ## Rust
 
