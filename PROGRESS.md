@@ -5,14 +5,43 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Estado actual
 
-- **Fase**: 1. Diagnóstico de solo lectura (sin empezar a programar).
-- **Último hito**: prompt 03 terminado. `PLANS.md` tiene el plan **aprobado por el usuario**:
-  requisitos R01–R38, especificación del diagnóstico con los criterios CA1–CA6 (caso amwall),
-  arquitectura por crates, decisiones abiertas y tomadas, y fases. Los prompts de la fase 1
-  (04–14) están en `prompts/`.
+- **Fase**: 1. Diagnóstico de solo lectura.
+- **Último hito**: prompt 04 terminado. Hay workspace de Cargo con `rewall-model` completo
+  (36 tests), los demás crates vacíos, el binario `rewall` (imprime la versión) y
+  `scripts/check.ps1`, que pasa en verde. El plan está en `PLANS.md`; quedan los prompts 05–14.
 - **Siguiente paso**: `prompts/05-fixture-amwall.md`.
 
 ## Historial
+
+### 2026-12-18 — Prompt 04: workspace de Cargo, `rewall-model` y `scripts/check.ps1`
+
+**Hecho**
+- Workspace (edición 2024, `resolver = "3"`, perfil `release` con `lto`, `codegen-units = 1`
+  y `strip`) con `crates/*` y `tests` (`rewall-tests`, test `integration`). Lints de cargo
+  compartidos (`[workspace.lints]`).
+- Crates `rewall-netsh`, `rewall-diag`, `rewall-sys` (sin `forbid(unsafe_code)`) y
+  `rewall-cli` (binario `rewall`), vacíos y documentados.
+- `rewall-model`: `Guid`; `Key` (GUID o nombre desconocido; los nombres de `fwpmu.h` se
+  convierten en su GUID); `wellknown` con los 318 GUID de `fwpmu.h`, generado por
+  `scripts/gen-wellknown.py`; tabla de las 28 capas ALE y de transporte (`layer`); `Flags`
+  con nombres desconocidos; `ActionType`, `FilterAction` y `ActionStrength`
+  (`Filter::action_strength`); `Condition`, `MatchType` y `ConditionValue`; `Provider`,
+  `SubLayer`, `LayerInfo`, `Filter` y `RequestedWeight`; `NetEvent` con `UtcTime`
+  (`FILETIME`); `WfpSnapshot` con índices y `effective_provider`; *trait* `SystemProbe`
+  (archivo, servicio y entradas de desinstalación, con `ProbeError`).
+- **Cambio respecto al prompt**: las claves son `Key`, no `Guid`, porque el prompt 06 pide
+  guardar como "desconocidos" los nombres que no estén en las tablas (decisión en `PLANS.md`).
+- Recetas nuevas en `SKILLS.md` ("Rust"): `check.ps1`, lints del workspace y la tabla de GUID.
+- Rama `feat/workspace-model` fusionada en `main` y borrada; prompt 04 borrado (regla 6).
+
+**Tests**: 37 pasan (36 unitarios y 1 de integración); fmt y clippy limpios. Informe en
+`tests/reports/2026-12-18-feat-workspace-model.md`.
+
+**Para el prompt 06**: `netsh` escribe nombres de `fwpmu.h` en las claves (se leen con
+`Key::parse`) y de flags (con `Flags::from_names`); en el estado real aparece
+`FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`, que el SDK 26100 no trae.
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-18 — Regla: subir a GitHub cada cambio
 

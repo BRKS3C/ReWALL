@@ -2,7 +2,8 @@
 
 - **Fecha**: 2026-12-18
 - **Rama**: `feat/workspace-model`
-- **Commit probado**: `c893f77`
+- **Commit probado**: `54f0e78` (era `c893f77`: el SHA cambió al borrar el prompt 04 del
+  historial; el contenido probado es el mismo)
 - **Qué cambia**: crea el workspace de Cargo de la fase 1 (crates vacíos salvo el modelo), el
   crate `rewall-model` completo y `scripts/check.ps1` (prompt 04).
 
