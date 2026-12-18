@@ -10,7 +10,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   requisitos R01–R38, especificación del diagnóstico con los criterios CA1–CA6 (caso amwall),
   arquitectura por crates, decisiones abiertas y tomadas, y fases. Los prompts de la fase 1
   (04–14) están en `prompts/`.
-- **Siguiente paso**: `prompts/04-workspace-modelo.md`.
+- **Siguiente paso**: `prompts/05-fixture-amwall.md`.
 
 ## Historial
 
