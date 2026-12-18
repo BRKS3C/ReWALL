@@ -1,38 +1,328 @@
 # PLANS.md — Requisitos, hoja de ruta y decisiones
 
-> Se completa en `prompts/03-plan.md`. Hasta entonces, la referencia es
-> `prompts/especificacion.md`.
+Plan del proyecto, escrito en el prompt 03 a partir de `prompts/especificacion.md` y de la
+investigación de WFP del prompt 02 (`SKILLS.md`, secciones "WFP"). **Aprobado por el usuario
+el 2026-12-18.** Lo marcado con ⚠️ está sin comprobar en este PC.
 
 ## Objetivo
 
 **ReWALL**: un cortafuegos de aplicaciones para Windows 10 22H2 y Windows 11 actual, escrito
 completamente en Rust, rápido y ligero. Su función propia: cuando un programa no tiene
 internet, explica qué lo bloquea y de quién es esa regla, aunque no sea de ReWALL, y ofrece
-darle acceso aunque ya esté bloqueado.
+darle acceso aunque ya esté bloqueado, y lo consigue de verdad.
 
 ## Requisitos
 
-*(Pendiente: prompt 03).*
+Prioridad: **Imprescindible** (sin esto no hay versión 1), **Importante** (entra en la
+versión 1) y **Deseable** (después). La fase es la de "Fases", más abajo.
+
+### Diagnóstico ("¿por qué este programa no tiene internet?")
+
+| ID | Requisito | Prioridad | Fase |
+| --- | --- | --- | --- |
+| R01 | Explicar un descarte: programa, filtro, capa, subcapa con su peso, proveedor, tipo de bloqueo (duro, blando o callout) y una conclusión en lenguaje claro | Imprescindible | 1 |
+| R02 | Explicar **sin evento** (análisis estático): simular el arbitraje de WFP para un programa y decir qué filtro ganaría y por qué | Imprescindible | 1 |
+| R03 | Identificar el programa: nombre legible, ejecutable, ruta normal (no NT), editor y firma digital | Imprescindible | 1 |
+| R04 | Decir de quién es el filtro y **si su dueño sigue instalado**, con las pruebas y el grado de certeza | Imprescindible | 1 |
+| R05 | No perderse los casos raros: filtros sin `providerKey` dentro de una subcapa ajena, filtros en capas `*_DISCARD`, callouts y filtros que ya no existen | Imprescindible | 1 |
+| R06 | Proponer las acciones posibles según el caso de arbitraje (en la fase 1 solo se describen) | Imprescindible | 1 |
+| R07 | Analizar también una copia de `netsh wfp show state` (fixtures y copias de seguridad), sin administrador | Importante | 1 |
+| R08 | Separar el ruido (descartes de entrada sin `appId`, *port scan*, SSDP) de lo que importa | Importante | 1 |
+| R09 | Comprobar que la recogida de eventos de WFP está activa y avisar si no | Importante | 1 |
+| R10 | `rewall status`: listar cortafuegos y subcapas ajenos y avisar de proveedores huérfanos **antes** de que un programa falle | Importante | 1 |
+| R11 | Explicar los descartes por capacidades de las apps de la Store (`CAPABILITY_DROP`) | Deseable | 1 |
+| R12 | Diagnóstico en segundos: objetivo < 1 s con unos 600 filtros | Imprescindible | 1 |
+
+### Servicio y avisos
+
+| ID | Requisito | Prioridad | Fase |
+| --- | --- | --- | --- |
+| R13 | Servicio de Windows que recibe los descartes en tiempo real y guarda **su propio historial** (el de WFP es de 100–150 eventos y se vacía al reiniciar) | Imprescindible | 2 |
+| R14 | Aviso ante la primera conexión bloqueada de cada programa, con la explicación y las opciones | Imprescindible | 2 |
+| R15 | Avisos agrupados y limitados: un servicio que reintenta sin parar no inunda la pantalla | Imprescindible | 2 |
+| R16 | Icono en la bandeja del sistema | Imprescindible | 2 |
+| R17 | Registro de conexiones bloqueadas, consultable | Importante | 2 |
+
+### Reglas propias
+
+| ID | Requisito | Prioridad | Fase |
+| --- | --- | --- | --- |
+| R18 | Permitir y bloquear por programa | Imprescindible | 3 |
+| R19 | Modo lista blanca y modo lista negra | Imprescindible | 3 |
+| R20 | Reglas temporales: "hasta reiniciar" y por tiempo | Importante | 3 |
+| R21 | Reglas por servicio de Windows y por app de la Store (paquete) | Importante | 3 |
+| R22 | Lo imprescindible siempre pasa: loopback, DHCP y el DNS del sistema | Imprescindible | 3 |
+
+### Permitir aunque esté bloqueado
+
+| ID | Requisito | Prioridad | Fase |
+| --- | --- | --- | --- |
+| R23 | Permitir que gana de verdad: permitir duro si el bloqueo ajeno está en una subcapa de menos peso; si pesa más o lo mismo, ofrecer desactivar o borrar el filtro ajeno | Imprescindible | 4 |
+| R24 | Desactivar un filtro ajeno (guardar su definición y borrarlo) y poder reactivarlo | Imprescindible | 4 |
+| R25 | Firewall de Windows: cambiar su regla (`INetFwPolicy2`) o permitir duro | Importante | 4 |
+| R26 | Tras actuar, comprobar que el programa ya conecta | Importante | 4 |
+
+### Seguridad
+
+| ID | Requisito | Prioridad | Fase |
+| --- | --- | --- | --- |
+| R27 | Todo objeto WFP de ReWALL cuelga del proveedor y la subcapa con GUID fijos (`CLAUDE.md`) | Imprescindible | 3 |
+| R28 | `rewall remove-all` y la desinstalación lo borran todo; hay comando de emergencia | Imprescindible | 3 |
+| R29 | Nunca se toca un filtro ajeno sin confirmación y sin copia previa (`show state` y `show filters` en una carpeta con fecha) | Imprescindible | 4 |
+| R30 | Solo el usuario desbloquea: named pipe con ACL y verificación del proceso cliente | Imprescindible | 2 |
+| R31 | Los tests no dejan restos: sesiones dinámicas, GUID de test, `192.0.2.0/24` | Imprescindible | todas |
+| R32 | Privacidad: nada sale del PC | Imprescindible | todas |
+
+### No funcionales
+
+| ID | Requisito | Prioridad | Fase |
+| --- | --- | --- | --- |
+| R33 | Windows 10 22H2 y Windows 11 actual | Imprescindible | todas |
+| R34 | Todo el código propio en Rust, con el crate `windows`; sin driver de kernel | Imprescindible | todas |
+| R35 | Menos de 20 MB de RAM y CPU casi a cero en reposo (servicio y bandeja), medidos y anotados | Importante | 2 |
+| R36 | Sin pánicos en el servicio; `unsafe` encerrado en un crate y con `// SAFETY:` | Imprescindible | todas |
+| R37 | Instalador y desinstalador que lo dejan todo limpio | Importante | 5 |
+| R38 | Ejecutables firmados | Deseable | 5 |
 
 ## Especificación del diagnóstico
 
-*(Pendiente: prompt 03. Criterio de aceptación: el caso amwall descrito en
-`prompts/especificacion.md`).*
+El motor de diagnóstico (`rewall-diag`) es Rust puro: no llama a Windows. Trabaja sobre una
+**foto del estado de WFP** (proveedores, subcapas, filtros con sus condiciones y capas) que
+llega de la API en vivo o de un XML de `netsh wfp show state`. Lo que necesita saber del
+sistema (si existe un archivo o un servicio, la firma de un ejecutable, las entradas de
+desinstalación) lo pide a través de un *trait* (`SystemProbe`), que en los tests es falso.
+
+### Entradas
+
+1. **Un evento de descarte** (`FWPM_NET_EVENT5`): tipo, `filterId`, `layerId`, `appId` (ruta
+   NT), dirección, protocolo, direcciones y puertos, `userId`, `packageSid` y hora. Llega del
+   registro de WFP (`--last`), de la suscripción (`--watch`) o de un test.
+2. **Una consulta estática**: un programa (ruta, ejecutable o nombre) y, si se quiere, un
+   destino (`--to ip:puerto`) y un protocolo. Por defecto: salida TCP a un destino de internet
+   cualquiera, en v4 y en v6.
+3. **La foto del estado de WFP**. Siempre de la API o de `show state`, nunca de `show filters`,
+   que oculta filtros.
+
+### Pasos para explicar un evento
+
+1. **Capa**: `layerId` → clave y nombre (`ALE_AUTH_CONNECT_V4`…). Si es una `*_DISCARD`, se
+   dice.
+2. **Filtro**: `filterId` → nombre, acción, flags, peso efectivo y condiciones. En vivo se
+   resuelve en el momento (`FwpmFilterGetById0`). Si ya no existe, se dice: era de una sesión
+   dinámica ya cerrada o se borró.
+3. **Subcapa**: `subLayerKey` → nombre, peso y su proveedor.
+4. **Proveedor**: el `providerKey` del filtro o, **si no tiene**, el de su subcapa (caso
+   amwall). Nombre, descripción, flags y `serviceName`.
+5. **Tipo de bloqueo**: bloqueo de filtro (duro), callout (decide un driver, que puede vetar)
+   o capacidades (Store).
+6. **Categoría del dueño**: ReWALL, Firewall de Windows, otro componente de Windows,
+   cortafuegos, VPN o antivirus conocido, o desconocido. Sale de una tabla de proveedores
+   conocidos (GUID → nombre, categoría y pistas de instalación) y del nombre y la descripción.
+7. **¿Sigue instalado?** Pruebas, de más a menos fiables:
+   - `serviceName` → ¿existe el servicio?, ¿cómo arranca?, ¿está en marcha?
+   - Rutas de programa en las condiciones `ALE_APP_ID` de sus filtros que parezcan suyas
+     (`…\amwall\amwall.exe`) → ¿existen?
+   - Entradas de desinstalación del registro (HKLM y HKCU, 32 y 64 bits) cuyo nombre o editor
+     se parezca al del proveedor.
+   - Pistas de la tabla de proveedores conocidos.
+
+   Resultado: **instalado**, **no instalado**, **probablemente no instalado** o **no se
+   sabe**, siempre con las pruebas que lo apoyan.
+8. **Arbitraje**: se ordenan las subcapas de la capa por peso y se evalúa cada una con los
+   datos del evento (ver "Simulador"). Sale qué subcapa decide, si el bloqueo es duro y si una
+   regla de ReWALL podría ganarle (con la subcapa propuesta en D4).
+9. **"Por qué otros programas sí"**: si en la misma subcapa hay permisos con más peso que el
+   bloqueo para otros programas, se dice (en el caso amwall, la lista blanca "Allow
+   <programa>.exe").
+10. **Acciones posibles**, según el caso (tabla siguiente).
+
+### Simulador de arbitraje (análisis estático)
+
+- Para cada capa (`ALE_AUTH_CONNECT` v4 y v6 por defecto), toma los filtros activos (sin
+  `FWPM_FILTER_FLAG_DISABLED`), los agrupa por subcapa y recorre las subcapas de más a menos
+  peso, y dentro de cada una los filtros de más a menos peso, como WFP (`SKILLS.md`, "Cómo
+  decide WFP").
+- **Condiciones**: las del mismo campo se combinan con O y las de campos distintos con Y
+  (documentación de `FWPM_FILTER0`). Se evalúan con **lógica de tres valores**: *sí*, *no* o
+  *depende* (por ejemplo, del destino si no se da `--to`). Campos de la fase 1: `ALE_APP_ID`,
+  direcciones y puertos remotos y locales, protocolo, `ALE_PACKAGE_ID` y las flags de
+  loopback. Los demás (`ALE_USER_ID` con descriptor de seguridad, interfaz…) dan *depende*.
+- **Resultado** por capa: permitido, bloqueado o depende, con el filtro y la subcapa que
+  deciden y el derecho de acción (duro o blando) al salir de cada subcapa.
+
+### Casos y lo que ReWALL dice y ofrece
+
+| Caso | Cómo se reconoce | Qué dice | Qué ofrece (fase 4) |
+| --- | --- | --- | --- |
+| A. Firewall de Windows | Subcapa `MPSSVC_*` o proveedor de `mpssvc` | Nombre de la regla del firewall | Permitir duro en ReWALL o cambiar la regla del firewall |
+| B. Ajeno instalado, **por debajo** de ReWALL | Dueño instalado; subcapa de menos peso que la de ReWALL | Programa dueño y su filtro | Permitir duro en ReWALL, avisando de qué anula (por ejemplo, el *kill switch* de una VPN) |
+| C. Ajeno instalado, **por encima o igual** | Dueño instalado; subcapa de peso mayor o igual | Que ninguna regla de ReWALL puede ganarle | Remitir al programa dueño (borrar sus filtros puede romperlo, y los volverá a crear) |
+| D. Ajeno **huérfano** (caso amwall) | Dueño no instalado o probablemente no | Que es basura de un programa desinstalado | Desactivar o borrar ese filtro, o todo el proveedor, con confirmación y copia |
+| E. Callout | Acción `FWP_ACTION_CALLOUT_*` | Qué driver decide; puede vetar incluso un permitir duro | Solo explicar |
+| F. ReWALL | Proveedor de ReWALL | La regla propia | Cambiarla |
+| G. Filtro desaparecido | `filterId` sin resolver | Era dinámico o se borró | Volver a probar |
+| H. Capacidades (Store) | `CAPABILITY_DROP` | La app no declara acceso a la red | Nada |
+
+### Salida
+
+- Una estructura (`Diagnosis`): programa, veredicto, filtro y subcapa que deciden, proveedor,
+  dueño con sus pruebas, caso, acciones y notas. Se pinta como texto en español o como JSON
+  (`--json`), que usarán los tests y el servicio.
+- Ejemplo del texto que se busca para el caso amwall:
+
+  ```
+  Java (java.exe) no tiene internet.
+
+    Programa     Java(TM) Platform SE binary · Oracle America, Inc. (firmado)
+                 C:\Program Files\Java\jdk-21\bin\java.exe
+    Lo bloquea   el filtro «amwall default-catch-all», del programa amwall,
+                 que NO está instalado (no tiene servicio y su carpeta ya no existe).
+    Por qué gana bloqueo duro en la subcapa «amwall sublayer», de peso 0xFFFE,
+                 por encima de todas las de Windows: ninguna regla de otro
+                 cortafuegos con menos peso puede ganarle.
+    Otros sí     amwall dejó 172 permisos «Allow <programa>.exe» (curl, node,
+                 winget…); java.exe no está entre ellos.
+
+    Qué se puede hacer
+      1. Borrar las 472 reglas que dejó amwall, con copia previa (fase 4).
+      2. Ver los detalles: rewall why java --details
+  ```
+
+### Criterios de aceptación de la fase 1
+
+- **CA1 — Caso amwall, con evento.** Con el fixture anonimizado del 2026-12-18 y un evento
+  `CLASSIFY_DROP` de `java.exe` (`filterId` 90255, `ALE_AUTH_CONNECT_V4`), el diagnóstico
+  nombra el filtro `amwall default-catch-all`, el proveedor amwall sin `serviceName`, la
+  subcapa de peso `0xFFFE` (por encima de todas las de Windows), el bloqueo duro, el dueño
+  "no instalado" (con un `SystemProbe` falso en el que su carpeta no existe), el caso D y la
+  acción de borrar sus 472 filtros, su subcapa y su proveedor. Se compara con un *golden* en
+  `tests/golden/`.
+- **CA2 — Caso amwall, sin evento.** `why java.exe` sobre el mismo fixture llega a la misma
+  conclusión por el simulador.
+- **CA3 — Los que sí tenían red.** `why curl.exe` sobre el fixture dice que está permitido
+  por un filtro "Allow curl.exe" de más peso que el catch-all.
+- **CA4 — En vivo (administrador).** En este PC, `rewall why --last` explica los descartes
+  reales del Firewall de Windows ("Query User", callouts "Port scan") como caso A o E, y el
+  ruido sale aparte.
+- **CA5 — De punta a punta (test de administrador).** En una sesión dinámica con el
+  proveedor y la subcapa de los tests, un filtro de bloqueo para `192.0.2.1:9`; una conexión
+  da 10013 y `rewall why --last` encuentra ese filtro y lo atribuye al proveedor de los tests.
+- **CA6 — Rapidez.** Cada diagnóstico tarda menos de 1 s; el tiempo se mide y se anota.
 
 ## Arquitectura
 
-*(Pendiente: prompt 03, a partir de la investigación del prompt 02).*
+### Piezas
+
+```
+rewall-ui (bandeja, por usuario)  ──named pipe──►  rewall-service (LocalSystem)
+rewall (CLI)  ──────────────────────────────────►        │
+   │ fase 1: lee WFP él mismo (administrador)            │ lee y escribe WFP,
+   │         o una copia de show state                   │ se suscribe a los eventos
+   ▼                                                     ▼
+rewall-diag (motor, Rust puro) ◄── rewall-model (tipos) ──► rewall-sys (unsafe: WFP, rutas,
+rewall-netsh (XML de netsh) ──────────►                     firma, servicios, registro)
+```
+
+| Crate | Qué es | Fase |
+| --- | --- | --- |
+| `rewall-model` | Tipos puros: capas (tabla GUID → nombre), proveedores, subcapas, filtros, condiciones, acciones, flags y eventos. Sin Windows ni `unsafe` | 1 |
+| `rewall-netsh` | Lee un XML de `netsh wfp show state` (recortando la basura del final) y lo convierte al modelo | 1 |
+| `rewall-diag` | Motor de diagnóstico, simulador de arbitraje, tabla de proveedores conocidos y `SystemProbe` | 1 |
+| `rewall-sys` | El único crate con `unsafe`: WFP (leer en la fase 1; escribir desde la 3), eventos, rutas NT, versión y firma de archivos, servicios y registro. Handles y memoria con `Drop` | 1 |
+| `rewall-cli` | Binario `rewall` | 1 |
+| `rewall-ipc` | Protocolo del named pipe: mensajes, serialización y versión | 2 |
+| `rewall-service` | Servicio de Windows | 2 |
+| `rewall-ui` | Bandeja, avisos y, más adelante, la ventana | 2 |
+| `rewall-tests` | La carpeta `tests/` como crate: `integration/` (siempre) y `admin/` (con la *feature* `admin-tests`), ver `tests/README.md` | 1 |
+
+El código de `prototypes/wfp-read` (rama `proto/wfp-read`) se porta a `rewall-sys`; la rama no
+se fusiona.
+
+### CLI (fase 1)
+
+```
+rewall why <programa> [--to ip[:puerto]] [--tcp|--udp] [--details] [--json]
+rewall why --last [<programa>]       descartes del registro de WFP
+rewall why --watch [<programa>]      se suscribe y explica cada descarte en el momento
+rewall status                        proveedores, subcapas y huérfanos; recogida de eventos
+--state <state.xml>                  analiza una copia de netsh en vez del sistema
+```
+
+En la fase 1 la CLI lee WFP ella misma y necesita una consola de administrador (salvo con
+`--state`). Desde la fase 2 preguntará al servicio por el pipe.
+
+### Servicio (fase 2)
+
+- Cuenta LocalSystem (ver D7). Se suscribe a los descartes con `FwpmNetEventSubscribe4`,
+  resuelve cada uno al momento (el `filterId` caduca) y guarda su propio historial, limitado,
+  en `%ProgramData%\ReWALL\`, con ACL solo para SYSTEM y Administradores.
+- Comprueba que la recogida de eventos está activa y, si no, la activa y lo anota. No cambia
+  las palabras clave (afectan a todo el sistema).
+- Agrupa y limita los avisos antes de mandarlos a la bandeja.
+- Desde la fase 3, gestiona las reglas: la configuración de ReWALL es la fuente de verdad y,
+  al arrancar, el servicio **reconcilia** WFP con ella (crea lo que falte y borra lo suyo que
+  sobre).
+
+### Named pipe (fase 2)
+
+- `\\.\pipe\ReWALL`, creado por el servicio con `PIPE_REJECT_REMOTE_CLIENTS` y una ACL: SYSTEM
+  y Administradores, control total; usuarios interactivos (`S-1-5-4`), lectura y escritura;
+  nada para la red.
+- **Verificación del cliente** para las órdenes que cambian algo: `GetNamedPipeClientProcessId`
+  → la ruta del ejecutable debe ser la de `rewall-ui.exe` instalado en `%ProgramFiles%` (solo
+  lo escriben los administradores) y, si hay firma, la firma de ReWALL; la sesión del cliente
+  debe ser la activa. Las consultas de solo lectura se aceptan de cualquier usuario
+  interactivo.
+- **Límite conocido**: un programa malicioso con la misma cuenta del usuario podría manejar la
+  ventana de ReWALL. Se documenta (ver D11).
+- Protocolo: ver D10.
+
+### Bandeja y ventana (fase 2 y 5)
+
+- Una parte residente mínima: icono de bandeja (`Shell_NotifyIconW`) y avisos *toast* (WinRT,
+  con un AUMID registrado ⚠️). Arranca con la sesión del usuario.
+- Los avisos ofrecen "Permitir siempre", "Permitir hasta reiniciar", "Mantener bloqueado" y
+  "Ver por qué" (los botones de acción llegan con las fases 3 y 4).
+- La ventana completa (reglas, registro, "por qué") se abre bajo demanda; el framework se
+  elige con un prototipo (D1).
+
+### Reglas en WFP (fase 3)
+
+- Proveedor y subcapa de ReWALL con los GUID fijos de `CLAUDE.md`; peso de la subcapa en D4.
+- **Permitir** es blando por defecto (no anula lo que bloqueen otros por debajo); **forzar**
+  es un permitir duro (`CLEAR_ACTION_RIGHT`) que solo se crea cuando el diagnóstico lo pide y
+  el usuario lo confirma (D6). **Bloquear** es duro.
+- Lista blanca: un bloqueo general en la subcapa de ReWALL con menos peso que los permisos.
+- Lo imprescindible (loopback, DHCP, DNS del sistema): permisos con el máximo peso dentro de la
+  subcapa de ReWALL.
+- "Hasta reiniciar" = filtro **estático** (ni persistente ni dinámico): Windows lo quita al
+  reiniciar. "Durante X minutos": el servicio lo borra al vencer.
+- Por servicio: condición con el SID del servicio ⚠️. Por app de la Store: `ALE_PACKAGE_ID`.
+
+### Seguridad y salida limpia (fase 3)
+
+- `rewall remove-all` borra filtros, subcapa y proveedor de ReWALL sin depender del servicio.
+- **Comando de emergencia** (D12), que funciona aunque ReWALL no arranque.
+- Copias antes de tocar nada ajeno: `%ProgramData%\ReWALL\backups\AAAA-MM-DD_HHMMSS\`, con
+  `show state`, `show filters` y la definición completa de cada filtro tocado (para poder
+  reactivarlo con la misma clave).
 
 ## Decisiones abiertas
 
-1. Framework de interfaz: Win32 nativo con el crate `windows`, egui o Slint. Se elegirá con
-   un prototipo que mida RAM y tiempo de arranque.
-2. Instalador y desinstalador; firma del ejecutable.
-3. Cómo "permitir aunque esté bloqueado". El arbitraje ya está investigado (`SKILLS.md`, "WFP:
-   arbitraje y API", apartado "Desbloquear"). Falta decidir el peso de la subcapa de ReWALL y
-   comprobar los casos con un test de administrador en sesión dinámica.
-4. Si el proveedor de ReWALL lleva el `serviceName` de su servicio: así BFE no aplicaría sus
-   filtros persistentes si el servicio deja de arrancar solo (ver `SKILLS.md`).
+Cada una con la recomendación actual (o lo ya aprobado) y cuándo se cierra. Las que el
+usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
+
+| # | Decisión | Recomendación | Se cierra |
+| --- | --- | --- | --- |
+| D1 | Framework de la ventana: Win32 nativo (`windows`), egui o Slint | Se elige con un prototipo que mida RAM y arranque. Ya decidido: bandeja y avisos en Win32 nativo y la ventana en un proceso aparte, bajo demanda | Inicio de la fase 2 |
+| D2 | Instalador: MSI con WiX, Inno Setup o `rewall install` propio | MSI con WiX: instala el servicio de forma estándar y la desinstalación ejecuta `rewall remove-all` | Fase 5 |
+| D3 | Firma de los ejecutables: certificado comercial, firma en la nube de Microsoft o sin firma (SmartScreen avisará) | Depende de D8 | Fase 5 |
+| D4 | Peso de la subcapa de ReWALL | **Aprobada**: `0xFFFF`, por encima de todo lo visto (Windows llega a `0xC000`; amwall usaba `0xFFFE`). Si otro usa también `0xFFFF`, el orden no está definido: el diagnóstico lo detectará y lo dirá | Fase 3, tras el test de arbitraje |
+| D5 | `serviceName` del proveedor de ReWALL = su servicio | **Aprobada**: sí. Si el servicio se deshabilita o desaparece sin limpiar, BFE deja de aplicar sus filtros persistentes al arrancar ⚠️. Es la red de seguridad contra la basura, y además un comando de emergencia | Fase 3, con una prueba con reinicio |
+| D7 | Cuenta del servicio | LocalSystem, recortando privilegios con `RequiredPrivileges` si WFP lo permite | Fase 2 |
+| D8 | ¿Uso personal o publicarlo? Afecta a licencia, firma, idioma y si el repositorio pasa a ser público | **Aprobada**: personal hasta la fase 5; entonces se decide | Fase 5 |
+| D9 | Idioma de la interfaz | Español; inglés solo si se publica | Fase 5 |
+| D10 | Protocolo del pipe | Mensajes JSON (`serde_json`) con prefijo de longitud y número de versión | Fase 2 |
 
 ## Decisiones tomadas
 
@@ -41,11 +331,73 @@ darle acceso aunque ya esté bloqueado.
 | 2026-12-18 | Todo el código propio en Rust y **sin driver de kernel** (solo la API de usuario de WFP) | Rendimiento, bajo consumo y no tener que firmar drivers |
 | 2026-12-18 | Repositorio privado `BRKS3C/ReWALL`, trabajo en ramas y fusión a `main` solo con tests verdes | Misma forma de trabajar que ProDOCS |
 | 2026-12-18 | Desinstalar ReWALL borra todos sus objetos de WFP; nunca se tocan filtros ajenos sin confirmación y sin copia | Lección del incidente con amwall y simplewall |
+| 2026-12-18 | Crate `windows` (0.101 en el prototipo) para WFP, servicio y avisos; nada de crates envoltorio de terceros para esto | Lo pide la especificación; el prototipo ya funciona con él |
+| 2026-12-18 | Solo `FwpmNetEventEnum5` y `FwpmNetEventSubscribe4`, sin alternativas para versiones viejas | Windows 10 22H2 y Windows 11 los tienen (desde 1809) |
+| 2026-12-18 | El estado de WFP se lee de la API o de `show state`, nunca de `show filters` | `show filters` oculta filtros (faltaban 6 de amwall) |
+| 2026-12-18 | No fiarse del registro de eventos de WFP: suscripción (`--watch` y el servicio) y análisis estático | Es circular, de 100–150 eventos, y se vacía al reiniciar |
+| 2026-12-18 | El motor de diagnóstico es Rust puro sobre un modelo propio, alimentado por la API o por XML de netsh, y con las comprobaciones del sistema detrás de un *trait* | Testeable con el fixture amwall sin administrador |
+| 2026-12-18 | La fase 1 es una CLI de solo lectura, sin servicio | Útil desde el primer día y sin riesgo |
+| 2026-12-18 | "Desactivar" un filtro ajeno es guardar su definición completa y borrarlo | WFP no sabe desactivar filtros |
+| 2026-12-18 | ReWALL no cambia las palabras clave de la recogida de eventos | Afectan a todo el sistema y lo que ReWALL necesita ya se registra por defecto |
+| 2026-12-18 | **D6**: permitir es blando por defecto; "forzar" (permitir duro) solo cuando el diagnóstico lo pide y el usuario lo confirma | Que ReWALL no anule en silencio el *kill switch* de una VPN ni el Firewall de Windows |
+| 2026-12-18 | **D11**: borrar o desactivar filtros ajenos se confirma en la ventana de ReWALL, sin UAC ni contraseña, siempre con copia previa. Se documenta el límite del malware con la misma cuenta | El servicio ya tiene los permisos; el usuario no quiere avisos de UAC |
+| 2026-12-18 | **D12**: comando de emergencia en tres niveles: `rewall remove-all` (sin servicio); `rewall-rescue.ps1` (ASCII, en la instalación y en el repositorio), que borra por GUID con P/Invoke; y, si D5 se confirma, deshabilitar el servicio y reiniciar. Se implementa en la fase 3, antes del primer objeto persistente, y se documenta en `CLAUDE.md` y `SKILLS.md` | Salir limpio aunque ReWALL no arranque |
+| 2026-12-18 | Crates del workspace: `rewall-model`, `rewall-netsh`, `rewall-diag`, `rewall-sys`, `rewall-cli` y `rewall-tests` en la fase 1 (ver "Arquitectura") | Separar lo puro (testeable sin administrador) de lo que llama a Windows |
 
-## Fases (propuesta)
+## Fases
 
-1. Diagnóstico de solo lectura (`rewall why`).
-2. Servicio y avisos de bloqueo.
-3. Reglas propias, primero en sesión dinámica y después persistentes.
-4. "Permitir aunque esté bloqueado" frente a reglas ajenas.
-5. Interfaz completa e instalador con desinstalación limpia.
+Ajustadas a lo aprendido en el prompt 02. Cada fase termina con sus criterios cumplidos, sus
+tests en verde y su informe en `tests/reports/`.
+
+### Fase 1 — Diagnóstico de solo lectura
+
+`rewall why` y `rewall status` explican por qué un programa no tiene red sin tocar nada.
+- Cambios respecto a la especificación: además de `--last`, **análisis estático**
+  (`why <programa>`) y **suscripción** (`--watch`), porque el registro de WFP es pequeño y se
+  vacía al reiniciar; lectura de copias de `show state` (`--state`); filtrado del ruido.
+- Hecha cuando se cumplen CA1–CA6.
+
+### Fase 2 — Servicio y avisos
+
+- Primero, el prototipo de interfaz que decide D1 (RAM y arranque medidos).
+- Servicio (sin escribir en WFP, salvo activar la recogida si está apagada), historial
+  propio, named pipe con ACL y verificación del cliente, bandeja y avisos agrupados y
+  limitados, y comandos de desarrollo para instalar y quitar el servicio.
+- Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
+  y la bandeja cumplen R35 (medido).
+
+### Fase 3 — Reglas propias
+
+1. Test de arbitraje en sesión dinámica (los tres casos de `SKILLS.md`, "Desbloquear") →
+   cierra D4.
+2. Proveedor y subcapa propios, `remove-all` y comando de emergencia (D12), antes de crear
+   nada persistente.
+3. Reglas en la sesión dinámica del servicio: si el servicio muere, desaparecen.
+4. Reglas persistentes, reconciliación al arrancar y `serviceName` (D5); lista blanca y
+   negra, lo imprescindible, temporales, por servicio y por paquete.
+- Hecha cuando las reglas sobreviven a un reinicio, `remove-all` no deja nada y los avisos
+  permiten o bloquean.
+
+### Fase 4 — Permitir aunque esté bloqueado
+
+- Casos A–E de la tabla: forzar (permitir duro), desactivar y reactivar ajenos, borrar un
+  proveedor huérfano, Firewall de Windows con `INetFwPolicy2`; copia y confirmación siempre.
+- Comprobar después que el programa conecta.
+- Hecha cuando un escenario como el de amwall, recreado con el proveedor de los tests, se
+  resuelve desde el aviso.
+
+### Fase 5 — Interfaz completa e instalador
+
+- Ventana completa, instalador (D2), desinstalación limpia, firma (D3), acceso directo con
+  AUMID y arranque de la bandeja con la sesión.
+- Hecha cuando instalar, usar y desinstalar deja el sistema como estaba (`show state` antes y
+  después).
+
+## Riesgos
+
+- **"¿Sigue instalado?"** es heurístico cuando el proveedor no tiene servicio: siempre se
+  muestran las pruebas y la certeza, nunca un sí o un no a secas.
+- **Empate de pesos** con otro producto en `0xFFFF`: orden sin documentar; se detecta y se
+  avisa.
+- **Callouts**: deciden drivers que ReWALL no ve por dentro; pueden vetar un permitir duro.
+- **Malware con la cuenta del usuario** podría manejar la interfaz (D11).
