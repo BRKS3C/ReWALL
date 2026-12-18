@@ -1,8 +1,7 @@
-# Prompt inicial — ReWALL
+# Especificación de partida — ReWALL
 
-Pega el bloque de abajo en una sesión nueva de Claude Code abierta en
-`C:\Users\zJuanlx\Desktop\A\VM\ReWALL`. También basta con escribir: *"Lee PROMPT_INICIAL.md y
-haz lo que pide"*.
+Documento de referencia: **no es un prompt para ejecutar**. Lo leen los prompts de esta
+carpeta (índice en `prompts/README.md`), cada uno solo en las secciones que necesita.
 
 ---
 
@@ -131,7 +130,7 @@ Sigue la misma organización que mi proyecto ProDOCS, que está en `..\OmnitextP
     cómo ejecutarlos.
 - **Al terminar cada sesión**: actualizar `PROGRESS.md` y hacer commit y push.
 - **El repositorio privado ya existe**: `https://github.com/BRKS3C/ReWALL`, rama `main`, con el
-  remoto `origin` configurado. Este archivo ya está subido.
+  remoto `origin` configurado.
 - **Herramientas**: `/graphify` para ahorrar tokens cuando el código crezca, y el MCP del
   navegador **Helium** (no Chrome) para cualquier consulta web.
 
@@ -152,17 +151,15 @@ Sigue la misma organización que mi proyecto ProDOCS, que está en `..\OmnitextP
   el mejor fixture para los tests del motor de diagnóstico. Copia a `tests/fixtures/` solo lo
   necesario, **anonimiza las rutas de usuario** y anota su origen.
 
-## Qué quiero en esta primera sesión
+## Fases propuestas (se ajustan en el plan)
 
-1. Crear la documentación y la estructura, y subirlas a GitHub.
-2. Escribir en `PLANS.md` los requisitos, la arquitectura, las decisiones abiertas y las
-   fases. Propuesta de fases:
-   1. **Diagnóstico de solo lectura**: `rewall why <programa>` y `rewall why --last`
-      explican por qué un programa no tiene red, sin tocar nada. Es útil desde el primer día y
-      no tiene riesgo.
-   2. **Servicio y avisos** de bloqueo.
-   3. **Reglas propias** (permitir y bloquear), primero en sesión dinámica y después
-      persistentes.
-   4. **"Permitir aunque esté bloqueado"** frente a reglas ajenas.
-   5. **Interfaz completa e instalador**, con un desinstalador que lo deje todo limpio.
-3. Enseñarme el plan antes de empezar a programar la fase 1.
+1. **Diagnóstico de solo lectura**: `rewall why <programa>` y `rewall why --last` explican
+   por qué un programa no tiene red, sin tocar nada. Es útil desde el primer día y no tiene
+   riesgo.
+2. **Servicio y avisos** de bloqueo.
+3. **Reglas propias** (permitir y bloquear), primero en sesión dinámica y después
+   persistentes.
+4. **"Permitir aunque esté bloqueado"** frente a reglas ajenas.
+5. **Interfaz completa e instalador**, con un desinstalador que lo deje todo limpio.
+
+El plan se enseña al usuario y se aprueba antes de programar la fase 1.
