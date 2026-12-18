@@ -3,13 +3,16 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Cómo usarlos**: abre Claude Code en esta carpeta y escribe, por ejemplo, *"Haz
-prompts/01-base-del-proyecto.md"*. Cuando Claude diga que ha terminado, haz `/clear` y pásale
-el siguiente.
+**Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
+con el primero de la tabla. Cuando Claude diga que ha terminado, haz `/clear` y pásale el
+siguiente.
+
+**Solo hay prompts vivos**: cuando uno termina o queda obsoleto, Claude lo borra del PC y de
+GitHub y quita su fila (regla 6 de "Prompts por partes" en `CLAUDE.md`). Lo que se hizo queda
+en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 01 | [Base del proyecto: documentación, tests y repositorio](01-base-del-proyecto.md) | hecho (2026-12-18) |
 | 02 | [Investigación de WFP y prueba de concepto de solo lectura](02-investigacion-wfp.md) | pendiente |
 | 03 | [Plan del proyecto y prompts de la fase 1](03-plan.md) | pendiente |
 
