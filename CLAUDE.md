@@ -216,8 +216,16 @@ sin la aprobación explícita del usuario.
 ReWALL/
 ├── CLAUDE.md  MEMORY.md  PROGRESS.md  PLANS.md  SKILLS.md
 ├── .gitignore  .gitattributes
+├── Cargo.toml  Cargo.lock Workspace de Cargo (edición 2024); Cargo.lock sí se sube
+├── crates/                Un crate por pieza (ver PLANS.md, "Arquitectura" → "Piezas")
+│   ├── rewall-model/      Tipos puros de WFP y el trait SystemProbe
+│   ├── rewall-netsh/      Lector del XML de netsh wfp show state
+│   ├── rewall-diag/       Motor de diagnóstico y simulador de arbitraje
+│   ├── rewall-sys/        El único crate con unsafe: API de Windows
+│   └── rewall-cli/        Binario rewall
+├── scripts/               check.ps1 (comprobaciones de la regla de oro) y generadores
 ├── prompts/               Especificación y prompts por partes (ver prompts/README.md)
-└── tests/                 Tests y material de pruebas (ver tests/README.md)
+└── tests/                 Crate rewall-tests y material de pruebas (ver tests/README.md)
     ├── integration/       Tests de integración sin permisos especiales
     ├── admin/             Tests que necesitan administrador (WFP real, servicio)
     ├── fixtures/          Estados de WFP y eventos de ejemplo, anonimizados
@@ -225,8 +233,10 @@ ReWALL/
     └── reports/           Informe de cada ejecución de tests antes de fusionar
 ```
 
-El workspace de Cargo se añadirá cuando el plan fije la arquitectura y el framework de
-interfaz (ver `PLANS.md`).
+Las comprobaciones de la regla de oro se pasan juntas con
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1` (para en el primer
+fallo y devuelve su código de salida). Los crates de las fases 2 y siguientes (`rewall-ipc`,
+`rewall-service`, `rewall-ui`) se añaden a `crates/` cuando toquen.
 
 ## Entorno
 

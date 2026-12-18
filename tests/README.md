@@ -17,9 +17,9 @@ principios de seguridad que estos tests deben respetar, en "Seguridad".
 Los **tests unitarios** no van aquí. En Rust viven junto al código que prueban, en un módulo
 `#[cfg(test)] mod tests` dentro del mismo archivo, y nunca necesitan administrador.
 
-Cuando exista el workspace de Cargo, esta carpeta se compilará como un crate miembro (nombre
-provisional `rewall-tests`), para que `cargo test --workspace` ejecute `integration/` junto a
-todo lo demás.
+Esta carpeta es un crate miembro del workspace, `rewall-tests` (`tests/Cargo.toml`), para que
+`cargo test --workspace` ejecute `integration/` (el test `integration`, con su raíz en
+`integration/main.rs`) junto a todo lo demás.
 
 ## Tests que necesitan administrador
 
