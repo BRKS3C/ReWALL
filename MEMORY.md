@@ -14,6 +14,9 @@ se borra.
 - Trabaja con **prompts por partes** y hace `/clear` entre uno y otro para ahorrar tokens.
   Prefiere que Claude lea lo mínimo. (2026-12-18)
 - Todo se prueba antes de llegar a `main`. (2026-12-18)
+- **Todo se sube a GitHub, cada cambio**: commit y push en cuanto se hace, también en las
+  ramas de trabajo; nada se queda solo en local. Aquí y en ProDOCS. Regla en `CLAUDE.md`.
+  (2026-12-18)
 - Para tareas web usa el navegador **Helium** (MCP `helium`), no Chrome. (2026-12-18)
 - Para ahorrar tokens en código grande, usar **graphify**. (2026-12-18)
 - **Un prompt que ya no sirve (terminado u obsoleto) se borra sin dejar rastro**: del PC, de

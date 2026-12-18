@@ -14,6 +14,17 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Historial
 
+### 2026-12-18 — Regla: subir a GitHub cada cambio
+
+**Hecho**
+- Petición del usuario: cada cambio se sube a GitHub en cuanto se hace (commit y push, también
+  en las ramas de trabajo), aquí y en ProDOCS. Sección nueva en `CLAUDE.md` ("Todo se sube a
+  GitHub, cada cambio") y línea en `MEMORY.md`. Lo mismo en ProDOCS.
+
+**Tests**: sin código; solo documentación.
+
+**Siguiente paso**: ver "Estado actual".
+
 ### 2026-12-18 — Prompt 03: plan del proyecto y prompts de la fase 1
 
 **Hecho**

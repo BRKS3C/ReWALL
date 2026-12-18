@@ -98,7 +98,23 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    fecha, lo que se hizo, el estado de los tests y el siguiente paso.
 2. Recetas nuevas, a `SKILLS.md`; cambios de plan, a `PLANS.md`; preferencias o decisiones
    duraderas del usuario, a `MEMORY.md`.
-3. Hacer commit y push a GitHub. Nada debe quedarse solo en local.
+3. Comprobar que todo está en GitHub (ver "Todo se sube a GitHub, cada cambio"). Nada debe
+   quedarse solo en local.
+
+## Todo se sube a GitHub, cada cambio
+
+Decisión del usuario (2026-12-18), aquí y en ProDOCS: **cada cambio se sube a GitHub en cuanto
+se hace**, no solo al final de la sesión.
+
+- Cada cambio con sentido propio se guarda en un commit al terminarlo (no se acumulan cambios
+  sin commit) y ese commit se sube con `git push` en el momento.
+- Vale para `main` y para las ramas de trabajo (`feat/…`, `fix/…`, `refactor/…`): la rama se
+  publica con su primer commit (`git push -u origin <rama>`). Subir una rama no es fusionarla:
+  la regla de oro sigue igual.
+- Antes de dar algo por terminado, `git status -sb` debe mostrar la rama igual que `origin`,
+  sin commits pendientes de subir ni cambios sin commit.
+- Lo que no debe subirse sigue sin subirse: secretos y datos personales sin anonimizar (ver
+  "Convenciones").
 
 ## Regla de oro: nada llega a `main` sin tests
 
