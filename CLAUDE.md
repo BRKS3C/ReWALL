@@ -39,7 +39,7 @@ decisiones, en `PLANS.md`.
 | `PLANS.md` | Requisitos, especificaciones, arquitectura, fases y decisiones | Cuando se decide algo o cambia el alcance |
 | `SKILLS.md` | Recetario: comandos, técnicas y lecciones aprendidas y **comprobadas** | Cuando se aprende cómo hacer algo |
 | `tests/README.md` | Política y estructura de los tests, incluidos los de administrador | Cuando cambia la forma de testear |
-| `prompts/README.md` | Índice de los prompts por partes y su estado | Al crear un prompt o al terminarlo |
+| `prompts/README.md` | Índice de los prompts pendientes y su estado | Al crear un prompt o al borrarlo |
 
 `SKILLS.md` es documentación del proyecto. No tiene relación con las "skills" de Claude Code.
 
@@ -65,8 +65,8 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
 3. **Cada prompt dice qué leer, y solo eso** (secciones concretas, no documentos enteros, y
    graphify si el código es grande), qué hacer y cuándo está terminado, con criterios
    comprobables.
-4. **Al terminar un prompt**: marcarlo como hecho en `prompts/README.md`, actualizar
-   `PROGRESS.md` (y `MEMORY.md` si hubo alguna preferencia o decisión duradera), hacer commit
+4. **Al terminar un prompt**: borrarlo (regla 6), actualizar `PROGRESS.md` anotando qué
+   prompt se hizo (y `MEMORY.md` si hubo alguna preferencia o decisión duradera), hacer commit
    y push, y decir al usuario: *"Prompt NN terminado. Haz
    `/clear` y pásame `prompts/<siguiente>.md`."*
 5. Plantilla:
@@ -78,6 +78,16 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    Terminado cuando: …
    Al acabar: regla 4 de "Prompts por partes" (CLAUDE.md). Siguiente: prompts/…
    ```
+6. **Un prompt que ya no sirve se borra, del PC y de GitHub, siempre y sin preguntar**
+   (decisión del usuario, 2026-12-18; vale igual en ReWALL y en ProDOCS). Ya no sirve cuando
+   está terminado o cuando un cambio de plan lo deja obsoleto o sustituido. Cómo:
+   - Antes, lo que haya que conservar de él pasa a `PROGRESS.md`, `PLANS.md` o `SKILLS.md`.
+   - `git rm prompts/NN-nombre.md`, quitar su fila de `prompts/README.md` y corregir los
+     enlaces que apuntaban a él.
+   - Commit `docs(prompts): borrar prompt NN (terminado|obsoleto)` y push.
+   - El historial de git no se reescribe: el archivo deja de estar en el PC y en GitHub, pero
+     sigue en commits antiguos.
+   - `prompts/especificacion.md` no es un prompt y no se borra.
 
 ## Al terminar cada sesión o prompt
 

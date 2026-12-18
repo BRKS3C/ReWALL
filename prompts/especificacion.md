@@ -115,8 +115,8 @@ eliminar las reglas que dejó amwall?"*
 
 ## Organización del proyecto
 
-Sigue la misma organización que mi proyecto ProDOCS, que está en `..\OmnitextPRO` (o en
-`..\ProDOCS` si ya renombré la carpeta). Puedes leer sus documentos como referencia.
+Sigue la misma organización que mi proyecto ProDOCS, que está en `..\ProDOCS`. Puedes leer
+sus documentos como referencia.
 
 - Crea `CLAUDE.md`, `PROGRESS.md`, `PLANS.md` y `SKILLS.md`. Todo en español; los
   identificadores de código, en inglés.

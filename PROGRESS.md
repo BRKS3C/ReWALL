@@ -13,6 +13,21 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Historial
 
+### 2026-12-18 — Regla: borrar los prompts que ya no sirven
+
+**Hecho**
+- Petición del usuario: un prompt terminado u obsoleto se borra del PC y de GitHub, siempre,
+  en ReWALL y en ProDOCS. Queda en la regla 6 de "Prompts por partes" (`CLAUDE.md`), en
+  `MEMORY.md` y en `prompts/README.md`, aquí y en ProDOCS.
+- Borrado `prompts/01-base-del-proyecto.md` (terminado). Lo que hizo está en la entrada
+  "Prompt 01" de este historial.
+- La carpeta de ProDOCS ya es `..\ProDOCS`: corregido en `MEMORY.md` y en
+  `prompts/especificacion.md`.
+
+**Tests**: no aplica (solo documentación).
+
+**Siguiente paso**: ver "Estado actual".
+
 ### 2026-12-18 — Prompt 01: base del proyecto
 
 **Hecho**
