@@ -225,10 +225,10 @@ rewall-netsh (XML de netsh) ──────────►                   
 
 | Crate | Qué es | Fase |
 | --- | --- | --- |
-| `rewall-model` | Tipos puros: capas (tabla GUID → nombre), proveedores, subcapas, filtros, condiciones, acciones, flags y eventos. Sin Windows ni `unsafe` | 1 |
+| `rewall-model` | Tipos puros: capas (tabla GUID → nombre), proveedores, subcapas, filtros, condiciones, acciones, flags, eventos y el *trait* `SystemProbe`. Sin Windows ni `unsafe` | 1 |
 | `rewall-netsh` | Lee un XML de `netsh wfp show state` (recortando la basura del final) y lo convierte al modelo | 1 |
-| `rewall-diag` | Motor de diagnóstico, simulador de arbitraje, tabla de proveedores conocidos y `SystemProbe` | 1 |
-| `rewall-sys` | El único crate con `unsafe`: WFP (leer en la fase 1; escribir desde la 3), eventos, rutas NT, versión y firma de archivos, servicios y registro. Handles y memoria con `Drop` | 1 |
+| `rewall-diag` | Motor de diagnóstico, simulador de arbitraje y tabla de proveedores conocidos. Pregunta al sistema solo a través de `SystemProbe` | 1 |
+| `rewall-sys` | El único crate con `unsafe`: WFP (leer en la fase 1; escribir desde la 3), eventos, rutas NT, versión y firma de archivos, servicios y registro, y `LiveProbe` (el `SystemProbe` real). Handles y memoria con `Drop` | 1 |
 | `rewall-cli` | Binario `rewall` | 1 |
 | `rewall-ipc` | Protocolo del named pipe: mensajes, serialización y versión | 2 |
 | `rewall-service` | Servicio de Windows | 2 |
