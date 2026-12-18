@@ -11,7 +11,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   prueba de concepto `prototypes/wfp-read` (rama `proto/wfp-read`, **sin fusionar** con
   `main`) lee proveedores, subcapas, filtros y descartes reales y recibe eventos en tiempo
   real.
-- **Siguiente paso**: `prompts/03-plan.md`.
+- **Siguiente paso**: `prompts/04-workspace-modelo.md`.
 
 ## Historial
 

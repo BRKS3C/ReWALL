@@ -13,7 +13,6 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 03 | [Plan del proyecto y prompts de la fase 1](03-plan.md) | pendiente |
 | 04 | [Workspace de Cargo, `rewall-model` y script de comprobaciones](04-workspace-modelo.md) | pendiente |
 | 05 | [Fixture del caso amwall, anonimizado](05-fixture-amwall.md) | pendiente |
 | 06 | [`rewall-netsh`: leer una copia de `netsh wfp show state`](06-lector-netsh.md) | pendiente |
