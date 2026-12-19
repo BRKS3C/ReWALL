@@ -55,6 +55,27 @@ pub enum ServiceState {
     },
 }
 
+/// Carpetas del sistema en las que se instalan los programas. La tabla de proveedores conocidos
+/// de `rewall-diag` dice dónde busca cada producto su programa a partir de ellas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KnownFolder {
+    /// `Program Files`: programas de 64 bits.
+    ProgramFiles,
+    /// `Program Files (x86)`: programas de 32 bits en un Windows de 64 bits.
+    ProgramFilesX86,
+}
+
+impl KnownFolder {
+    /// Nombre de la variable de entorno equivalente, para mostrar una ruta sin resolver
+    /// (`%ProgramFiles%\…`).
+    pub fn env_name(self) -> &'static str {
+        match self {
+            Self::ProgramFiles => "ProgramFiles",
+            Self::ProgramFilesX86 => "ProgramFiles(x86)",
+        }
+    }
+}
+
 /// Una entrada de "Programas y características" (`...\CurrentVersion\Uninstall\*`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UninstallEntry {
@@ -96,6 +117,10 @@ pub trait SystemProbe {
 
     /// Programas instalados, de la máquina y del usuario, en 64 y 32 bits.
     fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError>;
+
+    /// Ruta de una carpeta del sistema (`C:\Program Files`). `None` si no existe en este
+    /// equipo (`Program Files (x86)` en un Windows de 32 bits).
+    fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError>;
 }
 
 #[cfg(test)]
@@ -133,6 +158,13 @@ mod tests {
         fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
             Ok(Vec::new())
         }
+
+        fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(match folder {
+                KnownFolder::ProgramFiles => Some(PathBuf::from(r"C:\Program Files")),
+                KnownFolder::ProgramFilesX86 => None,
+            })
+        }
     }
 
     #[test]
@@ -158,6 +190,12 @@ mod tests {
             Ok(Some(PathBuf::from(r"C:\x\y.exe")))
         );
         assert_eq!(probe.nt_to_dos_path("System"), Ok(None));
+        assert_eq!(
+            probe.known_folder(KnownFolder::ProgramFiles),
+            Ok(Some(PathBuf::from(r"C:\Program Files")))
+        );
+        assert_eq!(probe.known_folder(KnownFolder::ProgramFilesX86), Ok(None));
+        assert_eq!(KnownFolder::ProgramFilesX86.env_name(), "ProgramFiles(x86)");
     }
 
     #[test]

@@ -1,47 +1,38 @@
-//! El dueño de un filtro: quién es (paso 6) y si sigue instalado (paso 7), versión mínima.
+//! El dueño de un filtro: quién es (paso 6 de "Pasos para explicar un evento" en `PLANS.md`) y
+//! si sigue instalado (paso 7).
 //!
-//! Pruebas que mira, de más a menos fiables:
-//! - El servicio del proveedor (`serviceName` → [`SystemProbe::service_state`]).
-//! - Los programas de las condiciones `ALE_APP_ID` de sus filtros que parecen suyos (su
-//!   ejecutable o una de sus carpetas se llaman como el proveedor) → ¿existen?
+//! **Quién es**: la tabla de proveedores conocidos ([`crate::known`]), por la clave del proveedor
+//! que responde del filtro o, si no hay ninguno, por la de su subcapa. Si no está en la tabla,
+//! los objetos de Windows de `fwpmu.h` y los proveedores del servicio `mpssvc`; y si tampoco,
+//! una palabra del nombre o la descripción ("firewall", "VPN"…).
 //!
-//! El prompt 09 añade las entradas de desinstalación y la tabla de proveedores conocidos.
+//! **¿Sigue instalado?** Pruebas, de más a menos fiables:
+//! 1. El servicio del proveedor (`serviceName` → [`SystemProbe::service_state`]).
+//! 2. Los programas de las condiciones `ALE_APP_ID` de sus filtros que parecen suyos (su
+//!    ejecutable o una de sus carpetas se llaman como el proveedor) → ¿existen?
+//! 3. Las entradas de "Programas instalados" cuyo nombre o editor se parecen al proveedor (o a
+//!    los nombres de la tabla).
+//! 4. Las pistas de la tabla: sus servicios y dónde se instala su programa.
+//!
+//! Cualquier prueba de que está gana: es lo prudente, porque no se ofrece borrar lo de un
+//! programa que quizá sigue ahí. Sin ninguna, un servicio declarado que ya no existe dice "no
+//! instalado"; un programa suyo que no está, ni él ni su carpeta, también (salvo que no se haya
+//! podido comprobar su servicio); el resto de ausencias, "probablemente no instalado", y sin
+//! pruebas, "no se sabe". No aparecer en "Programas instalados" no prueba nada por sí solo
+//! (muchos programas no se registran ahí), pero se muestra.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rewall_model::{
-    Filter, Guid, Key, Provider, ServiceState, StartType, SubLayer, SystemProbe, WfpSnapshot,
-    known_name, wellknown as wk,
+    Filter, Key, KnownFolder, Provider, ServiceState, StartType, SubLayer, SystemProbe,
+    UninstallEntry, WfpSnapshot, known_name, wellknown as wk,
 };
 
-use crate::diagnosis::{Evidence, InstallState, OwnerCategory, OwnerStatus};
-use rewall_model::identity::REWALL_PROVIDER;
-
-/// Subcapas del Firewall de Windows: las `MPSSVC_*` de `fwpmu.h` y la de su proveedor IPsec,
-/// sacadas del fixture del caso amwall (`tests/fixtures/README.md`).
-const FIREWALL_SUBLAYERS: &[Guid] = &[
-    wk::FWPM_SUBLAYER_MPSSVC_WF,
-    wk::FWPM_SUBLAYER_MPSSVC_WSH,
-    wk::FWPM_SUBLAYER_MPSSVC_QUARANTINE,
-    wk::FWPM_SUBLAYER_MPSSVC_EDP,
-    wk::FWPM_SUBLAYER_MPSSVC_TENANT_RESTRICTIONS,
-    wk::FWPM_SUBLAYER_MPSSVC_APP_ISOLATION,
-    // "Microsoft Corporation", peso 40961, del proveedor "Microsoft Windows Defender Firewall
-    // IPsec".
-    Guid::from_u128(0x9ba30013_c84e_47e5_ac6e_1e1aed72fa69),
-];
-
-/// Proveedores del Firewall de Windows (todos dicen `serviceName` `mpssvc` en el fixture).
-const FIREWALL_PROVIDERS: &[Guid] = &[
-    wk::FWPM_PROVIDER_MPSSVC_WF,
-    wk::FWPM_PROVIDER_MPSSVC_WSH,
-    wk::FWPM_PROVIDER_MPSSVC_EDP,
-    wk::FWPM_PROVIDER_MPSSVC_TENANT_RESTRICTIONS,
-    wk::FWPM_PROVIDER_MPSSVC_APP_ISOLATION,
-    // "Microsoft Windows Defender Firewall IPsec", servicio `MPSSVC`.
-    Guid::from_u128(0x1bebc969_61a5_4732_a177_847a0817862a),
-];
+use crate::diagnosis::{
+    CategorySource, Evidence, InstallState, OwnerCategory, OwnerStatus, ProductKind, UninstallMatch,
+};
+use crate::known::{KnownCategory, KnownObject, known_provider, known_sublayer};
 
 /// Servicio del Firewall de Windows.
 const FIREWALL_SERVICE: &str = "mpssvc";
@@ -50,16 +41,124 @@ const FIREWALL_SERVICE: &str = "mpssvc";
 /// no debe provocar un número de consultas sin límite.
 pub(crate) const MAX_OWN_PROGRAMS: usize = 8;
 
-fn key_in(key: &Key, set: &[Guid]) -> bool {
-    key.guid().is_some_and(|g| set.contains(&g))
+/// Como mucho se citan estas entradas de "Programas instalados" que se parecen al dueño.
+pub(crate) const MAX_UNINSTALL_MATCHES: usize = 3;
+
+/// Un nombre normalizado de menos letras casaría con cualquier cosa.
+const MIN_NAME_LEN: usize = 3;
+
+/// Los textos que llegan del registro se citan como mucho con estos caracteres.
+const MAX_QUOTED_CHARS: usize = 120;
+
+/// Palabras que dicen qué clase de programa es, en el orden en que se buscan: una VPN que
+/// habla de "firewall" (su *kill switch*) es una VPN, y un antivirus con cortafuegos, un
+/// antivirus. Se comparan con las palabras del nombre y la descripción, sin mayúsculas ni
+/// signos, y con cada par de palabras seguidas juntas ("kill switch" → `killswitch`).
+const KEYWORDS: &[(ProductKind, &[&str])] = &[
+    (
+        ProductKind::Vpn,
+        &[
+            "vpn",
+            "wireguard",
+            "openvpn",
+            "wintun",
+            "killswitch",
+            "nordvpn",
+            "protonvpn",
+            "mullvad",
+        ],
+    ),
+    (
+        ProductKind::Antivirus,
+        &[
+            "antivirus",
+            "antimalware",
+            "malware",
+            "kaspersky",
+            "eset",
+            "avast",
+            "avg",
+            "bitdefender",
+            "norton",
+            "mcafee",
+            "sophos",
+            "malwarebytes",
+            "trendmicro",
+            "endpointprotection",
+            "internetsecurity",
+        ],
+    ),
+    (
+        ProductKind::Firewall,
+        &[
+            "firewall",
+            "cortafuegos",
+            "simplewall",
+            "tinywall",
+            "glasswire",
+            "portmaster",
+            "netlimiter",
+        ],
+    ),
+];
+
+// ---------------------------------------------------------------------------------------------
+// Quién es
+// ---------------------------------------------------------------------------------------------
+
+/// Quién es el dueño.
+struct Identity {
+    category: OwnerCategory,
+    kind: Option<ProductKind>,
+    source: CategorySource,
+    known: Option<&'static KnownObject>,
+}
+
+impl Identity {
+    fn built_in(category: OwnerCategory) -> Self {
+        Self {
+            category,
+            kind: None,
+            source: CategorySource::BuiltIn,
+            known: None,
+        }
+    }
+}
+
+/// La entrada de la tabla del dueño: la de su proveedor o, si el filtro no tiene proveedor que
+/// responda, la de su subcapa. Lo de ReWALL y sus tests se reconoce solo por el proveedor: un
+/// filtro sin proveedor en la subcapa de ReWALL no se da por suyo.
+fn known_owner(snapshot: &WfpSnapshot, filter: &Filter) -> Option<&'static KnownObject> {
+    match snapshot.effective_provider(filter) {
+        Some(key) => key.guid().and_then(known_provider),
+        None => filter
+            .sublayer_key
+            .guid()
+            .and_then(known_sublayer)
+            .filter(|k| {
+                !matches!(
+                    k.category,
+                    KnownCategory::Rewall | KnownCategory::RewallTests
+                )
+            }),
+    }
+}
+
+/// `true` si la clave es la de un objeto de la tabla de Windows o de su Firewall.
+fn known_windows(known: Option<&KnownObject>) -> bool {
+    known.is_some_and(|k| {
+        matches!(
+            k.category,
+            KnownCategory::Windows | KnownCategory::WindowsFirewall
+        )
+    })
 }
 
 fn is_firewall_provider(provider: &Provider) -> bool {
-    key_in(&provider.key, FIREWALL_PROVIDERS)
-        || provider
-            .service_name
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case(FIREWALL_SERVICE))
+    provider
+        .service_name
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case(FIREWALL_SERVICE))
 }
 
 /// `true` si la clave es un objeto de Windows de `fwpmu.h` con ese prefijo.
@@ -71,52 +170,93 @@ fn is_builtin(key: &Key, prefix: &str) -> bool {
 
 fn is_windows_provider_key(snapshot: &WfpSnapshot, key: &Key) -> bool {
     is_builtin(key, "FWPM_PROVIDER_")
-        || key_in(key, FIREWALL_PROVIDERS)
+        || known_windows(key.guid().and_then(known_provider))
         || snapshot.provider(key).is_some_and(is_firewall_provider)
 }
 
-/// `true` si la subcapa es de Windows: de `fwpmu.h` o de un proveedor de Windows.
+/// `true` si la subcapa es de Windows: de la tabla, de `fwpmu.h` o de un proveedor de Windows.
 pub(crate) fn is_windows_sublayer(snapshot: &WfpSnapshot, sublayer: &SubLayer) -> bool {
-    is_builtin(&sublayer.key, "FWPM_SUBLAYER_")
-        || key_in(&sublayer.key, FIREWALL_SUBLAYERS)
+    known_windows(sublayer.key.guid().and_then(known_sublayer))
+        || is_builtin(&sublayer.key, "FWPM_SUBLAYER_")
         || sublayer
             .provider_key
             .as_ref()
             .is_some_and(|k| is_windows_provider_key(snapshot, k))
 }
 
-/// Categoría del dueño de un filtro.
-///
-/// Lo de ReWALL se reconoce solo por el proveedor que responde del filtro (el suyo o, si no
-/// tiene, el de su subcapa): un filtro con el proveedor de otro programa metido en la subcapa
-/// de ReWALL es ajeno, y lo ajeno no se toca sin permiso.
-pub(crate) fn category(
-    snapshot: &WfpSnapshot,
-    filter: &Filter,
-    provider: Option<&Provider>,
-) -> OwnerCategory {
-    let provider_key = snapshot.effective_provider(filter);
-    if provider_key.is_some_and(|k| *k == REWALL_PROVIDER) {
-        return OwnerCategory::Rewall;
+fn identify(snapshot: &WfpSnapshot, filter: &Filter, provider: Option<&Provider>) -> Identity {
+    if let Some(known) = known_owner(snapshot, filter) {
+        let (category, kind) = match known.category {
+            KnownCategory::Rewall => (OwnerCategory::Rewall, None),
+            KnownCategory::RewallTests => (OwnerCategory::RewallTests, None),
+            KnownCategory::WindowsFirewall => (OwnerCategory::WindowsFirewall, None),
+            KnownCategory::Windows => (OwnerCategory::Windows, None),
+            KnownCategory::Firewall => (OwnerCategory::ThirdParty, Some(ProductKind::Firewall)),
+            KnownCategory::Vpn => (OwnerCategory::ThirdParty, Some(ProductKind::Vpn)),
+            KnownCategory::Antivirus => (OwnerCategory::ThirdParty, Some(ProductKind::Antivirus)),
+        };
+        return Identity {
+            category,
+            kind,
+            source: CategorySource::Table {
+                key: Key::Guid(known.key),
+            },
+            known: Some(known),
+        };
     }
-    if key_in(&filter.sublayer_key, FIREWALL_SUBLAYERS)
-        || provider_key.is_some_and(|k| key_in(k, FIREWALL_PROVIDERS))
-        || provider.is_some_and(is_firewall_provider)
-    {
-        return OwnerCategory::WindowsFirewall;
+    if provider.is_some_and(is_firewall_provider) {
+        return Identity::built_in(OwnerCategory::WindowsFirewall);
     }
-    let windows = match provider_key {
+    let sublayer = snapshot.sublayer(&filter.sublayer_key);
+    let windows = match snapshot.effective_provider(filter) {
         Some(key) => is_windows_provider_key(snapshot, key),
-        None => snapshot
-            .sublayer(&filter.sublayer_key)
-            .is_some_and(|s| is_windows_sublayer(snapshot, s)),
+        None => sublayer.is_some_and(|s| is_windows_sublayer(snapshot, s)),
     };
     if windows {
-        OwnerCategory::Windows
-    } else {
-        OwnerCategory::ThirdParty
+        return Identity::built_in(OwnerCategory::Windows);
+    }
+    // Por el nombre y la descripción del proveedor o, si no está, de la subcapa.
+    let text = match (provider, sublayer) {
+        (Some(p), _) => format!("{} {}", p.name, p.description),
+        (None, Some(s)) => format!("{} {}", s.name, s.description),
+        (None, None) => String::new(),
+    };
+    let (kind, source) = match keyword_kind(&text) {
+        Some((kind, word)) => (
+            kind,
+            CategorySource::Keyword {
+                word: word.to_owned(),
+            },
+        ),
+        None => (ProductKind::Unknown, CategorySource::Unknown),
+    };
+    Identity {
+        category: OwnerCategory::ThirdParty,
+        kind: Some(kind),
+        source,
+        known: None,
     }
 }
+
+/// La clase de programa que dice una palabra del texto, y la palabra.
+fn keyword_kind(text: &str) -> Option<(ProductKind, &'static str)> {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let pairs: Vec<String> = words.windows(2).map(|w| w.concat()).collect();
+    KEYWORDS.iter().find_map(|(kind, keywords)| {
+        keywords
+            .iter()
+            .find(|k| words.iter().chain(&pairs).any(|w| w == *k))
+            .map(|k| (*kind, *k))
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// ¿Sigue instalado?
+// ---------------------------------------------------------------------------------------------
 
 /// Quién es el dueño del filtro y si sigue instalado.
 pub(crate) fn assess(
@@ -125,107 +265,195 @@ pub(crate) fn assess(
     provider: Option<&Provider>,
     probe: &dyn SystemProbe,
 ) -> OwnerStatus {
-    let category = category(snapshot, filter, provider);
-    let name = match category {
+    let identity = identify(snapshot, filter, provider);
+    let name = match identity.category {
         OwnerCategory::Rewall => "ReWALL".to_owned(),
+        OwnerCategory::RewallTests => "tests de ReWALL".to_owned(),
         OwnerCategory::WindowsFirewall => "Firewall de Windows".to_owned(),
-        OwnerCategory::Windows | OwnerCategory::ThirdParty => provider.map_or_else(
-            || {
-                snapshot
-                    .sublayer(&filter.sublayer_key)
-                    .map_or_else(|| filter.sublayer_key.to_string(), |s| s.name.clone())
-            },
-            |p| p.name.clone(),
-        ),
-    };
-    if category == OwnerCategory::Rewall {
-        return OwnerStatus {
-            name,
-            category,
-            state: InstallState::Installed,
-            evidence: vec![Evidence::OwnProvider],
-        };
-    }
-
-    let mut evidence = Vec::new();
-    let service_name = provider.and_then(|p| p.service_name.clone()).or_else(|| {
-        (category == OwnerCategory::WindowsFirewall).then(|| FIREWALL_SERVICE.to_owned())
-    });
-    let service = match service_name {
-        Some(name) => match probe.service_state(&name) {
-            Ok(state) => {
-                evidence.push(Evidence::Service { name, state });
-                Some(Ok(state))
-            }
-            Err(e) => {
-                evidence.push(Evidence::ServiceUnchecked {
-                    name,
-                    error: e.to_string(),
-                });
-                Some(Err(()))
-            }
+        OwnerCategory::Windows | OwnerCategory::ThirdParty => match (identity.known, provider) {
+            (Some(known), _) => known.name.to_owned(),
+            (None, Some(p)) => p.name.clone(),
+            (None, None) => snapshot
+                .sublayer(&filter.sublayer_key)
+                .map_or_else(|| filter.sublayer_key.to_string(), |s| s.name.clone()),
         },
-        None => {
-            if category == OwnerCategory::Windows {
-                evidence.push(Evidence::BuiltIn);
-            } else {
-                evidence.push(Evidence::NoServiceDeclared);
-            }
-            None
-        }
     };
-
-    if category == OwnerCategory::ThirdParty
-        && let Some(provider) = provider
-    {
-        for nt_path in own_programs(snapshot, provider) {
-            evidence.push(check_program(&nt_path, &provider.name, probe));
-        }
-    }
-
-    let state = decide(category, service, &evidence);
+    let evidence = match identity.category {
+        OwnerCategory::Rewall => vec![Evidence::OwnProvider],
+        OwnerCategory::RewallTests => vec![Evidence::TestObjects],
+        _ => gather(&identity, snapshot, provider, probe),
+    };
     OwnerStatus {
         name,
-        category,
-        state,
+        category: identity.category,
+        kind: identity.kind,
+        identified_by: identity.source,
+        state: decide(&evidence),
         evidence,
     }
 }
 
-/// Decide el estado a partir de las pruebas.
-fn decide(
-    category: OwnerCategory,
-    service: Option<Result<ServiceState, ()>>,
-    evidence: &[Evidence],
-) -> InstallState {
-    let programs = evidence.iter().filter_map(|e| match e {
-        Evidence::Program {
-            exists,
-            folder_exists,
-            ..
-        } => Some((*exists, *folder_exists)),
-        _ => None,
+/// Las pruebas de un dueño que no es ReWALL, de más a menos fiables.
+fn gather(
+    identity: &Identity,
+    snapshot: &WfpSnapshot,
+    provider: Option<&Provider>,
+    probe: &dyn SystemProbe,
+) -> Vec<Evidence> {
+    let mut evidence = Vec::new();
+
+    // 1. El servicio que declaró el proveedor (en el Firewall de Windows, `mpssvc`).
+    let declared = provider.and_then(|p| p.service_name.clone()).or_else(|| {
+        (identity.category == OwnerCategory::WindowsFirewall).then(|| FIREWALL_SERVICE.to_owned())
     });
-    let (mut any_exists, mut strong_missing, mut weak_missing) = (false, false, false);
-    for (exists, folder_exists) in programs {
-        match (exists, folder_exists) {
-            (Some(true), _) => any_exists = true,
-            (Some(false), Some(false)) => strong_missing = true,
-            (Some(false), _) => weak_missing = true,
-            (None, _) => {}
+    let mut checked_services: Vec<String> = Vec::new();
+    match declared {
+        Some(name) => {
+            checked_services.push(name.to_lowercase());
+            evidence.push(match probe.service_state(&name) {
+                Ok(state) => Evidence::Service { name, state },
+                Err(e) => Evidence::ServiceUnchecked {
+                    name,
+                    error: e.to_string(),
+                },
+            });
+        }
+        None if identity.category == OwnerCategory::Windows => evidence.push(Evidence::BuiltIn),
+        None => evidence.push(Evidence::NoServiceDeclared),
+    }
+    // Lo de Windows es parte del sistema: no hay más que buscar.
+    if identity.category != OwnerCategory::ThirdParty {
+        return evidence;
+    }
+
+    // 2. Sus programas, en las condiciones de sus filtros.
+    let mut checked_paths: Vec<String> = Vec::new();
+    if let Some(provider) = provider {
+        for nt_path in own_programs(snapshot, provider) {
+            let program = check_program(&nt_path, &provider.name, probe);
+            if let Evidence::Program { path: Some(p), .. } = &program {
+                checked_paths.push(p.to_lowercase());
+            }
+            evidence.push(program);
         }
     }
-    if matches!(service, Some(Ok(ServiceState::Present { .. }))) || any_exists {
-        return InstallState::Installed;
-    }
-    match service {
-        Some(Ok(ServiceState::Missing)) => InstallState::NotInstalled,
-        None if category == OwnerCategory::Windows => InstallState::Installed,
-        None if strong_missing => InstallState::NotInstalled,
-        None | Some(Err(())) if strong_missing || weak_missing => {
-            InstallState::ProbablyNotInstalled
+
+    // 3. "Programas instalados".
+    let known_names = identity.known.map_or(&[][..], |k| k.hints.uninstall_names);
+    evidence.extend(check_uninstall(
+        probe,
+        provider.map(|p| p.name.as_str()),
+        known_names,
+    ));
+
+    // 4. Las pistas de la tabla.
+    if let Some(known) = identity.known {
+        for &service in known.hints.services {
+            if checked_services.contains(&service.to_lowercase()) {
+                continue;
+            }
+            checked_services.push(service.to_lowercase());
+            evidence.push(match probe.service_state(service) {
+                Ok(state) => Evidence::KnownService {
+                    name: service.to_owned(),
+                    state: Some(state),
+                    error: None,
+                },
+                Err(e) => Evidence::KnownService {
+                    name: service.to_owned(),
+                    state: None,
+                    error: Some(e.to_string()),
+                },
+            });
         }
-        _ => InstallState::Unknown,
+        for &(folder, relative) in known.hints.programs {
+            if let Some(program) = check_known_program(folder, relative, &checked_paths, probe) {
+                if let Evidence::KnownProgram { path, .. } = &program {
+                    checked_paths.push(path.to_lowercase());
+                }
+                evidence.push(program);
+            }
+        }
+    }
+    evidence
+}
+
+/// Lo que dice la comprobación de un programa.
+enum ProgramCheck {
+    Present,
+    /// No están ni el programa ni su carpeta.
+    StrongMissing,
+    /// No está el programa, pero su carpeta sigue o no se sabe.
+    WeakMissing,
+    Unchecked,
+}
+
+fn program_check(exists: Option<bool>, folder_exists: Option<bool>) -> ProgramCheck {
+    match (exists, folder_exists) {
+        (Some(true), _) => ProgramCheck::Present,
+        (Some(false), Some(false)) => ProgramCheck::StrongMissing,
+        (Some(false), _) => ProgramCheck::WeakMissing,
+        (None, _) => ProgramCheck::Unchecked,
+    }
+}
+
+/// Decide el estado a partir de las pruebas (las reglas, en la cabecera del módulo).
+pub(crate) fn decide(evidence: &[Evidence]) -> InstallState {
+    let (mut present, mut service_missing, mut service_unchecked) = (false, false, false);
+    let (mut strong_missing, mut weak_missing) = (false, false);
+    let mut known_service_missing = false;
+    for e in evidence {
+        match e {
+            Evidence::Program {
+                exists,
+                folder_exists,
+                ..
+            }
+            | Evidence::KnownProgram {
+                exists,
+                folder_exists,
+                ..
+            } => match program_check(*exists, *folder_exists) {
+                ProgramCheck::Present => present = true,
+                ProgramCheck::StrongMissing => strong_missing = true,
+                ProgramCheck::WeakMissing => weak_missing = true,
+                ProgramCheck::Unchecked => {}
+            },
+            Evidence::OwnProvider
+            | Evidence::TestObjects
+            | Evidence::BuiltIn
+            | Evidence::UninstallEntry { .. }
+            | Evidence::Service {
+                state: ServiceState::Present { .. },
+                ..
+            }
+            | Evidence::KnownService {
+                state: Some(ServiceState::Present { .. }),
+                ..
+            } => present = true,
+            Evidence::Service {
+                state: ServiceState::Missing,
+                ..
+            } => service_missing = true,
+            Evidence::ServiceUnchecked { .. } => service_unchecked = true,
+            Evidence::KnownService {
+                state: Some(ServiceState::Missing),
+                ..
+            } => known_service_missing = true,
+            Evidence::NoServiceDeclared
+            | Evidence::NoUninstallEntry
+            | Evidence::UninstallUnchecked { .. }
+            | Evidence::KnownService { state: None, .. } => {}
+        }
+    }
+    if present {
+        InstallState::Installed
+    } else if service_missing || (strong_missing && !service_unchecked) {
+        InstallState::NotInstalled
+    } else if strong_missing || weak_missing || known_service_missing {
+        InstallState::ProbablyNotInstalled
+    } else {
+        InstallState::Unknown
     }
 }
 
@@ -237,12 +465,27 @@ fn normalize(text: &str) -> String {
         .collect()
 }
 
+/// Un texto de fuera, apto para citarlo en una línea: sin caracteres de control y como mucho
+/// [`MAX_QUOTED_CHARS`] caracteres.
+fn quoted(text: &str) -> String {
+    let clean: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let clean = clean.trim();
+    if clean.chars().count() > MAX_QUOTED_CHARS {
+        let cut: String = clean.chars().take(MAX_QUOTED_CHARS - 1).collect();
+        format!("{cut}…")
+    } else {
+        clean.to_owned()
+    }
+}
+
 /// Rutas NT de las condiciones `ALE_APP_ID` de los filtros del proveedor que parecen suyas,
 /// sin repetir y como mucho [`MAX_OWN_PROGRAMS`].
 pub(crate) fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> Vec<String> {
     let name = normalize(&provider.name);
-    // Un nombre de menos de 3 letras casaría con cualquier cosa.
-    if name.chars().count() < 3 {
+    if name.chars().count() < MIN_NAME_LEN {
         return Vec::new();
     }
     let mut paths = BTreeSet::new();
@@ -329,56 +572,193 @@ fn check_program(nt_path: &str, provider_name: &str, probe: &dyn SystemProbe) ->
     }
 }
 
+/// Busca en "Programas instalados" las entradas que se parecen al dueño: su nombre contiene uno
+/// de los nombres de la tabla o el del proveedor, o su editor contiene el del proveedor.
+fn check_uninstall(
+    probe: &dyn SystemProbe,
+    provider_name: Option<&str>,
+    known_names: &[&str],
+) -> Vec<Evidence> {
+    let long_enough = |n: &String| n.chars().count() >= MIN_NAME_LEN;
+    let provider_name = provider_name.map(normalize).filter(long_enough);
+    let known: Vec<String> = known_names
+        .iter()
+        .map(|n| normalize(n))
+        .filter(long_enough)
+        .collect();
+    if provider_name.is_none() && known.is_empty() {
+        return Vec::new();
+    }
+    let entries = match probe.uninstall_entries() {
+        Ok(entries) => entries,
+        Err(e) => {
+            return vec![Evidence::UninstallUnchecked {
+                error: e.to_string(),
+            }];
+        }
+    };
+    let mut found = Vec::new();
+    for entry in &entries {
+        if let Some(matched_by) = uninstall_match(entry, provider_name.as_deref(), &known) {
+            found.push(Evidence::UninstallEntry {
+                display_name: quoted(&entry.display_name),
+                publisher: entry.publisher.as_deref().map(quoted),
+                version: entry.display_version.as_deref().map(quoted),
+                matched_by,
+            });
+            if found.len() == MAX_UNINSTALL_MATCHES {
+                break;
+            }
+        }
+    }
+    if found.is_empty() {
+        found.push(Evidence::NoUninstallEntry);
+    }
+    found
+}
+
+fn uninstall_match(
+    entry: &UninstallEntry,
+    provider_name: Option<&str>,
+    known: &[String],
+) -> Option<UninstallMatch> {
+    let display = normalize(&entry.display_name);
+    if known.iter().any(|k| display.contains(k.as_str())) {
+        return Some(UninstallMatch::Known);
+    }
+    let name = provider_name?;
+    if display.contains(name) {
+        Some(UninstallMatch::Name)
+    } else if entry
+        .publisher
+        .as_deref()
+        .is_some_and(|p| normalize(p).contains(name))
+    {
+        Some(UninstallMatch::Publisher)
+    } else {
+        None
+    }
+}
+
+/// Comprueba el programa de una pista de la tabla (`(ProgramFiles, r"amwall\amwall.exe")`) y
+/// su carpeta. `None` si esa carpeta del sistema no existe en este equipo o si la ruta ya se
+/// comprobó como programa del proveedor.
+fn check_known_program(
+    folder: KnownFolder,
+    relative: &str,
+    checked_paths: &[String],
+    probe: &dyn SystemProbe,
+) -> Option<Evidence> {
+    let base = match probe.known_folder(folder) {
+        Ok(Some(base)) => base,
+        Ok(None) => return None,
+        Err(e) => {
+            return Some(Evidence::KnownProgram {
+                path: format!(r"%{}%\{relative}", folder.env_name()),
+                exists: None,
+                folder: None,
+                folder_exists: None,
+                error: Some(e.to_string()),
+            });
+        }
+    };
+    let base = base.to_string_lossy();
+    let base = base.trim_end_matches('\\');
+    let path = format!(r"{base}\{relative}");
+    if checked_paths.contains(&path.to_lowercase()) {
+        return None;
+    }
+    let mut error = None;
+    let exists = match probe.file_exists(Path::new(&path)) {
+        Ok(e) => Some(e),
+        Err(e) => {
+            error = Some(e.to_string());
+            None
+        }
+    };
+    let (mut dir, mut folder_exists) = (None, None);
+    if let Some((relative_dir, _)) = relative.rsplit_once('\\') {
+        let d = format!(r"{base}\{relative_dir}");
+        match probe.file_exists(Path::new(&d)) {
+            Ok(e) => folder_exists = Some(e),
+            Err(e) => error = Some(e.to_string()),
+        }
+        dir = Some(d);
+    }
+    Some(Evidence::KnownProgram {
+        path,
+        exists,
+        folder: dir,
+        folder_exists,
+        error,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Texto
+// ---------------------------------------------------------------------------------------------
+
+fn service_phrase(name: &str, state: ServiceState, declared: bool) -> String {
+    match state {
+        ServiceState::Missing if declared => format!("su servicio «{name}» ya no existe"),
+        ServiceState::Missing => format!("no existe su servicio «{name}»"),
+        ServiceState::Present {
+            start_type: StartType::Disabled,
+            ..
+        } => format!("su servicio «{name}» existe, pero está deshabilitado"),
+        ServiceState::Present { running: true, .. } => {
+            format!("su servicio «{name}» está en marcha")
+        }
+        ServiceState::Present { .. } => format!("su servicio «{name}» existe, aunque está parado"),
+    }
+}
+
+fn program_phrase(exists: Option<bool>, folder_exists: Option<bool>, path: &str) -> String {
+    match (exists, folder_exists) {
+        (Some(true), _) => format!("su programa sigue en {path}"),
+        (Some(false), Some(false)) => "su carpeta ya no existe".to_owned(),
+        (Some(false), Some(true)) => "su programa ya no está, aunque su carpeta sigue".to_owned(),
+        (Some(false), None) => "su programa ya no está".to_owned(),
+        (None, _) => "no se pudo comprobar su programa".to_owned(),
+    }
+}
+
 /// Frase corta de una prueba, para el texto ("no tiene servicio", "su carpeta ya no existe").
 pub(crate) fn evidence_phrase(evidence: &Evidence) -> Option<String> {
     Some(match evidence {
-        Evidence::OwnProvider | Evidence::BuiltIn => return None,
+        Evidence::OwnProvider | Evidence::BuiltIn | Evidence::TestObjects => return None,
         Evidence::NoServiceDeclared => "no tiene servicio".to_owned(),
-        Evidence::Service {
-            name,
-            state: ServiceState::Missing,
-        } => format!("su servicio «{name}» ya no existe"),
-        Evidence::Service {
-            name,
-            state:
-                ServiceState::Present {
-                    start_type: StartType::Disabled,
-                    ..
-                },
-        } => format!("su servicio «{name}» existe, pero está deshabilitado"),
-        Evidence::Service {
-            name,
-            state: ServiceState::Present { running: true, .. },
-        } => format!("su servicio «{name}» está en marcha"),
-        Evidence::Service { name, .. } => {
-            format!("su servicio «{name}» existe, aunque está parado")
-        }
-        Evidence::ServiceUnchecked { name, .. } => {
+        Evidence::Service { name, state } => service_phrase(name, *state, true),
+        Evidence::ServiceUnchecked { name, .. }
+        | Evidence::KnownService {
+            name, state: None, ..
+        } => {
             format!("no se pudo comprobar su servicio «{name}»")
         }
+        Evidence::KnownService {
+            name,
+            state: Some(state),
+            ..
+        } => service_phrase(name, *state, false),
         Evidence::Program {
-            exists: Some(true),
+            exists,
+            folder_exists,
             path,
             nt_path,
             ..
-        } => format!(
-            "su programa sigue en {}",
-            path.as_deref().unwrap_or(nt_path)
-        ),
-        Evidence::Program {
-            exists: Some(false),
-            folder_exists: Some(false),
+        } => program_phrase(*exists, *folder_exists, path.as_deref().unwrap_or(nt_path)),
+        Evidence::KnownProgram {
+            exists,
+            folder_exists,
+            path,
             ..
-        } => "su carpeta ya no existe".to_owned(),
-        Evidence::Program {
-            exists: Some(false),
-            folder_exists: Some(true),
-            ..
-        } => "su programa ya no está, aunque su carpeta sigue".to_owned(),
-        Evidence::Program {
-            exists: Some(false),
-            ..
-        } => "su programa ya no está".to_owned(),
-        Evidence::Program { exists: None, .. } => "no se pudo comprobar su programa".to_owned(),
+        } => program_phrase(*exists, *folder_exists, path),
+        Evidence::UninstallEntry { display_name, .. } => {
+            format!("aparece entre los programas instalados como «{display_name}»")
+        }
+        Evidence::NoUninstallEntry => "no aparece entre los programas instalados".to_owned(),
+        Evidence::UninstallUnchecked { .. } => {
+            "no se pudo consultar la lista de programas instalados".to_owned()
+        }
     })
 }

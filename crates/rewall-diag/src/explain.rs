@@ -568,7 +568,8 @@ fn decide_case(
     match owner.category {
         OwnerCategory::Rewall => return Some(Case::Rewall),
         OwnerCategory::WindowsFirewall => return Some(Case::WindowsFirewall),
-        OwnerCategory::Windows | OwnerCategory::ThirdParty => {}
+        // Los tests de ReWALL no son reglas de ReWALL: se tratan como lo ajeno.
+        OwnerCategory::RewallTests | OwnerCategory::Windows | OwnerCategory::ThirdParty => {}
     }
     if matches!(
         owner.state,

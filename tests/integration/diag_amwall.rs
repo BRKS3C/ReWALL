@@ -22,8 +22,8 @@ use rewall_diag::{
     Verdict, explain_event, explain_program, render_json, render_text,
 };
 use rewall_model::{
-    Direction, Guid, Key, NetEvent, NetEventKind, ProbeError, ServiceState, StartType, SystemProbe,
-    UninstallEntry, UtcTime, WfpSnapshot, wellknown,
+    Direction, Guid, Key, KnownFolder, NetEvent, NetEventKind, ProbeError, ServiceState, StartType,
+    SystemProbe, UninstallEntry, UtcTime, WfpSnapshot, wellknown,
 };
 
 use crate::golden::assert_golden;
@@ -77,6 +77,13 @@ impl SystemProbe for AfterUninstall {
 
     fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
         Ok(Vec::new())
+    }
+
+    fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+        Ok(Some(PathBuf::from(match folder {
+            KnownFolder::ProgramFiles => r"C:\Program Files",
+            KnownFolder::ProgramFilesX86 => r"C:\Program Files (x86)",
+        })))
     }
 }
 

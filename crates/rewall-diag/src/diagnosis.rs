@@ -303,13 +303,17 @@ pub enum RewallPosition {
     Below,
 }
 
-/// El dueño del filtro y si sigue instalado (pasos 6 y 7). El prompt 09 añade las entradas de
-/// desinstalación y la tabla de proveedores conocidos.
+/// El dueño del filtro y si sigue instalado (pasos 6 y 7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnerStatus {
-    /// Nombre para mostrar: "Firewall de Windows", "ReWALL" o el del proveedor.
+    /// Nombre para mostrar: "Firewall de Windows", "ReWALL", el de la tabla de proveedores
+    /// conocidos o el del proveedor.
     pub name: String,
     pub category: OwnerCategory,
+    /// Qué clase de programa es, si es de otro fabricante ([`OwnerCategory::ThirdParty`]).
+    pub kind: Option<ProductKind>,
+    /// Cómo se supo la categoría.
+    pub identified_by: CategorySource,
     pub state: InstallState,
     /// Las pruebas, de más a menos fiables.
     pub evidence: Vec<Evidence>,
@@ -320,11 +324,51 @@ pub struct OwnerStatus {
 #[serde(rename_all = "snake_case")]
 pub enum OwnerCategory {
     Rewall,
+    /// Los tests de ReWALL (sus GUID de `CLAUDE.md`): objetos de una prueba en curso.
+    RewallTests,
     WindowsFirewall,
     /// Otro componente de Windows.
     Windows,
-    /// Otro programa: cortafuegos, VPN, antivirus o desconocido.
+    /// Otro programa: cortafuegos, VPN, antivirus o desconocido ([`ProductKind`]).
     ThirdParty,
+}
+
+/// Qué clase de programa es un dueño de otro fabricante.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductKind {
+    Firewall,
+    Vpn,
+    Antivirus,
+    /// No se sabe qué es.
+    Unknown,
+}
+
+/// Cómo se supo la categoría del dueño.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum CategorySource {
+    /// Su proveedor (o, si el filtro no tiene, su subcapa) está en la tabla de proveedores
+    /// conocidos ([`crate::known_objects`]).
+    Table { key: Key },
+    /// Es un objeto de Windows de `fwpmu.h` o de un proveedor del servicio `mpssvc`.
+    BuiltIn,
+    /// Una palabra de su nombre o de su descripción ("firewall", "VPN"…).
+    Keyword { word: String },
+    /// Nada lo dice.
+    Unknown,
+}
+
+/// Por qué una entrada de "Programas instalados" se parece al dueño.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UninstallMatch {
+    /// Su nombre contiene el del proveedor.
+    Name,
+    /// Su editor contiene el nombre del proveedor.
+    Publisher,
+    /// Su nombre es uno de los de la tabla de proveedores conocidos.
+    Known,
 }
 
 /// ¿Sigue instalado el dueño?
@@ -343,6 +387,9 @@ pub enum InstallState {
 pub enum Evidence {
     /// Es el proveedor de ReWALL.
     OwnProvider,
+    /// Son objetos de los tests de ReWALL: solo existen mientras dura una prueba (sesiones
+    /// dinámicas, `tests/README.md`).
+    TestObjects,
     /// Es un componente de Windows.
     BuiltIn,
     /// El proveedor no dijo qué servicio lo registró.
@@ -359,6 +406,37 @@ pub enum Evidence {
         /// `None` si no se pudo comprobar.
         exists: Option<bool>,
         /// La carpeta que se llama como el proveedor, si la hay.
+        folder: Option<String>,
+        folder_exists: Option<bool>,
+        /// Por qué no se pudo comprobar, si falló.
+        error: Option<String>,
+    },
+    /// Una entrada de "Programas instalados" que se parece al dueño.
+    UninstallEntry {
+        display_name: String,
+        publisher: Option<String>,
+        version: Option<String>,
+        matched_by: UninstallMatch,
+    },
+    /// Ninguna entrada de "Programas instalados" se parece al dueño.
+    NoUninstallEntry,
+    /// No se pudo leer la lista de programas instalados.
+    UninstallUnchecked { error: String },
+    /// Un servicio que la tabla de proveedores conocidos asocia al producto. `state` es `None`
+    /// si no se pudo comprobar.
+    KnownService {
+        name: String,
+        state: Option<ServiceState>,
+        error: Option<String>,
+    },
+    /// Donde la tabla de proveedores conocidos dice que se instala su programa.
+    KnownProgram {
+        /// Ruta del programa, o con la carpeta del sistema sin resolver
+        /// (`%ProgramFiles%\amwall\amwall.exe`) si no se pudo saber dónde está.
+        path: String,
+        /// `None` si no se pudo comprobar.
+        exists: Option<bool>,
+        /// Su carpeta (`C:\Program Files\amwall`).
         folder: Option<String>,
         folder_exists: Option<bool>,
         /// Por qué no se pudo comprobar, si falló.

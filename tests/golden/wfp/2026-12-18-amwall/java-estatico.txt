@@ -5,9 +5,10 @@ java.exe no tiene internet.
   Conexión      saliente por TCP a cualquier dirección. Sin evento: ReWALL
                 lo deduce de las reglas de WFP.
   Resultado     IPv4 e IPv6: bloqueado por «amwall default-catch-all».
-  Lo bloquea    el filtro «amwall default-catch-all», del programa amwall,
-                que NO está instalado (no tiene servicio y su carpeta ya no
-                existe): es un resto que dejó al desinstalarse.
+  Lo bloquea    el filtro «amwall default-catch-all», del cortafuegos
+                amwall, que NO está instalado (no tiene servicio, su carpeta
+                ya no existe y no aparece entre los programas instalados):
+                es un resto que dejó al desinstalarse.
   Por qué gana  Windows consulta los grupos de filtros (subcapas) de más a
                 menos peso, y un bloqueo duro como este no lo puede anular
                 ningún grupo con menos peso. Este filtro está en la subcapa
