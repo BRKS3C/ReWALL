@@ -18,7 +18,8 @@ se borra.
   ramas de trabajo; nada se queda solo en local. Aquí y en ProDOCS. Regla en `CLAUDE.md`.
   (2026-12-18)
 - Para tareas web usa el navegador **Helium** (MCP `helium`), no Chrome. (2026-12-18)
-- Para ahorrar tokens en código grande, usar **graphify**. (2026-12-18)
+- Para ahorrar tokens, **graphify solo con el código**: sin documentos y al día con los
+  hooks de git, sin gastar tokens. Regla en `CLAUDE.md`. (2026-12-19)
 - **Un prompt que ya no sirve (terminado u obsoleto) se borra sin dejar rastro**: del PC, de
   GitHub y del historial de git, siempre, aquí y en ProDOCS. Solo lo innecesario (regla 6 de
   "Prompts por partes" en `CLAUDE.md`). (2026-12-18)

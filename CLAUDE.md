@@ -253,10 +253,14 @@ seguridad" de la plantilla).
 
 ## Herramientas de Claude en este proyecto
 
-- **graphify** (skill `/graphify`): **para ahorrar tokens**. Cuando el código crezca,
-  construir el grafo con `/graphify` y, si existe `graphify-out/`, consultarlo
-  (`/graphify query "…"`) antes de leer archivos a mano. Tras cambios grandes, actualizarlo
-  con `/graphify . --update`. `graphify-out/` se puede regenerar, así que no se sube.
+- **graphify**: **para ahorrar tokens** (decisión del usuario, 2026-12-19). El grafo es
+  **solo de código** (`.graphifyignore` deja fuera `*.md` y `*.txt`), y los hooks de git lo
+  mantienen al día sin gastar tokens. Antes de leer código para buscar algo, consultarlo con
+  `graphify def|callers|callees|outline <nombre>` (devuelven `archivo:línea`) o
+  `graphify query "…"`, y leer solo esas líneas. Los documentos se leen por secciones, como
+  diga el prompt. **Nunca `/graphify --update` ni documentos en el grafo**: cuesta cientos de
+  miles de tokens. Si faltan `graphify-out/` o los hooks, receta en `SKILLS.md` ("graphify").
+  `graphify-out/` no se sube.
 - **Navegador**: usar el MCP **`helium`** (navegador Helium), no Chrome, para cualquier tarea
   web: documentación de Microsoft, pruebas o capturas. **En cuanto deje de hacer falta, se
   cierra** (preferencia del usuario): el MCP no tiene herramienta para cerrarlo, así que se
@@ -269,7 +273,7 @@ seguridad" de la plantilla).
 ```
 ReWALL/
 ├── CLAUDE.md  MEMORY.md  PROGRESS.md  PLANS.md  SKILLS.md
-├── .gitignore  .gitattributes
+├── .gitignore  .gitattributes  .graphifyignore
 ├── Cargo.toml  Cargo.lock Workspace de Cargo (edición 2024); Cargo.lock sí se sube
 ├── crates/                Un crate por pieza (ver PLANS.md, "Arquitectura" → "Piezas")
 │   ├── rewall-model/      Tipos puros de WFP y el trait SystemProbe

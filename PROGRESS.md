@@ -29,6 +29,17 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Historial
 
+### 2026-12-19 — graphify: grafo solo de código y hooks de git (sin prompt)
+
+- **Hecho**: grafo de graphify construido. Primero con código y documentos (unos 547 000
+  tokens en subagentes para leer los 25 documentos). Después, por decisión del usuario, solo
+  con el código: `.graphifyignore` deja fuera `*.md` y `*.txt`, y los hooks de git de
+  graphify (`post-commit`, `post-checkout`, `post-merge` y `post-rewrite`) lo rehacen sin
+  gastar tokens. Regla en `CLAUDE.md`; receta en `SKILLS.md` ("graphify").
+- **Tests**: no aplica (sin cambios de código). El hook y `graphify update .` se probaron a
+  mano; detalle en la receta.
+- **Siguiente paso**: sin cambios, `prompts/10b-rutas-sin-enlaces.md`.
+
 ### 2026-12-19 — Prompt 10 (sin terminar): identidad del programa
 
 - **Hecho** (rama `feat/program-identity`, subida, sin fusionar):

@@ -1,0 +1,6 @@
+# graphify: el grafo es solo de código, para ahorrar tokens (decisión del usuario, 2026-12-19).
+# Los documentos se leen por secciones, como indica cada prompt. Si entraran en el grafo,
+# cada actualización mandaría subagentes a leerlos otra vez (la primera vez costó ~547 000 tokens).
+# El código se extrae por AST, sin modelo de lenguaje y sin gastar tokens.
+*.md
+*.txt

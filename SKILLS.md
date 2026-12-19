@@ -549,6 +549,65 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-18. Se cerró, `list_pages` lo volvió a abrir y se cerró otra vez sin
   dejar procesos.
 
+### graphify: grafo solo de código, al día y sin gastar tokens
+- **Cuándo**: antes de leer código para buscar algo: dónde está un símbolo, quién lo llama,
+  qué tiene un archivo.
+- **Cómo**:
+  - Consultar desde la raíz del repositorio (devuelven `archivo:línea`; se lee solo eso):
+    ```powershell
+    graphify def <nombre>          # dónde está definido
+    graphify callers <nombre>      # quién lo llama (--depth 3 para subir más niveles)
+    graphify callees <nombre>      # a quién llama
+    graphify outline <archivo>     # símbolos de un archivo, con su línea
+    graphify query "<pregunta>"    # subgrafo para preguntas amplias
+    ```
+  - Mantenerlo al día no hace falta: los hooks de git `post-commit`, `post-checkout`,
+    `post-merge` y `post-rewrite` (en `.git\hooks`, no se suben) lo rehacen en segundo plano,
+    solo con el código y sin modelo de lenguaje. Log: `%USERPROFILE%\.cache\graphify-rebuild.log`.
+    A mano: `graphify update .` (tampoco gasta tokens). Estado: `graphify hook status`.
+  - Si falta `graphify-out/` (clon nuevo o se borró):
+    ```powershell
+    graphify extract . --code-only   # AST, sin tokens; guarda el modo en .graphify_build.json
+    graphify cluster-only .          # informe, HTML y nombres de comunidades
+    ```
+  - Si faltan los hooks, instalarlos **sin** el merge driver:
+    ```powershell
+    @'
+    from pathlib import Path
+    from graphify import hooks as h
+    d = h._user_hooks_dir(h._hooks_dir(h._git_root(Path('.'))))
+    py = h._pinned_python()
+    for name, tmpl, a, b in [
+        ('post-commit', h._HOOK_SCRIPT, h._HOOK_MARKER, h._HOOK_MARKER_END),
+        ('post-checkout', h._CHECKOUT_SCRIPT, h._CHECKOUT_MARKER, h._CHECKOUT_MARKER_END),
+        ('post-merge', h._MERGE_SCRIPT, h._MERGE_HOOK_MARKER, h._MERGE_HOOK_MARKER_END),
+        ('post-rewrite', h._REWRITE_SCRIPT, h._REWRITE_HOOK_MARKER, h._REWRITE_HOOK_MARKER_END),
+    ]:
+        body = tmpl.replace('__PINNED_PYTHON__', py).replace('__VIZ_LIMIT_EXPORT__', '')
+        print(name, h._install_hook(d, name, body, a, b))
+    '@ | & "$env:APPDATA\uv\tools\graphifyy\Scripts\python.exe" -
+    ```
+- **Ojo**:
+  - **Nada de documentos en el grafo**: no usar `/graphify --update` ni quitar `*.md` o `*.txt`
+    de `.graphifyignore`. Los documentos se extraen con subagentes: la primera vez (25
+    documentos) costó unos 547 000 tokens, y `PROGRESS.md` cambia en cada sesión.
+  - `graphify hook install` registra además un merge driver que añade una línea a
+    `.gitattributes`, inútil porque `graphify-out/` no se sube. Por eso se instalan los hooks
+    con el código de arriba, que usa funciones internas de graphify: si cambian de nombre en
+    otra versión, fallará al importar y no instalará nada.
+  - `cluster-only` nombra las comunidades con una llamada a `claude -p`, que gasta algo de
+    tokens. Los hooks no: reutilizan los nombres guardados o usan el nodo central.
+  - El grafo es el de la rama que esté en el árbol de trabajo: `post-checkout` lo rehace al
+    cambiar de rama.
+  - Sin ripgrep, `callers` avisa de que no ha podido contrastar el resultado y puede quedarse
+    corto: si importa, confirmarlo con una búsqueda de texto.
+  - Los "ciclos de importación" del informe entre `lib.rs` y sus módulos no son ciclos: es
+    `mod` más `crate::`.
+- **Comprobado**: 2026-12-19. Grafo de 1545 nodos y 3945 aristas con los 59 archivos de
+  código, sin tokens. El hook `post-checkout`, lanzado a mano, leyó solo el código y dejó el
+  grafo igual. Un `.rs` temporal salió en `graphify def` tras `graphify update .` y
+  desapareció al borrarlo.
+
 ## Entorno Windows: trampas
 
 ### PowerShell 5.1 y los scripts que no son ASCII
