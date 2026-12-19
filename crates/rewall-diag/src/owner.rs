@@ -16,7 +16,7 @@ use rewall_model::{
 };
 
 use crate::diagnosis::{Evidence, InstallState, OwnerCategory, OwnerStatus};
-use rewall_model::identity::{REWALL_PROVIDER, REWALL_SUBLAYER};
+use rewall_model::identity::REWALL_PROVIDER;
 
 /// Subcapas del Firewall de Windows: las `MPSSVC_*` de `fwpmu.h` y la de su proveedor IPsec,
 /// sacadas del fixture del caso amwall (`tests/fixtures/README.md`).
@@ -86,14 +86,17 @@ pub(crate) fn is_windows_sublayer(snapshot: &WfpSnapshot, sublayer: &SubLayer) -
 }
 
 /// Categoría del dueño de un filtro.
+///
+/// Lo de ReWALL se reconoce solo por el proveedor que responde del filtro (el suyo o, si no
+/// tiene, el de su subcapa): un filtro con el proveedor de otro programa metido en la subcapa
+/// de ReWALL es ajeno, y lo ajeno no se toca sin permiso.
 pub(crate) fn category(
     snapshot: &WfpSnapshot,
     filter: &Filter,
     provider: Option<&Provider>,
 ) -> OwnerCategory {
     let provider_key = snapshot.effective_provider(filter);
-    if provider_key.is_some_and(|k| *k == REWALL_PROVIDER) || filter.sublayer_key == REWALL_SUBLAYER
-    {
+    if provider_key.is_some_and(|k| *k == REWALL_PROVIDER) {
         return OwnerCategory::Rewall;
     }
     if key_in(&filter.sublayer_key, FIREWALL_SUBLAYERS)

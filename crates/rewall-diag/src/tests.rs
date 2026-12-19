@@ -665,6 +665,49 @@ fn caso_h_capability_drop() {
     check_text_width(&d);
 }
 
+#[test]
+fn regresion_un_filtro_ajeno_en_la_subcapa_de_rewall_no_es_de_rewall() {
+    // Otro programa mete un filtro con SU proveedor en la subcapa de ReWALL: es ajeno, y ReWALL
+    // no debe ofrecer "cambiar su regla" (lo ajeno no se toca sin permiso, CLAUDE.md).
+    let snap = snapshot(
+        vec![
+            provider(REWALL_PROVIDER, "ReWALL", Some("rewall")),
+            provider(OTHER_PROVIDER, "OtroWall", Some("otrowallsvc")),
+        ],
+        vec![sublayer(
+            REWALL_SUBLAYER,
+            "ReWALL",
+            REWALL_SUBLAYER_WEIGHT,
+            Some(REWALL_PROVIDER),
+        )],
+        vec![
+            filter(
+                901,
+                "Intruso",
+                ActionType::Block,
+                REWALL_SUBLAYER,
+                Some(OTHER_PROVIDER),
+            ),
+            // Sin proveedor propio: responde el de la subcapa, que sí es ReWALL.
+            filter(902, "Propio", ActionType::Block, REWALL_SUBLAYER, None),
+        ],
+    );
+    let probe = FakeProbe::default().with_service("otrowallsvc", true);
+    let d = explain_event(&snap, &drop_event(901), &probe);
+    let owner = d.owner.as_ref().unwrap();
+    assert_eq!(owner.category, OwnerCategory::ThirdParty);
+    assert_eq!(owner.name, "OtroWall");
+    assert_ne!(d.case, Some(Case::Rewall));
+    assert!(
+        !d.actions
+            .iter()
+            .any(|a| matches!(a, Action::EditRewallRule { .. }))
+    );
+
+    let d = explain_event(&snap, &drop_event(902), &probe);
+    assert_eq!(d.case, Some(Case::Rewall));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Dueño: ¿sigue instalado?
 // ---------------------------------------------------------------------------------------------

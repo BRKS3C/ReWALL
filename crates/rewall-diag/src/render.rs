@@ -363,7 +363,7 @@ fn action_text(action: &Action, program: &str) -> String {
 /// ancho del texto.
 fn row(out: &mut String, label: &str, values: &[String]) {
     let pad = INDENT.len() + LABEL_WIDTH + GAP.len();
-    let width = TEXT_WIDTH - pad;
+    let width = TEXT_WIDTH.saturating_sub(pad);
     let mut first = true;
     for value in values {
         for line in wrap(value, width) {
@@ -381,7 +381,10 @@ fn row(out: &mut String, label: &str, values: &[String]) {
 fn list_item(out: &mut String, marker: &str, text: &str) {
     let lead = format!("{INDENT}{INDENT}{marker} ");
     let pad = lead.chars().count();
-    for (i, line) in wrap(text, TEXT_WIDTH - pad).into_iter().enumerate() {
+    for (i, line) in wrap(text, TEXT_WIDTH.saturating_sub(pad))
+        .into_iter()
+        .enumerate()
+    {
         if i == 0 {
             let _ = writeln!(out, "{lead}{line}");
         } else {
