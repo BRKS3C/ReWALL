@@ -1,0 +1,24 @@
+curl.exe tiene internet.
+
+  Programa      curl.exe
+                C:\windows\system32\curl.exe
+  Conexión      saliente por TCP a cualquier dirección. Sin evento: ReWALL
+                lo deduce de las reglas de WFP.
+  Resultado     IPv4 e IPv6: permitido por «Allow curl.exe».
+  Lo permite    el filtro «Allow curl.exe», de amwall, en la subcapa «amwall
+                sublayer» (peso 0xFFFE).
+  Por qué gana  Windows consulta los filtros de cada subcapa de más a menos
+                peso y se queda con el primero que coincide. «Allow
+                curl.exe» pesa más que «amwall default-catch-all», que lo
+                habría bloqueado, así que decide antes. Es un permiso
+                blando: una subcapa con menos peso podría bloquearlo, pero
+                ninguna lo hace.
+  Excepciones   IPv4, según el destino: 166 filtros lo bloquearían
+                («spy_13.64.90.137», «spy_13.66.56.243»…).
+                IPv4 e IPv6, según el usuario o el servicio que lo ejecute:
+                1 filtro lo bloquearía («WSH Default Outbound Block»).
+                IPv4 e IPv6, según el destino: 1 filtro dejaría el resultado
+                en manos de un driver («Filtro de inspección de FTP»).
+
+  Qué se puede hacer
+    - Nada: ya tiene paso.

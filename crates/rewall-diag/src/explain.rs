@@ -1,23 +1,27 @@
-//! `explain_event`: explica un evento de descarte siguiendo los pasos 1–8 y 10 de `PLANS.md`,
-//! "Pasos para explicar un evento". El paso 9 ("por qué otros sí") y la evaluación de las
-//! condiciones son del simulador (prompt 08).
+//! `explain_event` explica un evento de descarte siguiendo los pasos de `PLANS.md`, "Pasos para
+//! explicar un evento", y `explain_program`, un programa sin evento con el simulador de
+//! arbitraje.
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::net::IpAddr;
 
 use rewall_model::flags::{FILTER_FLAGS, provider as provider_flags};
+use rewall_model::identity::REWALL_SUBLAYER_WEIGHT;
 use rewall_model::{
-    ActionStrength, Filter, Key, NetEvent, NetEventKind, Provider, SubLayer, SystemProbe,
-    WfpSnapshot, known_name, layer,
+    ActionStrength, ActionType, Condition, Direction, Filter, Guid, Key, NetEvent, NetEventKind,
+    Provider, SubLayer, SystemProbe, WfpSnapshot, known_name, layer, wellknown as wk,
 };
 
 use crate::diagnosis::{
-    Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, FilterSummary, InstallState,
-    LayerSummary, OwnerCategory, OwnerStatus, Program, ProviderSummary, RewallPosition,
-    SubLayerSummary, Verdict,
+    Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, ExceptionReason,
+    FilterSummary, InstallState, LayerSimulation, LayerSummary, OthersAllowed, OwnerCategory,
+    OwnerStatus, Program, ProviderSummary, RewallPosition, SubLayerSummary, Verdict,
 };
+use crate::eval::eval_field;
 use crate::owner;
-use rewall_model::identity::REWALL_SUBLAYER_WEIGHT;
+use crate::query::{NULL_SID, Query, Truth};
+use crate::simulate::simulate_layer;
 
 /// Explica un evento de descarte con la foto del estado de WFP del momento.
 ///
@@ -33,6 +37,7 @@ pub fn explain_event(
         program: program_of(event, probe),
         verdict: Verdict::Blocked,
         connection: Some(connection_of(event)),
+        query: None,
         filter_id: None,
         layer: None,
         filter: None,
@@ -41,6 +46,8 @@ pub fn explain_event(
         strength: None,
         arbitration: None,
         owner: None,
+        others: None,
+        simulation: Vec::new(),
         case: None,
         actions: Vec::new(),
         notes: Vec::new(),
@@ -117,6 +124,159 @@ pub fn explain_event(
         ));
     }
 
+    // Pasos 3 a 8 y 10.
+    let query = Query::from_event(event);
+    analyze_block(
+        &mut diagnosis,
+        &mut notes,
+        snapshot,
+        filter,
+        capability,
+        &query,
+        probe,
+    );
+    diagnosis.notes = notes;
+    diagnosis
+}
+
+/// Explica un programa sin evento, con el simulador de arbitraje (`PLANS.md`, "Simulador de
+/// arbitraje" y CA2/CA3).
+///
+/// Simula `ALE_AUTH_CONNECT` (o `ALE_AUTH_RECV_ACCEPT` si la consulta es de entrada) en v4 y
+/// v6, o solo en la versión del destino si la consulta lo da. El veredicto es el del caso
+/// general de cada capa ([`LayerSimulation`]): bloqueado si alguna capa bloquea, permitido si
+/// todas permiten y, si no, depende. Si bloquea, el filtro que decide se analiza igual que el
+/// de un evento: subcapa, proveedor, dueño, caso, acciones y "por qué otros sí".
+pub fn explain_program(
+    snapshot: &WfpSnapshot,
+    query: &Query,
+    probe: &dyn SystemProbe,
+) -> Diagnosis {
+    let mut notes = Vec::new();
+    let simulation: Vec<LayerSimulation> = layers_for(query)
+        .iter()
+        .map(|layer| simulate_layer(snapshot, &Key::Guid(*layer), query))
+        .collect();
+
+    let any = |v: Verdict| simulation.iter().any(|s| s.verdict == v);
+    let verdict = if any(Verdict::Blocked) {
+        Verdict::Blocked
+    } else if any(Verdict::Depends) {
+        Verdict::Depends
+    } else {
+        Verdict::Permitted
+    };
+    // La capa que se explica: la primera con ese veredicto.
+    let primary = simulation.iter().find(|s| s.verdict == verdict);
+    let filter = primary
+        .and_then(|s| s.decided_by.as_ref())
+        .and_then(|f| snapshot.filter_by_id(f.filter_id));
+
+    let mut diagnosis = Diagnosis {
+        program: program_from(query.app_id.as_deref(), query.package_sid.as_deref(), probe),
+        verdict,
+        connection: None,
+        query: Some(query.clone()),
+        filter_id: filter.map(|f| f.filter_id),
+        layer: primary.map(|s| {
+            let layer_id = snapshot.layer(&s.layer).map_or(0, |l| l.layer_id);
+            layer_summary(layer_id, &s.layer, "")
+        }),
+        filter: filter.map(filter_summary),
+        sublayer: None,
+        provider: None,
+        strength: None,
+        arbitration: None,
+        owner: None,
+        others: None,
+        simulation: Vec::new(),
+        case: None,
+        actions: Vec::new(),
+        notes: Vec::new(),
+    };
+
+    match (verdict, filter) {
+        (Verdict::Blocked, Some(filter)) => {
+            analyze_block(
+                &mut diagnosis,
+                &mut notes,
+                snapshot,
+                filter,
+                false,
+                query,
+                probe,
+            );
+        }
+        (_, Some(filter)) => {
+            diagnosis.sublayer = snapshot
+                .sublayer(&filter.sublayer_key)
+                .map(sublayer_summary);
+            diagnosis.provider = provider_of(snapshot, filter)
+                .map(|(p, from_sublayer)| provider_summary(p, from_sublayer));
+        }
+        (_, None) => {}
+    }
+    if query.app_id.is_none() {
+        notes.push(
+            "No se dijo qué programa es: las reglas de un programa concreto quedan en \
+             «depende»."
+                .to_owned(),
+        );
+    }
+    if simulation
+        .iter()
+        .flat_map(|s| &s.exceptions)
+        .any(|e| e.reason == ExceptionReason::SameWeight)
+    {
+        notes.push(
+            "Hay filtros del mismo peso que el que decide, y Windows no documenta en qué orden \
+             los consulta: ReWALL da por bueno el filtro normal (fue lo que pasó en el caso real \
+             de amwall) y cita el otro como excepción."
+                .to_owned(),
+        );
+    }
+    diagnosis.simulation = simulation;
+    diagnosis.notes = notes;
+    diagnosis
+}
+
+/// Capas que se simulan para una consulta.
+fn layers_for(query: &Query) -> Vec<Guid> {
+    let (v4, v6) = match query.direction {
+        Some(Direction::Inbound) => (
+            wk::FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+            wk::FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+        ),
+        _ => (
+            wk::FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+            wk::FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+        ),
+    };
+    match query.remote_addr.or(query.local_addr) {
+        Some(IpAddr::V4(_)) => vec![v4],
+        Some(IpAddr::V6(_)) => vec![v6],
+        None => vec![v4, v6],
+    }
+}
+
+/// El proveedor que responde de un filtro y si se tomó el de su subcapa.
+fn provider_of<'a>(snapshot: &'a WfpSnapshot, filter: &'a Filter) -> Option<(&'a Provider, bool)> {
+    snapshot
+        .effective_provider(filter)
+        .and_then(|k| snapshot.provider(k))
+        .map(|p| (p, filter.provider_key.is_none()))
+}
+
+/// Pasos 3 a 10 para el filtro que bloquea (de un evento o del simulador).
+fn analyze_block(
+    diagnosis: &mut Diagnosis,
+    notes: &mut Vec<String>,
+    snapshot: &WfpSnapshot,
+    filter: &Filter,
+    capability: bool,
+    query: &Query,
+    probe: &dyn SystemProbe,
+) {
     // Paso 3: la subcapa.
     let sublayer = snapshot.sublayer(&filter.sublayer_key);
     if sublayer.is_none() {
@@ -161,6 +321,11 @@ pub fn explain_event(
     // Paso 8: dónde queda su subcapa.
     let arbitration = sublayer.map(|s| arbitration(snapshot, filter, s));
 
+    // Paso 9: por qué otros programas sí.
+    if strength == BlockStrength::Hard {
+        diagnosis.others = others_allowed(snapshot, filter, query);
+    }
+
     // Caso y paso 10: lo que se puede hacer.
     let case = decide_case(capability, strength, &owner, arbitration.as_ref());
     diagnosis.actions = actions(
@@ -170,19 +335,89 @@ pub fn explain_event(
         provider,
         &owner,
         arbitration.as_ref(),
-        event.app_id.as_deref(),
+        query.app_id.as_deref(),
     );
     notes.extend(case_notes(case, filter, &owner, arbitration.as_ref()));
 
     diagnosis.case = case;
     diagnosis.owner = Some(owner);
     diagnosis.arbitration = arbitration;
-    diagnosis.notes = notes;
-    diagnosis
+}
+
+/// Cuántos ejecutables se citan en "por qué otros sí".
+const MAX_OTHER_PROGRAMS: usize = 5;
+
+/// Paso 9: permisos de la misma capa y subcapa que el bloqueo, con más peso, cuyas condiciones
+/// de programa (`ALE_APP_ID`) son de otros programas.
+fn others_allowed(snapshot: &WfpSnapshot, block: &Filter, query: &Query) -> Option<OthersAllowed> {
+    query.app_id.as_ref()?;
+    let app_field = Key::Guid(wk::FWPM_CONDITION_ALE_APP_ID);
+    let mut permits = 0;
+    let mut own = 0;
+    // Ordenadas y sin repetir (una lista blanca puede tener miles).
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    for filter in snapshot.filters() {
+        if filter.layer_key != block.layer_key
+            || filter.sublayer_key != block.sublayer_key
+            || filter.is_disabled()
+            || filter.is_boot_time()
+            || filter.action.action_type != ActionType::Permit
+            || filter.effective_weight <= block.effective_weight
+        {
+            continue;
+        }
+        let apps: Vec<&Condition> = filter
+            .conditions
+            .iter()
+            .filter(|c| c.field == app_field)
+            .collect();
+        if apps.is_empty() {
+            continue;
+        }
+        match eval_field(apps.iter().copied(), query) {
+            Truth::No => {
+                permits += 1;
+                paths.extend(
+                    apps.iter()
+                        .filter_map(|c| c.value.blob_as_utf16())
+                        .map(|p| p.to_lowercase()),
+                );
+            }
+            Truth::Yes => own += 1,
+            Truth::Depends => {}
+        }
+    }
+    if permits == 0 && own == 0 {
+        return None;
+    }
+    let mut examples: Vec<String> = paths
+        .iter()
+        .filter_map(|p| p.rsplit('\\').next())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    examples.sort();
+    examples.dedup();
+    examples.truncate(MAX_OTHER_PROGRAMS);
+    Some(OthersAllowed {
+        permits,
+        programs: paths.len(),
+        examples,
+        own,
+    })
 }
 
 fn program_of(event: &NetEvent, probe: &dyn SystemProbe) -> Program {
-    let nt_path = event.app_id.clone().filter(|p| !p.is_empty());
+    program_from(event.app_id.as_deref(), event.package_sid.as_deref(), probe)
+}
+
+/// El programa de una ruta NT y un SID de paquete (el SID nulo no es una app de la Store).
+fn program_from(
+    app_id: Option<&str>,
+    package_sid: Option<&str>,
+    probe: &dyn SystemProbe,
+) -> Program {
+    let nt_path = app_id.filter(|p| !p.is_empty()).map(str::to_owned);
     let path = nt_path
         .as_deref()
         .and_then(|p| probe.nt_to_dos_path(p).ok().flatten())
@@ -197,7 +432,9 @@ fn program_of(event: &NetEvent, probe: &dyn SystemProbe) -> Program {
         nt_path,
         path,
         exe_name,
-        package_sid: event.package_sid.clone(),
+        package_sid: package_sid
+            .filter(|s| !s.eq_ignore_ascii_case(NULL_SID))
+            .map(str::to_owned),
     }
 }
 

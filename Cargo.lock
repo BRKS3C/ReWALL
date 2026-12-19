@@ -41,6 +41,7 @@ name = "rewall-diag"
 version = "0.1.0"
 dependencies = [
  "rewall-model",
+ "rewall-netsh",
  "serde",
  "serde_json",
 ]

@@ -1,0 +1,460 @@
+{
+  "program": {
+    "nt_path": "\\device\\harddiskvolume2\\program files\\java\\jdk-21\\bin\\java.exe",
+    "path": "C:\\Program Files\\Java\\jdk-21\\bin\\java.exe",
+    "exe_name": "java.exe",
+    "package_sid": null
+  },
+  "verdict": "blocked",
+  "connection": null,
+  "query": {
+    "app_id": "\\device\\harddiskvolume2\\program files\\java\\jdk-21\\bin\\java.exe",
+    "ip_protocol": 6,
+    "local_addr": null,
+    "local_port": null,
+    "remote_addr": null,
+    "remote_port": null,
+    "direction": "Outbound",
+    "package_sid": "S-1-0-0",
+    "loopback": false
+  },
+  "filter_id": 90255,
+  "layer": {
+    "layer_id": 48,
+    "key": "{c38d57d1-05a7-4c33-904f-7fbceee60e82}",
+    "name": "ALE_AUTH_CONNECT_V4",
+    "discard": false
+  },
+  "filter": {
+    "filter_id": 90255,
+    "key": "{bf69460a-a97b-4bda-b915-906bb00d41a7}",
+    "name": "amwall default-catch-all",
+    "description": "amwall: catch-all at lowest weight (action per Block toggles)",
+    "action": "FWP_ACTION_BLOCK",
+    "callout_key": null,
+    "flags": "PERSISTENT|CLEAR_ACTION_RIGHT",
+    "weight_range": 8,
+    "effective_weight": 9223372036854775808,
+    "persistent": true,
+    "boot_time": false,
+    "disabled": false,
+    "conditions": []
+  },
+  "sublayer": {
+    "key": "{af715b16-1777-40d4-a7ca-3ed388fa5201}",
+    "name": "amwall sublayer",
+    "weight": 65534,
+    "provider_key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}"
+  },
+  "provider": {
+    "key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}",
+    "name": "amwall",
+    "description": "Rust port of simplewall — Windows Filtering Platform firewall",
+    "service_name": null,
+    "persistent": true,
+    "from_sublayer": false
+  },
+  "strength": "hard",
+  "arbitration": {
+    "weight": 65534,
+    "heavier": [],
+    "top_windows": {
+      "key": "{758c84f4-fb48-4de9-9aeb-3ed9551ab1fd}",
+      "name": "Subnivel de auditoría integrado de RPC",
+      "weight": 49152,
+      "provider_key": null
+    },
+    "rewall_weight": 65535,
+    "rewall": "above"
+  },
+  "owner": {
+    "name": "amwall",
+    "category": "third_party",
+    "state": "not_installed",
+    "evidence": [
+      {
+        "kind": "no_service_declared"
+      },
+      {
+        "kind": "program",
+        "nt_path": "\\device\\harddiskvolume2\\program files\\amwall\\amwall.exe",
+        "path": "C:\\program files\\amwall\\amwall.exe",
+        "exists": false,
+        "folder": "C:\\program files\\amwall",
+        "folder_exists": false,
+        "error": null
+      }
+    ]
+  },
+  "others": {
+    "permits": 45,
+    "programs": 45,
+    "examples": [
+      "amwall.exe",
+      "bcuninstaller.exe",
+      "brave.exe",
+      "choco.exe",
+      "chrome.exe"
+    ],
+    "own": 0
+  },
+  "simulation": [
+    {
+      "layer": "{c38d57d1-05a7-4c33-904f-7fbceee60e82}",
+      "layer_name": "ALE_AUTH_CONNECT_V4",
+      "verdict": "blocked",
+      "decided_by": {
+        "filter_id": 90255,
+        "name": "amwall default-catch-all",
+        "action": "FWP_ACTION_BLOCK",
+        "weight_range": 8,
+        "sublayer": "amwall sublayer",
+        "sublayer_weight": 65534
+      },
+      "sublayers": [
+        {
+          "key": "{af715b16-1777-40d4-a7ca-3ed388fa5201}",
+          "name": "amwall sublayer",
+          "weight": 65534,
+          "decision": {
+            "kind": "block",
+            "hard": true
+          },
+          "filter": {
+            "filter_id": 90255,
+            "name": "amwall default-catch-all",
+            "action": "FWP_ACTION_BLOCK",
+            "weight_range": 8,
+            "sublayer": "amwall sublayer",
+            "sublayer_weight": 65534
+          },
+          "doubtful_before": 173
+        },
+        {
+          "key": "{ffe221c3-92a8-4564-a59f-dafb70756020}",
+          "name": "Subcapa de aislamiento de aplicaciones MPSSVC integrada de WFP",
+          "weight": 7,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2302}",
+          "name": "Subnivel de cuarentena MPSSVC integrado de WFP",
+          "weight": 4,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2300}",
+          "name": "Subnivel de refuerzo de servicios de Windows integrado de WFP",
+          "weight": 3,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 1
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2301}",
+          "name": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+          "weight": 2,
+          "decision": {
+            "kind": "permit",
+            "hard": false
+          },
+          "filter": {
+            "filter_id": 93220,
+            "name": "Default Outbound",
+            "action": "FWP_ACTION_PERMIT",
+            "weight_range": 3,
+            "sublayer": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+            "sublayer_weight": 2
+          },
+          "doubtful_before": 2
+        }
+      ],
+      "overridden": [],
+      "overridden_count": 0,
+      "exceptions": [
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "IP_REMOTE_PORT"
+            ]
+          },
+          "verdict": "permitted",
+          "count": 4,
+          "examples": [
+            {
+              "filter_id": 89925,
+              "name": "WS-Discovery [events]",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89919,
+              "name": "UPnP",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89921,
+              "name": "UPnP",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            }
+          ]
+        },
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "ALE_USER_ID"
+            ]
+          },
+          "verdict": "permitted",
+          "count": 2,
+          "examples": [
+            {
+              "filter_id": 89886,
+              "name": "Cryptographic service",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89909,
+              "name": "NCSI",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            }
+          ]
+        },
+        {
+          "reason": {
+            "kind": "same_weight"
+          },
+          "verdict": "depends",
+          "count": 1,
+          "examples": [
+            {
+              "filter_id": 90253,
+              "name": "amwall block-connection-tcp-templates",
+              "action": "FWP_ACTION_CALLOUT_TERMINATING",
+              "weight_range": 8,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "layer": "{4a72393b-319f-44bc-84c3-ba54dcb3b6b4}",
+      "layer_name": "ALE_AUTH_CONNECT_V6",
+      "verdict": "blocked",
+      "decided_by": {
+        "filter_id": 90256,
+        "name": "amwall default-catch-all",
+        "action": "FWP_ACTION_BLOCK",
+        "weight_range": 8,
+        "sublayer": "amwall sublayer",
+        "sublayer_weight": 65534
+      },
+      "sublayers": [
+        {
+          "key": "{af715b16-1777-40d4-a7ca-3ed388fa5201}",
+          "name": "amwall sublayer",
+          "weight": 65534,
+          "decision": {
+            "kind": "block",
+            "hard": true
+          },
+          "filter": {
+            "filter_id": 90256,
+            "name": "amwall default-catch-all",
+            "action": "FWP_ACTION_BLOCK",
+            "weight_range": 8,
+            "sublayer": "amwall sublayer",
+            "sublayer_weight": 65534
+          },
+          "doubtful_before": 7
+        },
+        {
+          "key": "{ffe221c3-92a8-4564-a59f-dafb70756020}",
+          "name": "Subcapa de aislamiento de aplicaciones MPSSVC integrada de WFP",
+          "weight": 7,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2302}",
+          "name": "Subnivel de cuarentena MPSSVC integrado de WFP",
+          "weight": 4,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2300}",
+          "name": "Subnivel de refuerzo de servicios de Windows integrado de WFP",
+          "weight": 3,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 1
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2301}",
+          "name": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+          "weight": 2,
+          "decision": {
+            "kind": "permit",
+            "hard": false
+          },
+          "filter": {
+            "filter_id": 93222,
+            "name": "Default Outbound",
+            "action": "FWP_ACTION_PERMIT",
+            "weight_range": 3,
+            "sublayer": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+            "sublayer_weight": 2
+          },
+          "doubtful_before": 2
+        }
+      ],
+      "overridden": [],
+      "overridden_count": 0,
+      "exceptions": [
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "IP_REMOTE_PORT"
+            ]
+          },
+          "verdict": "permitted",
+          "count": 4,
+          "examples": [
+            {
+              "filter_id": 89926,
+              "name": "WS-Discovery [events]",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89920,
+              "name": "UPnP",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89922,
+              "name": "UPnP",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            }
+          ]
+        },
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "ALE_USER_ID"
+            ]
+          },
+          "verdict": "permitted",
+          "count": 2,
+          "examples": [
+            {
+              "filter_id": 89887,
+              "name": "Cryptographic service",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89910,
+              "name": "NCSI",
+              "action": "FWP_ACTION_PERMIT",
+              "weight_range": 10,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            }
+          ]
+        },
+        {
+          "reason": {
+            "kind": "same_weight"
+          },
+          "verdict": "depends",
+          "count": 1,
+          "examples": [
+            {
+              "filter_id": 90254,
+              "name": "amwall block-connection-tcp-templates",
+              "action": "FWP_ACTION_CALLOUT_TERMINATING",
+              "weight_range": 8,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "case": "D",
+  "actions": [
+    {
+      "kind": "delete_provider_objects",
+      "provider_key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}",
+      "provider_name": "amwall",
+      "filters": 472,
+      "sublayers": 1
+    },
+    {
+      "kind": "delete_filter",
+      "filter_id": 90255,
+      "filter_key": "{bf69460a-a97b-4bda-b915-906bb00d41a7}",
+      "filter_name": "amwall default-catch-all"
+    },
+    {
+      "kind": "hard_permit",
+      "app_id": "\\device\\harddiskvolume2\\program files\\java\\jdk-21\\bin\\java.exe",
+      "overrides": "amwall"
+    }
+  ],
+  "notes": [
+    "El filtro es persistente: Windows lo guarda y lo vuelve a aplicar en cada arranque, aunque se desinstale el programa que lo creó.",
+    "Hay filtros del mismo peso que el que decide, y Windows no documenta en qué orden los consulta: ReWALL da por bueno el filtro normal (fue lo que pasó en el caso real de amwall) y cita el otro como excepción."
+  ]
+}

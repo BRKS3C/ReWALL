@@ -19,8 +19,8 @@ use rewall_model::{
 use crate::explain::position;
 use crate::owner::MAX_OWN_PROGRAMS;
 use crate::{
-    Action, BlockStrength, Case, Diagnosis, Evidence, InstallState, OwnerCategory, RewallPosition,
-    Verdict, explain_event, render_json, render_text,
+    Action, BlockStrength, Case, Diagnosis, Evidence, InstallState, OwnerCategory, Query,
+    RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -957,4 +957,289 @@ fn un_programa_sin_ruta_se_dice_sin_identificar() {
             .all(|a| !matches!(a, Action::HardPermit { .. }))
     );
     assert!(render_text(&d).starts_with("Un programa sin identificar no tiene internet."));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paso 9 y diagnóstico sin evento (simulador)
+// ---------------------------------------------------------------------------------------------
+
+const CURL: &str = r"\device\harddiskvolume2\windows\system32\curl.exe";
+const NODE: &str = r"\device\harddiskvolume2\program files\nodejs\node.exe";
+
+/// Como amwall: un catch-all de rango 8 y una lista blanca de rango 9 (más peso), con un
+/// permiso para otro programa que solo vale para el puerto 8080 y otro de rango 7 (menos peso).
+fn whitelist_snapshot() -> WfpSnapshot {
+    let allow = |id, name: &str, path: &str, range: u8| {
+        let mut f = filter(
+            id,
+            name,
+            ActionType::Permit,
+            OTHER_SUBLAYER,
+            Some(OTHER_PROVIDER),
+        );
+        f.flags = Flags::new(PERSISTENT);
+        f.weight = RequestedWeight::Range(range);
+        f.effective_weight = u64::from(range) << 60;
+        f.conditions = vec![app_id(path)];
+        f
+    };
+    let mut java_8080 = allow(704, "Allow java.exe 8080", JAVA, 9);
+    java_8080.conditions.push(Condition {
+        field: Key::Guid(wk::FWPM_CONDITION_IP_REMOTE_PORT),
+        match_type: MatchType::Equal,
+        value: ConditionValue::U16(8080),
+    });
+    snapshot(
+        vec![provider(OTHER_PROVIDER, "ViejoWall", None)],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "ViejoWall sublayer",
+            0xFFFE,
+            Some(OTHER_PROVIDER),
+        )],
+        vec![
+            filter(
+                700,
+                "ViejoWall catch-all",
+                ActionType::Block,
+                OTHER_SUBLAYER,
+                None,
+            ),
+            allow(701, "Allow curl.exe", CURL, 9),
+            allow(702, "Allow node.exe", NODE, 9),
+            allow(
+                703,
+                "Allow viejowall.exe",
+                r"\device\harddiskvolume2\program files\viejowall\viejowall.exe",
+                7,
+            ),
+            java_8080,
+        ],
+    )
+}
+
+#[test]
+fn paso_9_permisos_de_mas_peso_para_otros_programas() {
+    let snap = whitelist_snapshot();
+    let d = explain_event(&snap, &drop_event(700), &FakeProbe::default());
+    let others = d.others.as_ref().expect("paso 9");
+    // curl y node; no viejowall.exe (menos peso que el bloqueo).
+    assert_eq!(others.permits, 2);
+    assert_eq!(others.programs, 2);
+    assert_eq!(others.examples, ["curl.exe", "node.exe"]);
+    // El de java.exe solo vale para el puerto 8080: es suyo, pero no sirve para el 443.
+    assert_eq!(others.own, 1);
+    let text = flat_text(&d);
+    assert!(
+        text.contains(
+            "Otros sí En la misma subcapa hay permisos con más peso que este bloqueo para otros \
+             2 programas (curl.exe, node.exe): por eso esos sí tienen internet. Hay uno para \
+             java.exe, pero no sirve para esta conexión."
+        ),
+        "{text}"
+    );
+    check_text_width(&d);
+}
+
+#[test]
+fn paso_9_no_se_dice_si_no_hay_permisos_ni_programa() {
+    // Sin lista blanca.
+    let d = explain_event(
+        &foreign(0x1000, None),
+        &drop_event(500),
+        &FakeProbe::default(),
+    );
+    assert_eq!(d.others, None);
+    assert!(!flat_text(&d).contains("Otros sí"));
+    // Sin programa no se sabe cuáles son "otros".
+    let mut event = drop_event(700);
+    event.app_id = None;
+    let d = explain_event(&whitelist_snapshot(), &event, &FakeProbe::default());
+    assert_eq!(d.others, None);
+}
+
+#[test]
+fn sin_evento_un_programa_bloqueado_se_explica_como_un_evento() {
+    let snap = whitelist_snapshot();
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let d = explain_program(&snap, &Query::outbound_tcp(JAVA), &probe);
+    let event = explain_event(&snap, &drop_event(700), &probe);
+    assert_eq!(d.verdict, Verdict::Blocked);
+    assert_eq!(d.filter_id, Some(700));
+    assert_eq!(d.connection, None);
+    assert_eq!(d.query, Some(Query::outbound_tcp(JAVA)));
+    // La foto solo tiene ALE_AUTH_CONNECT_V4: v6 no tiene filtros y permite.
+    let verdicts: Vec<_> = d
+        .simulation
+        .iter()
+        .map(|s| (s.layer_name.as_str(), s.verdict))
+        .collect();
+    assert_eq!(
+        verdicts,
+        [
+            ("ALE_AUTH_CONNECT_V4", Verdict::Blocked),
+            ("ALE_AUTH_CONNECT_V6", Verdict::Permitted)
+        ]
+    );
+    // El mismo análisis que el evento.
+    assert_eq!(d.layer, event.layer);
+    assert_eq!(d.filter, event.filter);
+    assert_eq!(d.sublayer, event.sublayer);
+    assert_eq!(d.provider, event.provider);
+    assert_eq!(d.strength, event.strength);
+    assert_eq!(d.owner, event.owner);
+    assert_eq!(d.arbitration, event.arbitration);
+    assert_eq!(d.case, Some(Case::Orphan));
+    assert_eq!(d.case, event.case);
+    assert_eq!(d.actions, event.actions);
+    assert_eq!(d.others, event.others);
+    // El permiso de java.exe para el 8080 es una excepción según el destino.
+    let ex = &d.simulation[0].exceptions;
+    assert_eq!(ex.len(), 1);
+    assert_eq!(ex[0].verdict, Verdict::Permitted);
+    let text = flat_text(&d);
+    assert!(text.starts_with("java.exe no tiene internet."), "{text}");
+    assert!(
+        text.contains(
+            "Conexión saliente por TCP a cualquier dirección. Sin evento: ReWALL lo deduce de \
+             las reglas de WFP."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Resultado IPv4: bloqueado por «ViejoWall catch-all». IPv6: permitido (ningún \
+             filtro lo para)."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Excepciones IPv4, según el destino: 1 filtro le daría paso («Allow java.exe 8080»)."
+        ),
+        "{text}"
+    );
+    check_text_width(&d);
+}
+
+#[test]
+fn sin_evento_un_programa_permitido_dice_que_filtro_le_da_paso() {
+    let snap = whitelist_snapshot();
+    let d = explain_program(&snap, &Query::outbound_tcp(CURL), &FakeProbe::default());
+    assert_eq!(d.verdict, Verdict::Permitted);
+    assert_eq!(d.filter_id, Some(701));
+    assert_eq!(d.provider.as_ref().unwrap().name, "ViejoWall");
+    assert_eq!(d.sublayer.as_ref().unwrap().weight, 0xFFFE);
+    assert_eq!(d.case, None);
+    assert_eq!(d.owner, None);
+    assert!(d.actions.is_empty());
+    let v4 = &d.simulation[0];
+    assert_eq!(v4.overridden_count, 1);
+    assert_eq!(v4.overridden[0].filter_id, 700);
+    let text = flat_text(&d);
+    assert!(text.starts_with("curl.exe tiene internet."), "{text}");
+    assert!(
+        text.contains(
+            "Lo permite el filtro «Allow curl.exe», de ViejoWall, en la subcapa «ViejoWall \
+             sublayer» (peso 0xFFFE)."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "«Allow curl.exe» pesa más que «ViejoWall catch-all», que lo habría bloqueado, así \
+             que decide antes. Es un permiso blando"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Nada: ya tiene paso."), "{text}");
+    check_text_width(&d);
+}
+
+#[test]
+fn sin_evento_un_callout_deja_el_veredicto_en_depende() {
+    let mut f = filter(
+        800,
+        "Inspección",
+        ActionType::CalloutTerminating,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    f.action.callout_key = Some(Key::Guid(CALLOUT));
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "OtroWall", Some("otrowallsvc"))],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "OtroWall sublayer",
+            0x10,
+            Some(OTHER_PROVIDER),
+        )],
+        vec![f],
+    );
+    let d = explain_program(&snap, &Query::outbound_tcp(JAVA), &FakeProbe::default());
+    assert_eq!(d.verdict, Verdict::Depends);
+    assert_eq!(d.filter_id, Some(800));
+    let text = flat_text(&d);
+    assert!(
+        text.starts_with("No se puede asegurar si java.exe tiene internet."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Lo decide el driver del filtro «Inspección» (un callout"),
+        "{text}"
+    );
+    check_text_width(&d);
+}
+
+#[test]
+fn sin_evento_las_capas_dependen_de_la_direccion_y_del_destino() {
+    let snap = whitelist_snapshot();
+    let layers = |q: &Query| -> Vec<String> {
+        explain_program(&snap, q, &FakeProbe::default())
+            .simulation
+            .into_iter()
+            .map(|s| s.layer_name)
+            .collect()
+    };
+    let inbound = Query {
+        direction: Some(Direction::Inbound),
+        ..Query::outbound_tcp(JAVA)
+    };
+    assert_eq!(
+        layers(&inbound),
+        ["ALE_AUTH_RECV_ACCEPT_V4", "ALE_AUTH_RECV_ACCEPT_V6"]
+    );
+    let to_v4 = Query {
+        remote_addr: Some("192.0.2.1".parse().unwrap()),
+        ..Query::outbound_tcp(JAVA)
+    };
+    assert_eq!(layers(&to_v4), ["ALE_AUTH_CONNECT_V4"]);
+    let to_v6 = Query {
+        remote_addr: Some("2001:db8::1".parse().unwrap()),
+        ..Query::outbound_tcp(JAVA)
+    };
+    assert_eq!(layers(&to_v6), ["ALE_AUTH_CONNECT_V6"]);
+    // Una consulta de entrada que se permite lo dice así.
+    let d = explain_program(&snap, &inbound, &FakeProbe::default());
+    assert!(render_text(&d).starts_with("java.exe puede recibir conexiones."));
+}
+
+#[test]
+fn sin_evento_y_sin_programa_se_dice_que_falta() {
+    let query = Query {
+        app_id: None,
+        ..Query::outbound_tcp(JAVA)
+    };
+    let d = explain_program(&whitelist_snapshot(), &query, &FakeProbe::default());
+    // Sin programa, los permisos de la lista blanca dependen; el catch-all bloquea igual.
+    assert_eq!(d.verdict, Verdict::Blocked);
+    assert_eq!(d.program.exe_name, None);
+    assert!(
+        d.notes
+            .iter()
+            .any(|n| n.contains("No se dijo qué programa es"))
+    );
+    let json = render_json(&d).unwrap();
+    let back: Diagnosis = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, d);
 }

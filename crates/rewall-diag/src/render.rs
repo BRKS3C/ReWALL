@@ -10,10 +10,12 @@ use std::net::IpAddr;
 use rewall_model::{Direction, known_name};
 
 use crate::diagnosis::{
-    Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, InstallState, OwnerCategory,
-    OwnerStatus, RewallPosition, Verdict,
+    Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, ExceptionReason, FilterRef,
+    InstallState, LayerSimulation, OwnerCategory, OwnerStatus, RewallPosition, SubLayerDecision,
+    Verdict,
 };
 use crate::owner::evidence_phrase;
+use crate::query::Query;
 
 /// Ancho de la columna de etiquetas, sin la sangría.
 const LABEL_WIDTH: usize = 12;
@@ -44,11 +46,18 @@ pub fn render_text(diagnosis: &Diagnosis) -> String {
     let inbound = diagnosis
         .connection
         .as_ref()
-        .is_some_and(|c| c.direction == Some(Direction::Inbound));
-    let headline = if inbound {
-        format!("{program} no puede recibir conexiones.")
-    } else {
-        format!("{program} no tiene internet.")
+        .and_then(|c| c.direction)
+        .or_else(|| diagnosis.query.as_ref().and_then(|q| q.direction))
+        == Some(Direction::Inbound);
+    let headline = match (diagnosis.verdict, inbound) {
+        (Verdict::Permitted, true) => format!("{program} puede recibir conexiones."),
+        (Verdict::Permitted, false) => format!("{program} tiene internet."),
+        (Verdict::Depends, true) => {
+            format!("No se puede asegurar si {program} puede recibir conexiones.")
+        }
+        (Verdict::Depends, false) => format!("No se puede asegurar si {program} tiene internet."),
+        (_, true) => format!("{program} no puede recibir conexiones."),
+        (_, false) => format!("{program} no tiene internet."),
     };
     out.push_str(&headline);
     out.push_str("\n\n");
@@ -70,10 +79,33 @@ pub fn render_text(diagnosis: &Diagnosis) -> String {
 
     if let Some(text) = diagnosis.connection.as_ref().and_then(connection_text) {
         row(&mut out, "Conexión", &[text]);
+    } else if let Some(query) = &diagnosis.query {
+        row(&mut out, "Conexión", &[query_text(query)]);
     }
-    row(&mut out, "Lo bloquea", &[blocked_by(diagnosis)]);
-    if let Some(text) = why_it_wins(diagnosis) {
-        row(&mut out, "Por qué gana", &[text]);
+    if !diagnosis.simulation.is_empty() {
+        row(&mut out, "Resultado", &result_lines(&diagnosis.simulation));
+    }
+    match diagnosis.verdict {
+        Verdict::Permitted => {
+            row(&mut out, "Lo permite", &[allowed_by(diagnosis)]);
+            if let Some(text) = why_it_passes(diagnosis) {
+                row(&mut out, "Por qué gana", &[text]);
+            }
+        }
+        Verdict::Depends => row(&mut out, "Lo decide", &[pending_text(diagnosis)]),
+        Verdict::Blocked | Verdict::Unknown => {
+            row(&mut out, "Lo bloquea", &[blocked_by(diagnosis)]);
+            if let Some(text) = why_it_wins(diagnosis) {
+                row(&mut out, "Por qué gana", &[text]);
+            }
+            if let Some(text) = others_text(diagnosis, &program, inbound) {
+                row(&mut out, "Otros sí", &[text]);
+            }
+        }
+    }
+    let exceptions = exception_lines(&diagnosis.simulation);
+    if !exceptions.is_empty() {
+        row(&mut out, "Excepciones", &exceptions);
     }
     if let Some(text) = rewall_line(diagnosis) {
         row(&mut out, "ReWALL", &[text]);
@@ -83,8 +115,12 @@ pub fn render_text(diagnosis: &Diagnosis) -> String {
     out.push_str(INDENT);
     out.push_str("Qué se puede hacer\n");
     if diagnosis.actions.is_empty() {
-        let text = match diagnosis.case {
-            Some(Case::Capability) => {
+        let text = match (diagnosis.verdict, diagnosis.case) {
+            (Verdict::Permitted, _) => "Nada: ya tiene paso.",
+            (Verdict::Depends, _) => {
+                "Probar la conexión: si se bloquea, ReWALL lo explicará con el evento del descarte."
+            }
+            (_, Some(Case::Capability)) => {
                 "Nada desde ReWALL: la app tiene que declarar que necesita la red."
             }
             _ => "Nada: ReWALL solo puede explicarlo.",
@@ -112,13 +148,7 @@ fn program_name(diagnosis: &Diagnosis) -> String {
 
 /// `saliente por TCP a 192.0.2.1:443, el 2026-12-18 16:56:54 UTC`.
 fn connection_text(connection: &Connection) -> Option<String> {
-    let protocol = connection.ip_protocol.map(|p| match p {
-        1 => "ICMP".to_owned(),
-        6 => "TCP".to_owned(),
-        17 => "UDP".to_owned(),
-        58 => "ICMPv6".to_owned(),
-        other => format!("protocolo {other}"),
-    });
+    let protocol = connection.ip_protocol.map(protocol_name);
     let remote = connection
         .remote_addr
         .map(|addr| match (addr, connection.remote_port) {
@@ -140,6 +170,353 @@ fn connection_text(connection: &Connection) -> Option<String> {
     }
     let _ = write!(text, ", el {}", connection.time);
     Some(text)
+}
+
+fn protocol_name(protocol: u8) -> String {
+    match protocol {
+        1 => "ICMP".to_owned(),
+        6 => "TCP".to_owned(),
+        17 => "UDP".to_owned(),
+        58 => "ICMPv6".to_owned(),
+        other => format!("protocolo {other}"),
+    }
+}
+
+/// `saliente por TCP a cualquier destino; sin evento: …`.
+fn query_text(query: &Query) -> String {
+    let (kind, preposition) = match query.direction {
+        Some(Direction::Inbound) => ("entrante", "desde"),
+        Some(Direction::Outbound) => ("saliente", "a"),
+        _ => ("de dirección desconocida", "con"),
+    };
+    let mut text = kind.to_owned();
+    if let Some(protocol) = query.ip_protocol {
+        let _ = write!(text, " por {}", protocol_name(protocol));
+    }
+    let remote = match (query.remote_addr, query.remote_port) {
+        (Some(IpAddr::V4(a)), Some(port)) => format!("{a}:{port}"),
+        (Some(IpAddr::V6(a)), Some(port)) => format!("[{a}]:{port}"),
+        (Some(a), None) => a.to_string(),
+        (None, Some(port)) => format!("cualquier dirección, puerto {port}"),
+        (None, None) => "cualquier dirección".to_owned(),
+    };
+    let _ = write!(
+        text,
+        " {preposition} {remote}. Sin evento: ReWALL lo deduce de las reglas de WFP."
+    );
+    text
+}
+
+/// `IPv4` o `IPv6`, según la capa.
+fn ip_label(simulation: &LayerSimulation) -> &'static str {
+    if simulation.layer_name.contains("_V6") {
+        "IPv6"
+    } else {
+        "IPv4"
+    }
+}
+
+/// Junta líneas iguales de varias capas: `IPv4 e IPv6: …`.
+fn merge_by_layer(items: Vec<(&'static str, String)>) -> Vec<String> {
+    let mut merged: Vec<(Vec<&'static str>, String)> = Vec::new();
+    for (label, text) in items {
+        match merged.iter_mut().find(|(_, t)| *t == text) {
+            Some((labels, _)) => {
+                if !labels.contains(&label) {
+                    labels.push(label);
+                }
+            }
+            None => merged.push((vec![label], text)),
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(labels, text)| {
+            let labels: Vec<String> = labels.iter().map(|l| (*l).to_owned()).collect();
+            let joined = match labels.as_slice() {
+                [rest @ .., last] if !rest.is_empty() => format!("{} e {last}", rest.join(", ")),
+                _ => labels.concat(),
+            };
+            format!("{joined}{text}")
+        })
+        .collect()
+}
+
+fn is_callout(filter: &FilterRef) -> bool {
+    filter.action.contains("CALLOUT")
+}
+
+/// Una línea por capa (o por grupo de capas iguales) con su veredicto.
+fn result_lines(simulation: &[LayerSimulation]) -> Vec<String> {
+    let items = simulation
+        .iter()
+        .map(|s| {
+            let text = match (s.verdict, &s.decided_by) {
+                (Verdict::Blocked, Some(f)) => format!(": bloqueado por «{}».", f.name),
+                (Verdict::Permitted, Some(f)) => format!(": permitido por «{}».", f.name),
+                (Verdict::Permitted, None) => ": permitido (ningún filtro lo para).".to_owned(),
+                (Verdict::Depends, Some(f)) if is_callout(f) => {
+                    format!(": depende del driver de «{}».", f.name)
+                }
+                (Verdict::Depends, Some(f)) => format!(
+                    ": depende: «{}» y otro filtro del mismo peso harían cosas distintas.",
+                    f.name
+                ),
+                (verdict, _) => format!(": {}.", verdict_word(verdict)),
+            };
+            (ip_label(s), text)
+        })
+        .collect();
+    merge_by_layer(items)
+}
+
+fn verdict_word(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Permitted => "permitido",
+        Verdict::Blocked => "bloqueado",
+        Verdict::Depends => "depende",
+        Verdict::Unknown => "no se sabe",
+    }
+}
+
+/// La capa que se explica: la primera con el veredicto del diagnóstico.
+fn primary(diagnosis: &Diagnosis) -> Option<&LayerSimulation> {
+    diagnosis
+        .simulation
+        .iter()
+        .find(|s| s.verdict == diagnosis.verdict)
+}
+
+/// Fila "Lo permite".
+fn allowed_by(diagnosis: &Diagnosis) -> String {
+    let Some(filter) = &diagnosis.filter else {
+        return "ningún filtro: Windows deja pasar lo que ninguna regla bloquea.".to_owned();
+    };
+    let of = diagnosis
+        .provider
+        .as_ref()
+        .map_or_else(String::new, |p| format!(", de {}", p.name));
+    let place = diagnosis.sublayer.as_ref().map_or_else(String::new, |s| {
+        format!(
+            ", en la subcapa «{}» (peso {})",
+            s.name,
+            weight_text(s.weight)
+        )
+    });
+    format!("el filtro «{}»{of}{place}.", filter.name)
+}
+
+/// Fila "Por qué gana" de un programa con paso: a qué bloqueo le gana el permiso y si es duro.
+fn why_it_passes(diagnosis: &Diagnosis) -> Option<String> {
+    let simulation = primary(diagnosis)?;
+    let winner = simulation.decided_by.as_ref()?;
+    let mut text = "Windows consulta los filtros de cada subcapa de más a menos peso y se queda \
+                    con el primero que coincide."
+        .to_owned();
+    match simulation.overridden.as_slice() {
+        [] => {
+            let _ = write!(
+                text,
+                " «{}» es el primero que coincide en la suya.",
+                winner.name
+            );
+        }
+        [first, ..] => {
+            let others = simulation.overridden_count - 1;
+            let rest = if others == 0 {
+                String::new()
+            } else {
+                format!(" y {}", plural(others, "otro filtro", "otros {} filtros"))
+            };
+            let _ = write!(
+                text,
+                " «{}» pesa más que «{}»{rest}, que lo habría{} bloqueado, así que decide antes.",
+                winner.name,
+                first.name,
+                if others == 0 { "" } else { "n" }
+            );
+        }
+    }
+    let hard = simulation
+        .sublayers
+        .iter()
+        .find(|s| s.filter.as_ref().map(|f| f.filter_id) == Some(winner.filter_id))
+        .map(|s| s.decision);
+    match hard {
+        Some(SubLayerDecision::Permit { hard: true }) => text.push_str(
+            " Es un permiso duro: ninguna subcapa con menos peso puede bloquearlo, salvo el veto \
+             de un driver.",
+        ),
+        Some(SubLayerDecision::Permit { hard: false }) => text.push_str(
+            " Es un permiso blando: una subcapa con menos peso podría bloquearlo, pero ninguna lo \
+             hace.",
+        ),
+        _ => {}
+    }
+    Some(text)
+}
+
+/// Fila "Lo decide" de un veredicto que depende.
+fn pending_text(diagnosis: &Diagnosis) -> String {
+    let Some(simulation) = primary(diagnosis) else {
+        return "algo que ReWALL no puede saber sin probar la conexión.".to_owned();
+    };
+    match &simulation.decided_by {
+        Some(f) if is_callout(f) => format!(
+            "el driver del filtro «{}» (un callout, en la subcapa «{}»): ReWALL no puede saber sin \
+             probar si lo deja pasar.",
+            f.name, f.sublayer
+        ),
+        Some(f) => format!(
+            "el filtro «{}» y otro del mismo peso de la subcapa «{}» harían cosas distintas, y \
+             Windows no documenta cuál consulta antes.",
+            f.name, f.sublayer
+        ),
+        None => "algo que ReWALL no puede saber sin probar la conexión.".to_owned(),
+    }
+}
+
+/// Fila "Otros sí" (paso 9).
+fn others_text(diagnosis: &Diagnosis, program: &str, inbound: bool) -> Option<String> {
+    let others = diagnosis.others.as_ref()?;
+    let mut text = String::new();
+    if others.programs > 0 {
+        let mut examples: Vec<String> = others
+            .examples
+            .iter()
+            .take(TEXT_EXAMPLES)
+            .cloned()
+            .collect();
+        if others.programs > examples.len()
+            && let Some(last) = examples.last_mut()
+        {
+            last.push('…');
+        }
+        let who = plural(others.programs, "otro programa", "otros {} programas");
+        let can = if inbound {
+            "pueden recibir conexiones"
+        } else {
+            "tienen internet"
+        };
+        let _ = write!(
+            text,
+            "En la misma subcapa hay permisos con más peso que este bloqueo para {who} ({}): \
+             por eso esos sí {can}.",
+            examples.join(", ")
+        );
+    }
+    let own = match others.own {
+        0 => format!("Ninguno es para {program}."),
+        n => format!(
+            "{} para {program}, pero no sirve{} para esta conexión.",
+            plural(n, "Hay uno", "Hay {}"),
+            if n == 1 { "" } else { "n" }
+        ),
+    };
+    if text.is_empty() {
+        text = own;
+    } else {
+        text.push(' ');
+        text.push_str(&own);
+    }
+    Some(text)
+}
+
+/// Cuántos nombres se citan en el texto (excepciones y "Otros sí").
+const TEXT_EXAMPLES: usize = 3;
+
+/// "según el destino", "según el usuario o el servicio que lo ejecute"…
+fn reason_text(reason: &ExceptionReason) -> String {
+    match reason {
+        ExceptionReason::SameWeight => {
+            "si Windows consulta antes un filtro del mismo peso".to_owned()
+        }
+        ExceptionReason::Driver => "si interviene un driver".to_owned(),
+        ExceptionReason::Unknown { fields } => {
+            let mut parts: Vec<String> = Vec::new();
+            let mut add = |part: String| {
+                if !parts.contains(&part) {
+                    parts.push(part);
+                }
+            };
+            let mut others: Vec<&str> = Vec::new();
+            for field in fields {
+                match field.as_str() {
+                    f if f.starts_with("IP_REMOTE_") => add("el destino".to_owned()),
+                    f if f.starts_with("IP_LOCAL_ADDRESS") || f == "IP_LOCAL_PORT" => {
+                        add("la dirección o el puerto local".to_owned());
+                    }
+                    "ALE_USER_ID" => add("el usuario o el servicio que lo ejecute".to_owned()),
+                    f => others.push(f),
+                }
+            }
+            if !others.is_empty() {
+                add(format!(
+                    "otros datos que ReWALL aún no evalúa ({})",
+                    others.join(", ")
+                ));
+            }
+            format!("según {}", join_spanish(&parts))
+        }
+    }
+}
+
+/// Una línea por grupo de excepciones (juntando las capas iguales).
+fn exception_lines(simulation: &[LayerSimulation]) -> Vec<String> {
+    let items = simulation
+        .iter()
+        .flat_map(|s| s.exceptions.iter().map(move |e| (ip_label(s), e)))
+        .map(|(label, e)| {
+            let many = e.count != 1;
+            let effect = match e.verdict {
+                Verdict::Permitted => {
+                    if many {
+                        "le darían paso"
+                    } else {
+                        "le daría paso"
+                    }
+                }
+                Verdict::Blocked => {
+                    if many {
+                        "lo bloquearían"
+                    } else {
+                        "lo bloquearía"
+                    }
+                }
+                _ if e.examples.iter().any(is_callout) => {
+                    if many {
+                        "dejarían el resultado en manos de un driver"
+                    } else {
+                        "dejaría el resultado en manos de un driver"
+                    }
+                }
+                _ => {
+                    if many {
+                        "lo dejarían sin decidir"
+                    } else {
+                        "lo dejaría sin decidir"
+                    }
+                }
+            };
+            let mut names: Vec<String> = Vec::new();
+            for f in &e.examples {
+                let name = format!("«{}»", f.name);
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            names.truncate(TEXT_EXAMPLES - 1);
+            let more = if e.count > names.len() { "…" } else { "" };
+            let text = format!(
+                ", {}: {} {effect} ({}{more}).",
+                reason_text(&e.reason),
+                plural(e.count, "1 filtro", "{} filtros"),
+                names.join(", ")
+            );
+            (label, text)
+        })
+        .collect();
+    merge_by_layer(items)
 }
 
 fn state_phrase(owner: &OwnerStatus) -> &'static str {

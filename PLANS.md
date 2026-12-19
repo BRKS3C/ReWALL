@@ -152,6 +152,40 @@ desinstalación) lo pide a través de un *trait* (`SystemProbe`), que en los tes
 - **Resultado** por capa: permitido, bloqueado o depende, con el filtro y la subcapa que
   deciden y el derecho de acción (duro o blando) al salir de cada subcapa.
 
+Cómo se decide en `rewall-diag` (prompt 08; detalle en `crates/rewall-diag/src/simulate.rs`):
+
+- **Caso general y excepciones**. El veredicto de cada capa es el de una conexión a la que no
+  se refiere ningún filtro dudoso (los que dan *depende*, como un permiso para el puerto 5357
+  sin `--to`). Cada filtro dudoso se prueba aplicándolo: si cambia el veredicto, se lista como
+  excepción, agrupada por motivo (destino, usuario o servicio, callout…). Así `curl.exe` sale
+  permitido "salvo a 166 direcciones de `spy_…`" en vez de *depende*. *Depende* queda para lo
+  que no se puede saber sin probar: un callout que decide o dos filtros del mismo peso que
+  harían cosas distintas.
+- **Callouts**: `CALLOUT_TERMINATING` decide ("decide el driver", que puede permitir o
+  bloquear, blando o duro, y vetar un permiso duro); `CALLOUT_UNKNOWN` puede decidir o seguir,
+  así que no decide el caso general y se prueba como excepción; `CALLOUT_INSPECTION`,
+  `CONTINUE` y `NONE` no deciden.
+- **Empate de peso entre filtros** (Microsoft no documenta el orden): si los empatados que
+  coinciden harían lo mismo, decide el de menor `filterId`; si harían cosas distintas, la
+  subcapa sale *depende*. Un callout empatado con un filtro normal no decide: queda como
+  excepción. Es el caso del catch-all de amwall (90255) y su callout TCP templates (90253): el
+  evento real citó el 90255.
+- **Permiso tras permiso**: un permiso blando de una subcapa con menos peso no cambia qué filtro
+  explica el paso (sigue «Allow curl.exe», no el permiso general del Firewall de Windows); uno
+  duro sí, porque es el que impide que lo bloquee una subcapa de menos peso.
+- Los filtros `BOOTTIME` no cuentan: si hay foto, BFE está en marcha y ya no se aplican ⚠️.
+- `explain_program(&WfpSnapshot, &Query, &dyn SystemProbe)` simula `ALE_AUTH_CONNECT` (o
+  `ALE_AUTH_RECV_ACCEPT` si la consulta es de entrada) en v4 y v6, o solo la versión del destino
+  si se da. Bloqueado si alguna capa bloquea; si bloquea, el filtro se analiza igual que el de un
+  evento (dueño, caso, acciones y paso 9).
+- **Paso 9**: permisos de la misma capa y subcapa que el bloqueo, con más peso, cuya condición
+  `ALE_APP_ID` es de otro programa (recuento, programas distintos y algunos nombres), y cuántos
+  hay para el mismo programa que no sirven para esa conexión. En el caso amwall, 45 en
+  `ALE_AUTH_CONNECT_V4` (43 «Allow <programa>.exe», «KMS service» y «Security policy»).
+- **Rapidez (CA6)**: sobre el fixture, en release, `explain_program` tarda 0,67 ms con `java.exe`
+  y 0,33 ms con `curl.exe` (mediana de 50), más 26 ms de leer el XML
+  (`cargo run -p rewall-diag --release --example explain_time -- <state.xml>`).
+
 ### Casos y lo que ReWALL dice y ofrece
 
 | Caso | Cómo se reconoce | Qué dice | Qué ofrece (fase 4) |
@@ -214,8 +248,11 @@ Cómo se decide en `rewall-diag` (prompt 07):
   `tests/golden/wfp/2026-12-18-amwall/java-evento.txt`. Cambios frente al ejemplo, para que lo
   entienda quien no sabe qué es WFP: explica qué es una subcapa y un bloqueo duro, añade la
   conexión y una fila "ReWALL" (si una regla suya podría ganar) y deja dos espacios tras las
-  etiquetas. "Otros sí" llega con el paso 9 (prompt 08), la identidad del programa con el
-  prompt 10 y "Ver los detalles", con la CLI (prompt 13).
+  etiquetas. "Otros sí" llegó con el paso 9 (prompt 08); la identidad del programa llega con
+  el prompt 10 y "Ver los detalles", con la CLI (prompt 13).
+- Sin evento (CA2 y CA3, prompt 08), el texto añade "Resultado" (veredicto por IPv4 e IPv6),
+  "Lo permite" si tiene paso y "Excepciones" (filtros dudosos que cambiarían el veredicto).
+  Golden: `java-estatico` y `curl-estatico`.
 
 ### Criterios de aceptación de la fase 1
 
@@ -381,6 +418,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-18 | En el modelo, las claves de capas, subcapas, proveedores, campos y callouts son `Key`: un `Guid` o, si la fuente solo dio un nombre que no está en la tabla de `fwpmu.h`, ese nombre (`Key::Unknown`). Los nombres de la tabla se convierten en su GUID, así que la API y netsh dan la misma clave. Lo mismo con flags (`Flags::unknown`), acciones, comparaciones y valores (`Unknown`) | `netsh` escribe nombres en vez de GUID; leer un estado nunca debe fallar por un valor nuevo (en Windows 11 26300 ya aparece la flag `HAS_FILTER_ORIGIN`, que el SDK 26100 no trae) |
 | 2026-12-19 | Los GUID fijos de ReWALL y de los tests, y el peso `0xFFFF` de su subcapa, viven en `rewall_model::identity`, con un test que los compara con `CLAUDE.md` | Los necesitan el diagnóstico, `rewall-sys` y el servicio; un solo sitio evita copias que diverjan |
 | 2026-12-19 | `SystemProbe` gana `nt_to_dos_path` y **nunca toca la red**: con una ruta que no es de una unidad local responde que no lo sabe | El dueño se comprueba con rutas sacadas de filtros ajenos; abrir una ruta UNC desde el servicio entregaría la autenticación del equipo a otro servidor |
+| 2026-12-19 | Simulador: el veredicto de cada capa es el del **caso general** y los filtros dudosos que lo cambiarían van como **excepciones**; *depende* solo si decide un callout o empatan filtros que harían cosas distintas. Un callout empatado con un filtro normal no decide (ver "Simulador de arbitraje") | Con *depende* en cuanto hay un filtro dudoso antes, `curl.exe` (CA3) saldría *depende* por los `spy_<ip>` de amwall y `java.exe` (CA2) por el callout TCP templates, que empata con el catch-all; el evento real del 2026-12-18 citó el catch-all |
 | 2026-12-19 | `Diagnosis` es serializable y lleva los pasos 1–8 y 10 por separado (capa, filtro, subcapa, proveedor, fuerza, arbitraje, dueño con pruebas, caso, acciones y notas); se pinta con `render_text` y `render_json`. Reglas de los casos en "Casos y lo que ReWALL dice y ofrece" | Lo usan los tests (golden), la CLI y el servicio por el pipe |
 
 ## Fases

@@ -6,7 +6,9 @@ use std::net::IpAddr;
 use rewall_model::{Condition, Direction, Key, ServiceState, UtcTime};
 use serde::{Deserialize, Serialize};
 
-/// El diagnóstico de un descarte.
+use crate::query::Query;
+
+/// El diagnóstico de un descarte o de una consulta sin evento.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Diagnosis {
     /// El programa que se quedó sin red.
@@ -14,6 +16,8 @@ pub struct Diagnosis {
     pub verdict: Verdict,
     /// La conexión descartada, tal como la da el evento.
     pub connection: Option<Connection>,
+    /// La consulta, en un diagnóstico sin evento ([`crate::explain_program`]).
+    pub query: Option<Query>,
     /// El `filterId` que trae el evento, también si el filtro ya no está en la foto.
     pub filter_id: Option<u64>,
     /// Paso 1: la capa del descarte.
@@ -30,6 +34,10 @@ pub struct Diagnosis {
     pub arbitration: Option<Arbitration>,
     /// Pasos 6 y 7: quién es el dueño del filtro y si sigue instalado.
     pub owner: Option<OwnerStatus>,
+    /// Paso 9: permisos de más peso para otros programas en la subcapa que bloquea.
+    pub others: Option<OthersAllowed>,
+    /// El simulador, capa por capa, en un diagnóstico sin evento.
+    pub simulation: Vec<LayerSimulation>,
     /// Caso de la tabla del plan (`A`–`H`). `None` si no se puede decidir (por ejemplo, el
     /// evento no es un descarte).
     pub case: Option<Case>,
@@ -52,14 +60,136 @@ pub struct Program {
     pub package_sid: Option<String>,
 }
 
-/// Qué le pasa al programa.
+/// Qué le pasa al programa (o a una capa, en el simulador).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
-    /// El tráfico se descartó.
+    /// El tráfico pasa.
+    Permitted,
+    /// El tráfico se descarta.
     Blocked,
+    /// Depende de algo que no se puede saber sin probar: lo decide un driver (callout) o dos
+    /// filtros del mismo peso que harían cosas distintas.
+    Depends,
     /// No se puede decir (el evento no es un descarte).
     Unknown,
+}
+
+/// Un filtro, en corto, para citarlo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilterRef {
+    pub filter_id: u64,
+    pub name: String,
+    /// Acción (`FWP_ACTION_PERMIT`…).
+    pub action: String,
+    /// Rango del peso efectivo (sus 4 bits altos).
+    pub weight_range: u8,
+    /// Nombre de su subcapa o, si no está en la foto, su clave.
+    pub sublayer: String,
+    /// Peso de su subcapa, si está en la foto.
+    pub sublayer_weight: Option<u16>,
+}
+
+/// Lo que el simulador deduce de una capa para una consulta (`PLANS.md`, "Simulador de
+/// arbitraje").
+///
+/// El veredicto es el del **caso general**: el de una conexión a la que no se refiere ningún
+/// filtro dudoso (uno cuyas condiciones dependen de algo que la consulta no sabe, como el
+/// destino). Los filtros dudosos que lo cambiarían van en `exceptions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerSimulation {
+    pub layer: Key,
+    /// Nombre corto (`ALE_AUTH_CONNECT_V4`).
+    pub layer_name: String,
+    /// `Permitted`, `Blocked` o `Depends`.
+    pub verdict: Verdict,
+    /// El filtro cuya acción se queda (`None` si ningún filtro coincide: la capa permite). Si
+    /// el veredicto es `Depends`, el que lo deja sin decidir (un callout o un empate).
+    pub decided_by: Option<FilterRef>,
+    /// Las subcapas con filtros activos en la capa, de más a menos peso.
+    pub sublayers: Vec<SubLayerResult>,
+    /// Filtros de la subcapa que decide, con menos peso que `decided_by`, que también
+    /// coincidían y habrían hecho lo contrario (por ejemplo, el bloqueo general que un permiso
+    /// le gana). Los primeros; el total, en `overridden_count`.
+    pub overridden: Vec<FilterRef>,
+    pub overridden_count: usize,
+    /// Filtros dudosos que, si se aplicaran, cambiarían el veredicto, agrupados por motivo.
+    pub exceptions: Vec<ExceptionGroup>,
+}
+
+/// Lo que decide una subcapa en el caso general.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubLayerResult {
+    pub key: Key,
+    pub name: String,
+    /// `None` si la subcapa no está en la foto.
+    pub weight: Option<u16>,
+    pub decision: SubLayerDecision,
+    /// El filtro que decide (en `Depends`, el primero de los empatados).
+    pub filter: Option<FilterRef>,
+    /// Filtros dudosos que van antes del que decide o empatan con él: si alguno se aplicara,
+    /// la subcapa podría decidir otra cosa.
+    pub doubtful_before: usize,
+}
+
+/// La acción con la que sale una subcapa, con su derecho (duro o blando).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SubLayerDecision {
+    /// Ningún filtro coincide: la subcapa no decide nada.
+    NoMatch,
+    Permit {
+        hard: bool,
+    },
+    Block {
+        hard: bool,
+    },
+    /// Un callout: lo decide su driver.
+    Driver,
+    /// Filtros del mismo peso que harían cosas distintas: Windows no documenta cuál va antes.
+    Depends,
+}
+
+/// Filtros dudosos que cambiarían el veredicto de una capa, por el mismo motivo y con el
+/// mismo resultado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExceptionGroup {
+    pub reason: ExceptionReason,
+    /// Lo que daría la capa si se aplicara uno de ellos.
+    pub verdict: Verdict,
+    pub count: usize,
+    /// Los primeros, en el orden en que Windows los consulta.
+    pub examples: Vec<FilterRef>,
+}
+
+/// Por qué un filtro es dudoso.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExceptionReason {
+    /// Sus condiciones miran datos que la consulta no sabe (nombres cortos de los campos:
+    /// `IP_REMOTE_ADDRESS`, `ALE_USER_ID`…).
+    Unknown { fields: Vec<String> },
+    /// Es un callout con el mismo peso que el filtro que decide: si Windows lo consulta
+    /// antes, decide su driver.
+    SameWeight,
+    /// Es un callout que puede decidir o dejar pasar al siguiente filtro
+    /// (`FWP_ACTION_CALLOUT_UNKNOWN`).
+    Driver,
+}
+
+/// "Por qué otros programas sí" (paso 9): permisos de la misma subcapa y capa que el bloqueo,
+/// con más peso, para otros programas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OthersAllowed {
+    /// Cuántos filtros de permiso.
+    pub permits: usize,
+    /// A cuántos programas distintos (rutas) dan paso.
+    pub programs: usize,
+    /// Algunos de esos programas (nombre del ejecutable, sin repetir y por orden alfabético).
+    pub examples: Vec<String>,
+    /// Permisos con más peso para este mismo programa que no coinciden con la conexión (por
+    /// ejemplo, solo para otro puerto).
+    pub own: usize,
 }
 
 /// La conexión descartada.
