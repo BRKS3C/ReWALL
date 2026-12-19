@@ -13,6 +13,7 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
+| 10c | [Terminar la copia del ejecutor de administrador](10c-respaldo-ejecutor-admin.md) | pendiente; va primero, antes que el 10b |
 | 10 | [Identidad del programa: rutas NT, versión y firma](10-identidad-programa.md) | hecho en la rama `feat/program-identity`, sin fusionar; lo que falta está en el 10b |
 | 10b | [Abrir rutas sin seguir enlaces y cerrar el prompt 10](10b-rutas-sin-enlaces.md) | pendiente |
 | 11 | [Leer el estado de WFP en vivo y primeros tests de administrador](11-wfp-en-vivo.md) | pendiente |

@@ -25,9 +25,21 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - más de 8 programas propios.
 
   Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
-- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
+- **Siguiente paso**: `prompts/10c-respaldo-ejecutor-admin.md` y después
+  `prompts/10b-rutas-sin-enlaces.md`.
 
 ## Historial
+
+### 2026-12-19 — Copia del ejecutor de administrador (sin terminar, sin prompt)
+
+- **Hecho** (rama `feat/admin-runner-backup`, subida, sin fusionar): copia de
+  `C:\ProgramData\ClaudeAdmin` en `scripts/claude-admin/` y la receta "Restaurar el proyecto
+  en un PC nuevo" en `SKILLS.md`, para no perder nada si se formatea. Todo lo demás ya estaba
+  en GitHub (3 ramas, sin commits pendientes). `%LOCALAPPDATA%\wfp-backup-2026-12-18` no se
+  sube porque tiene datos personales sin anonimizar.
+- **Tests**: `scripts\check.ps1` en verde (216). La revisión de seguridad encontró un fallo
+  en `install.ps1`: reutiliza la carpeta si otra cuenta la creó antes.
+- **Siguiente paso**: el prompt 10c (test, arreglo, informe y fusión).
 
 ### 2026-12-19 — graphify: grafo solo de código y hooks de git (sin prompt)
 
