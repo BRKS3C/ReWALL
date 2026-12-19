@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rewall_model::{KnownFolder, ProbeError, ServiceState, SystemProbe, UninstallEntry};
 
-use crate::{files, registry, services};
+use crate::{files, paths, registry, services};
 
 /// El [`SystemProbe`] real. No guarda nada: cada pregunta consulta el sistema en ese momento.
 /// Ninguna necesita administrador y ninguna toca la red.
@@ -16,13 +16,10 @@ impl SystemProbe for LiveProbe {
         files::file_exists(path)
     }
 
-    /// Todavía no: las rutas NT se portan en el prompt 10 (`paths.rs` del prototipo). Mientras,
-    /// responde que no lo sabe, y el diagnóstico lo dice.
-    fn nt_to_dos_path(&self, _nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
-        Err(ProbeError {
-            what: "la ruta normal de una ruta NT".into(),
-            reason: "LiveProbe todavía no traduce rutas NT (llega en el prompt 10)".into(),
-        })
+    /// Por las letras de unidad del sistema (`paths.rs`). La ruta sale en minúsculas, como la da
+    /// WFP: sus mayúsculas reales llegan en el prompt 10.
+    fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        paths::nt_to_dos_path(nt_path)
     }
 
     fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {

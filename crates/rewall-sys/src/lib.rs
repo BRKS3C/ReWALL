@@ -1,9 +1,10 @@
 //! Envoltorio de la API de Windows: el único crate de ReWALL con `unsafe`.
 //!
 //! De momento tiene [`LiveProbe`], el [`SystemProbe`](rewall_model::SystemProbe) real (prompt
-//! 09): servicios, si existe un archivo, "Programas instalados" y las carpetas de programas.
-//! Llegarán las rutas NT, la versión y la firma de los archivos (prompt 10), la lectura de WFP
-//! (11) y los eventos de red (12). Reglas (`CLAUDE.md`, "Convenciones"):
+//! 09): servicios, si existe un archivo, "Programas instalados", las carpetas de programas y las
+//! rutas NT a rutas normales. Llegarán las mayúsculas reales de las rutas, la conversión normal
+//! → NT, la versión y la firma de los archivos (prompt 10), la lectura de WFP (11) y los eventos
+//! de red (12). Reglas (`CLAUDE.md`, "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -15,6 +16,7 @@
 
 mod files;
 mod live;
+mod paths;
 mod registry;
 mod services;
 

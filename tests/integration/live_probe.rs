@@ -153,12 +153,22 @@ fn las_carpetas_de_programas() {
 }
 
 #[test]
-fn las_rutas_nt_llegan_en_el_prompt_10() {
-    // Hasta entonces, LiveProbe dice que no lo sabe (y no se inventa una ruta).
-    let err = LiveProbe
+fn este_pc_la_ruta_nt_de_cmd_exe_se_traduce() {
+    // Depende de ESTE PC: C: es \Device\HarddiskVolume2 (como en el fixture). La ruta sale en
+    // minúsculas, como la da WFP: sus mayúsculas reales llegan en el prompt 10.
+    let dos = LiveProbe
         .nt_to_dos_path(r"\device\harddiskvolume2\windows\system32\cmd.exe")
-        .unwrap_err();
-    assert!(err.reason.contains("prompt 10"), "{err}");
+        .expect("se leen las unidades")
+        .expect("en este PC, harddiskvolume2 es C:");
+    assert!(
+        dos.as_os_str()
+            .eq_ignore_ascii_case(r"C:\Windows\System32\cmd.exe"),
+        "{}",
+        dos.display()
+    );
+    // Lo que no es una ruta no se traduce (y no se inventa una).
+    assert_eq!(LiveProbe.nt_to_dos_path("System"), Ok(None));
+    assert_eq!(LiveProbe.nt_to_dos_path(""), Ok(None));
 }
 
 #[test]
@@ -205,10 +215,17 @@ fn este_pc_amwall_sale_como_no_instalado() {
         "en este PC amwall no aparece en Programas instalados: {:?}",
         owner.evidence
     );
+    // C:\Program Files\amwall\amwall.exe, ni él ni su carpeta. Es la misma ruta venga de su
+    // propio «Allow amwall.exe» (`Program`, desde que LiveProbe traduce rutas NT) o de la tabla
+    // (`KnownProgram`).
     assert!(
         owner.evidence.iter().any(|e| matches!(
             e,
-            Evidence::KnownProgram {
+            Evidence::Program {
+                exists: Some(false),
+                folder_exists: Some(false),
+                ..
+            } | Evidence::KnownProgram {
                 exists: Some(false),
                 folder_exists: Some(false),
                 ..
