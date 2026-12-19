@@ -20,6 +20,7 @@ roxmltree = "0.21"
 # Los crates del workspace se añaden aquí cuando otro los usa.
 rewall-model = { path = "crates/rewall-model" }
 rewall-netsh = { path = "crates/rewall-netsh" }
+rewall-diag = { path = "crates/rewall-diag" }
 
 # `windows` se declara ya para fijar su versión, aunque ningún crate lo use hasta el prompt 10.
 [workspace.lints.cargo]
