@@ -83,8 +83,9 @@ versión 1) y **Deseable** (después). La fase es la de "Fases", más abajo.
 | R35 | Menos de 20 MB de RAM y CPU casi a cero en reposo (servicio y bandeja), medidos y anotados | Importante | 2 |
 | R36 | Sin pánicos en el servicio; `unsafe` encerrado en un crate y con `// SAFETY:` | Imprescindible | todas |
 | R37 | Instalador y desinstalador que lo dejan todo limpio | Importante | 5 |
-| R38 | Ejecutables firmados | Deseable | 5 |
+| R38 | Ejecutables firmados (con la publicación, D8, evita el aviso de SmartScreen) | Importante | 5 |
 | R39 | **Interfaz lo más moderna posible**, que no quede fea (petición del usuario): aspecto de Windows 11 (Fluent), modo claro y oscuro según el sistema, esquinas redondeadas, fondo Mica donde exista, tipografía Segoe UI Variable, iconos actuales y animaciones suaves. En Windows 10 22H2, lo más parecido que se pueda, sin romperse. Cuenta para la bandeja, los avisos y la ventana | Imprescindible | 2 y 5 |
+| R41 | **Para cualquiera, no solo para este PC** (decisión del usuario, 2026-12-19: se publicará): funciona igual en cualquier Windows 10 22H2 u 11, con cualquier letra de unidad, idioma de Windows, usuario o programas instalados. Nada del programa depende de este equipo; lo que solo se puede comprobar aquí va en tests con `este_pc_` en el nombre. Se distribuye como `.exe` para quien quiera usarlo | Imprescindible | todas |
 
 ## Especificación del diagnóstico
 
@@ -386,12 +387,12 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | --- | --- | --- | --- |
 | D1 | Framework de la ventana: Win32 nativo (`windows`), egui o Slint | Se elige con un prototipo que mida RAM, arranque **y aspecto**: tiene que verse moderno (R39), con capturas en modo claro y oscuro para que el usuario elija. Los controles comunes de Win32 se ven anticuados sin mucho trabajo propio ⚠️; Slint trae un estilo `fluent` ⚠️. Ya decidido: bandeja y avisos en Win32 nativo y la ventana en un proceso aparte, bajo demanda | Inicio de la fase 2 |
 | D2 | Instalador: MSI con WiX, Inno Setup o `rewall install` propio | MSI con WiX: instala el servicio de forma estándar y la desinstalación ejecuta `rewall remove-all` | Fase 5 |
-| D3 | Firma de los ejecutables: certificado comercial, firma en la nube de Microsoft o sin firma (SmartScreen avisará) | Depende de D8 | Fase 5 |
+| D3 | Firma de los ejecutables: certificado comercial, firma en la nube de Microsoft o sin firma (SmartScreen avisará) | Se publica (D8): conviene firmar, para que Windows no avise al descargarlo e instalarlo. Se elige cómo en la fase 5 | Fase 5 |
 | D4 | Peso de la subcapa de ReWALL | **Aprobada**: `0xFFFF`, por encima de todo lo visto (Windows llega a `0xC000`; amwall usaba `0xFFFE`). Si otro usa también `0xFFFF`, el orden no está definido: el diagnóstico lo detectará y lo dirá | Fase 3, tras el test de arbitraje |
 | D5 | `serviceName` del proveedor de ReWALL = su servicio | **Aprobada**: sí. Si el servicio se deshabilita o desaparece sin limpiar, BFE deja de aplicar sus filtros persistentes al arrancar ⚠️. Es la red de seguridad contra la basura, y además un comando de emergencia | Fase 3, con una prueba con reinicio |
 | D7 | Cuenta del servicio | LocalSystem, recortando privilegios con `RequiredPrivileges` si WFP lo permite | Fase 2 |
-| D8 | ¿Uso personal o publicarlo? Afecta a licencia, firma, idioma y si el repositorio pasa a ser público | **Aprobada**: personal hasta la fase 5; entonces se decide | Fase 5 |
-| D9 | Idioma de la interfaz | Español; inglés solo si se publica | Fase 5 |
+| D9 | Idioma de la interfaz | Se publica (D8): español e inglés, según el idioma de Windows, pendiente de que el usuario lo confirme. Si se confirma, conviene decidirlo antes de la interfaz (fase 2): hoy los textos del diagnóstico están escritos en español dentro de `render.rs` | Antes de la fase 2 |
+| D13 | Licencia y si el repositorio pasa a ser público | Se publica el `.exe` (D8); el código, a decidir. Si se porta código de terceros (por ejemplo, de simplewall), su licencia condiciona la de ReWALL ⚠️ | Fase 5 |
 | D10 | Protocolo del pipe | Mensajes JSON (`serde_json`) con prefijo de longitud y número de versión | Fase 2 |
 
 ## Decisiones tomadas
@@ -420,6 +421,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-19 | `SystemProbe` gana `nt_to_dos_path` y **nunca toca la red**: con una ruta que no es de una unidad local responde que no lo sabe | El dueño se comprueba con rutas sacadas de filtros ajenos; abrir una ruta UNC desde el servicio entregaría la autenticación del equipo a otro servidor |
 | 2026-12-19 | Simulador: el veredicto de cada capa es el del **caso general** y los filtros dudosos que lo cambiarían van como **excepciones**; *depende* solo si decide un callout o empatan filtros que harían cosas distintas. Un callout empatado con un filtro normal no decide (ver "Simulador de arbitraje") | Con *depende* en cuanto hay un filtro dudoso antes, `curl.exe` (CA3) saldría *depende* por los `spy_<ip>` de amwall y `java.exe` (CA2) por el callout TCP templates, que empata con el catch-all; el evento real del 2026-12-18 citó el catch-all |
 | 2026-12-19 | `Diagnosis` es serializable y lleva los pasos 1–8 y 10 por separado (capa, filtro, subcapa, proveedor, fuerza, arbitraje, dueño con pruebas, caso, acciones y notas); se pinta con `render_text` y `render_json`. Reglas de los casos en "Casos y lo que ReWALL dice y ofrece" | Lo usan los tests (golden), la CLI y el servicio por el pipe |
+| 2026-12-19 | **D8**: ReWALL **se publicará**: un `.exe` para que lo use quien quiera, no solo el usuario. Requisito R41 | Decisión del usuario. Afecta a la firma (D3), el idioma (D9), la licencia y el repositorio (D13) |
 
 ## Fases
 
