@@ -9,8 +9,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Último hito**: prompt 04 terminado. Hay workspace de Cargo con `rewall-model` completo
   (36 tests), los demás crates vacíos, el binario `rewall` (imprime la versión) y
   `scripts/check.ps1`, que pasa en verde. El plan está en `PLANS.md`; quedan los prompts 05–14.
-- **Siguiente paso**: `prompts/04a-cargo-audit.md` (primera revisión con `cargo audit`, que
-  quedó pendiente el 2026-12-18) y después `prompts/05-fixture-amwall.md`.
+- **Siguiente paso**: `prompts/05-fixture-amwall.md`.
 
 ## Historial
 
@@ -25,7 +24,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   "Bandeja y ventana" y D1 (el prototipo elige también por aspecto).
 - Las dos preferencias, en `MEMORY.md`.
 
-**Tests**: sin código; solo documentación. `cargo audit` quedó pendiente: `prompts/04a-cargo-audit.md`.
+**Tests**: sin código; solo documentación. `cargo audit` quedó pendiente para el prompt 04a
+(hecho el 2026-12-19).
 
 **Siguiente paso**: ver "Estado actual".
 
