@@ -229,6 +229,9 @@ seguridad" de la plantilla).
 
 - **Idioma**: documentación, mensajes de commit y comentarios en español. Los identificadores
   de código (funciones, tipos, crates) van en inglés.
+- **Textos que ve el usuario, en español e inglés** (decisión del usuario, 2026-12-19; R42 y
+  D9 en `PLANS.md`): salen en el idioma de Windows. No se escriben fijos en el código, sino
+  separados para traducirlos. Los del diagnóstico (`render.rs`) se separan antes de la fase 2.
 - **Commits**: `tipo(ámbito): descripción`, con tipo `feat`, `fix`, `test`, `docs`,
   `refactor`, `chore` o `ci`. Ejemplo: `feat(diag): explicar filtros de proveedores ausentes`.
 - **`unsafe`**: las llamadas a la API de Windows se encierran en un módulo o crate envoltorio,

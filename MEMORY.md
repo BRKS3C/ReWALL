@@ -33,8 +33,10 @@ se borra.
 - **La interfaz de ReWALL tiene que verse lo más moderna posible**, que no quede fea.
   Requisito R39 en `PLANS.md`. (2026-12-18)
 - **ReWALL se publicará como `.exe` para que lo use quien quiera**, no solo el usuario: todo
-  se piensa para cualquier PC y usuario, no solo para el de este equipo. Requisito R41 y decisión D8 en
-  `PLANS.md`. (2026-12-19)
+  se piensa para cualquier PC y usuario, no solo para el de este equipo. Requisito R41 y
+  decisión D8 en `PLANS.md`. (2026-12-19)
+- **ReWALL tiene que verse en español e inglés**, según el idioma de Windows. Requisito R42
+  y decisión D9 en `PLANS.md`. (2026-12-19)
 - **Se adapta el programa a los tests, no los tests al programa**, para que los tests y las
   pruebas de seguridad sean efectivos y reales. Si fallan, se arregla el programa; un test
   solo se cambia con su aprobación. Aquí y en ProDOCS. Regla en `CLAUDE.md`, "Regla de oro".
