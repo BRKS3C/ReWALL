@@ -14,9 +14,32 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `curl-estatico`), y el paso 9 ("por qué otros sí") está en los dos diagnósticos. Explicar un
   programa sobre el fixture tarda menos de 1 ms en release (más 26 ms de leer el XML).
   `scripts/check.ps1` en verde con 158 tests. Quedan los prompts 09–14.
-- **Siguiente paso**: `prompts/09-dueno-del-filtro.md`.
+- **Prompt 09 a medias**: hecho y subido en la rama `feat/diag-owner`, **sin fusionar**. La
+  revisión de seguridad encontró un fallo de lógica en el dueño, que se arregla en el 09b.
+- **Siguiente paso**: `prompts/09b-arreglo-dueno.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompt 09 (sin terminar): dueño del filtro y `LiveProbe`
+
+- **Hecho**, en la rama `feat/diag-owner` (2 commits, subida y sin fusionar):
+  - Tabla de proveedores conocidos en `rewall-diag`: 14 proveedores y 20 subcapas de
+    Microsoft de este PC, simplewall, amwall y los cuatro GUID de `CLAUDE.md`.
+  - Dueño completo: clase de producto, cómo se identificó y pruebas de servicio, programas,
+    "Programas instalados" y pistas de la tabla.
+  - `SystemProbe::known_folder`.
+  - `LiveProbe` en `rewall-sys`: servicios, archivos solo en unidades locales, desinstalación
+    en HKLM 64/32 y HKCU, y `Program Files`. Las rutas NT siguen pendientes.
+- **Tests**: `scripts/check.ps1` en verde con 202 tests. `cargo audit --deny warnings`: 0
+  vulnerabilidades y 0 avisos en 34 paquetes. Golden CA1 y CA2 regenerados y revisados.
+- **Cambios de tests aprobados por el usuario**: se ampliaron dos tests del prompt 07 con la
+  prueba `NoUninstallEntry`.
+- **Revisión de seguridad**: sin hallazgos de seguridad. Encontró un fallo de lógica: la
+  carpeta por defecto de la tabla basta para decir "NO instalado" aunque el programa propio
+  no se haya podido comprobar (simplewall portable). El usuario se quedó sin tokens y pidió
+  dejarlo para la siguiente sesión.
+- **Siguiente paso**: `prompts/09b-arreglo-dueno.md`. Arregla el fallo, porta las rutas NT,
+  escribe el informe y fusiona.
 
 ### 2026-12-19 — Prompt 08: condiciones y simulador de arbitraje (CA2 y CA3)
 

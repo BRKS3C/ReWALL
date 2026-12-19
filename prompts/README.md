@@ -13,7 +13,8 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 09 | [Dueño del filtro: proveedores conocidos y "¿sigue instalado?"](09-dueno-del-filtro.md) | pendiente |
+| 09 | [Dueño del filtro: proveedores conocidos y "¿sigue instalado?"](09-dueno-del-filtro.md) | hecho en la rama `feat/diag-owner`, sin fusionar; lo termina el 09b |
+| 09b | [Dueño del filtro: arreglar la conclusión por la tabla y terminar el 09](09b-arreglo-dueno.md) | pendiente |
 | 10 | [Identidad del programa: rutas NT, versión y firma](10-identidad-programa.md) | pendiente |
 | 11 | [Leer el estado de WFP en vivo y primeros tests de administrador](11-wfp-en-vivo.md) | pendiente |
 | 12 | [Eventos de red: registro, suscripción y recogida](12-eventos-de-red.md) | pendiente |
