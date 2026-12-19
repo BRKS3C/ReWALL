@@ -284,7 +284,16 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
 - WFP identifica al programa por su ruta NT **en minúsculas**:
   `\device\harddiskvolume2\windows\system32\svchost.exe`. Para crear un filtro con
   `FWPM_CONDITION_ALE_APP_ID`, la ruta normal se convierte con `FwpmGetAppIdFromFileName0`
-  (el resultado se libera con `FwpmFreeMemory0`).
+  (el resultado se libera con `FwpmFreeMemory0`). Implementado en
+  `crates/rewall-sys/src/appid.rs` (`LiveProbe::dos_to_nt_path`, prompt 10):
+  - **No necesita administrador** ni el servicio BFE: lo resuelve `fwpuclnt.dll` en el propio
+    proceso.
+  - **Abre el archivo**: tiene que existir (si no, error 2) y una carpeta da acceso denegado
+    (error 5). Por eso solo se le pasan rutas de unidades locales (`LocalPath`).
+  - El blob es UTF-16 terminado en cero.
+  - **Solo pasa a minúsculas las letras ASCII**: `C:\…\Carpeta Ñandú\Programa.EXE` da
+    `\device\harddiskvolume2\…\carpeta Ñandú\programa.exe`. Para comparar rutas de WFP, no
+    distinguir mayúsculas también fuera del ASCII.
 - **Al revés**: `GetLogicalDriveStringsW` da las letras de unidad y `QueryDosDeviceW("C:")`,
   su dispositivo (`\Device\HarddiskVolume2`). Se compara el prefijo sin distinguir mayúsculas
   y se exige que detrás venga `\`, para que `volume1` no case con `volume13`.
@@ -296,8 +305,13 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
 - **Ojo**:
   - Desde LocalSystem (el servicio), `QueryDosDevice` solo ve el espacio de nombres global:
     las unidades de red de un usuario no salen ⚠️.
-  - La ruta queda en minúsculas. Para mostrarla bien escrita, abrir el archivo y usar
-    `GetFinalPathNameByHandleW` ⚠️.
+  - La ruta queda en minúsculas. Para mostrarla bien escrita (prompt 10, `files::real_case`):
+    abrirla con `FILE_READ_ATTRIBUTES`, `FILE_FLAG_BACKUP_SEMANTICS` (para carpetas) y
+    `FILE_FLAG_OPEN_REPARSE_POINT` (no seguir un enlace en el último elemento), pedir
+    `GetFinalPathNameByHandleW(FILE_NAME_NORMALIZED | VOLUME_NAME_DOS)` (da `\\?\C:\…`), quitar
+    el `\\?\` y aceptarla solo si es la misma ruta sin distinguir mayúsculas: con un enlace o
+    un nombre corto (`PROGRA~1`) sería otra ruta. Solo en unidades locales; si no existe, se
+    queda en minúsculas.
   - Puede no ser una ruta (`System`, del kernel) o venir vacía: en este PC, 9 de 30 descartes
     de entrada llegaron sin `appId`.
 
@@ -351,7 +365,13 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     caracteres).
   - `known_folder`: `ProgramFilesDir` y `ProgramFilesDir (x86)` del registro.
   - `nt_to_dos_path`: `GetLogicalDriveStringsW` y `QueryDosDeviceW` (receta "Rutas NT a rutas
-    normales"). La ruta NT solo se trata como texto.
+    normales"). La ruta NT solo se trata como texto; si sale una ruta local que existe, se
+    abre para sus mayúsculas reales.
+  - `program_identity` (prompt 10): recurso de versión y firma (receta "Identidad de un
+    programa: versión y firma"). `Ok(None)` si no existe; una carpeta o una ruta que no es
+    local dan `ProbeError`.
+  - `LiveProbe::dos_to_nt_path` (no es del *trait*): normal → NT con
+    `FwpmGetAppIdFromFileName0`.
 - **Ojo**:
   - `file_exists` solo acepta `X:\…` de una unidad que no sea de red. UNC, `\\?\`, `\\.\`,
     rutas relativas, unidades de red, unidades que no existen y rutas de 260 caracteres o más
@@ -360,13 +380,68 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     instalados solo para el usuario de la sesión no salen. Tampoco salen sus unidades de red
     en `QueryDosDeviceW`.
   - Un enlace simbólico local que apunte a la red **se seguiría**: Windows evalúa los enlaces
-    local → remoto por defecto. Las rutas que se consultan salen de `Program Files`, de
-    condiciones de filtros de WFP o del `appId` de un evento.
-  - `nt_to_dos_path` da la ruta en minúsculas, como WFP. Las mayúsculas reales
-    (`GetFinalPathNameByHandleW`) llegan en el prompt 10.
-- **Comprobado**: 2026-12-19 (prompts 09 y 09b), con `tests/integration/live_probe.rs` sin
+    local → remoto por defecto. `FILE_FLAG_OPEN_REPARSE_POINT` solo evita seguir el último
+    elemento, no las carpetas de en medio. Desde el prompt 10 se abre también el `appId` de
+    los eventos, que controla el usuario: con el Modo de desarrollador puede cambiar una
+    carpeta de la ruta por un enlace a `\\atacante\recurso` y ReWALL se autenticaría ante él
+    (con la cuenta del equipo, desde el servicio). Pendiente de arreglar en el prompt 10b
+    (revisión de seguridad del prompt 10, confianza 6/10). ⚠️
+  - Los ejecutables con nombre de dispositivo (`COM1.exe`, creado con `\\?\`) se abrirían como
+    el dispositivo: Win32 interpreta esos nombres aunque lleven ruta y extensión. ⚠️
+- **Comprobado**: 2026-12-19 (prompts 09, 09b y 10), con `tests/integration/live_probe.rs` sin
   administrador. En este PC, `C:` es `\Device\HarddiskVolume2`, y amwall sale "NO instalado"
   por su propio «Allow amwall.exe»: ni `C:\program files\amwall\amwall.exe` ni su carpeta.
+
+### Identidad de un programa: versión y firma
+- **Cuándo**: para decir qué programa es (R03): descripción, producto, editor, versión y
+  firma digital. Código en `crates/rewall-sys/src/{version,signature,identity}.rs`. Para verlo
+  a mano: `cargo run -p rewall-sys --example identity -- C:\Windows\System32\cmd.exe`.
+- **Cómo**:
+  - **Textos**: `GetFileVersionInfoSizeW` y `GetFileVersionInfoW` (búfer alineado a 4 bytes)
+    y `VerQueryValueW`. Primero `\VarFileInfo\Translation` (parejas idioma y página de
+    códigos) y luego `\StringFileInfo\<idioma><página>\FileDescription` (y `ProductName`,
+    `CompanyName`). Si las tablas declaradas no dan nada, se prueba con `040904B0`,
+    `040904E4` y `04090000`. Vienen en el idioma de Windows si hay `.mui`: en este PC, `cmd.exe`
+    es "Procesador de comandos de Windows".
+  - **Versión numérica**: `VS_FIXEDFILEINFO` leída del recurso **tal como está en el
+    archivo**: `LoadLibraryExW(LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)`,
+    `FindResourceW(1, RT_VERSION = 16)`, `LoadResource`, `LockResource` y `SizeofResource`. La
+    estructura está en el byte 40 de `VS_VERSIONINFO`, con la firma `0xFEEF04BD`.
+  - **Firma**: `WinVerifyTrust` con `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, la
+    ventana `INVALID_HANDLE_VALUE`, `WTD_REVOKE_NONE` y `WTD_REVOCATION_CHECK_NONE |
+    WTD_CACHE_ONLY_URL_RETRIEVAL` (sin red), `WTD_STATEACTION_VERIFY` y después, siempre,
+    `WTD_STATEACTION_CLOSE`. El firmante sale del estado: `WTHelperProvDataFromStateData`,
+    `WTHelperGetProvSignerFromChain(0)`, el primer certificado de la cadena y
+    `CertGetNameStringW(CERT_NAME_SIMPLE_DISPLAY_TYPE)`.
+  - **Códigos**: `TRUST_E_NOSIGNATURE`, `TRUST_E_SUBJECT_FORM_UNKNOWN` y
+    `TRUST_E_PROVIDER_UNKNOWN` son "sin firma". Un `0x8007…` (error de Win32) es "no se pudo
+    comprobar". Los demás son "firmado, pero no válido".
+  - **Firma de catálogo** (si no hay firma incrustada):
+    `CryptCATAdminAcquireContext2(DRIVER_ACTION_VERIFY, "SHA256")` (y, si no está, con SHA-1),
+    `CryptCATAdminCalcHashFromFileHandle2` (desde el principio del archivo),
+    `CryptCATAdminEnumCatalogFromHash` y `CryptCATCatalogInfoFromContext`. Después,
+    `WinVerifyTrust` con `WTD_CHOICE_CATALOG`: la etiqueta del miembro es el resumen en
+    hexadecimal y mayúsculas. Los contextos se liberan con `Drop` (primero el catálogo, luego
+    el contexto).
+  - Features de `windows`: `Win32_Security_WinTrust`, `Win32_Security_Cryptography`,
+    `..._Catalog` y `..._Sip` (para los `WTHelper*`), `Win32_System_LibraryLoader` y
+    `Win32_Security` (para `CreateFileW`).
+- **Ojo**:
+  - **Windows miente con la versión**: a un proceso sin manifiesto de Windows 10,
+    `GetFileVersionInfoW` y `GetFileVersionInfoExW` (con cualquier flag) le dan `6.2.x.y` por
+    `10.0.x.y` en los archivos de Windows, cambiando el propio búfer. Los binarios de test de
+    cargo no llevan manifiesto. Por eso la versión se lee del recurso crudo; los textos no
+    mienten.
+  - `cmd.exe` no lleva firma dentro: solo de catálogo ("Microsoft Windows"). `curl.exe` de
+    Windows sí ("Microsoft 3rd Party Application Component"). Lo que compila cargo no tiene
+    firma.
+  - Los textos los pone quien compiló o firmó el archivo: se limpian con `clean_text`
+    (`lib.rs`), que quita caracteres de control y de dirección del texto y corta a 256.
+  - No se comprueba la firma de archivos de más de 512 MiB: hay que leerlos enteros.
+  - Ninguna de estas consultas necesita administrador.
+- **Comprobado**: 2026-12-19 (prompt 10), en este PC (Windows 11), con
+  `tests/integration/live_probe.rs` y el ejemplo `identity`. Tiempos: ~20 ms `cmd.exe`
+  (catálogo) y ~5 ms una firma incrustada.
 
 ### Qué habría bastado para explicar el caso amwall
 Comprobado con la copia `%LOCALAPPDATA%\wfp-backup-2026-12-18` (`state.xml` y `filters.xml`).
