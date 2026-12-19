@@ -27,8 +27,9 @@
 #        IPv6    -> prefijo /64 global o ULA -> 2001:db8:1:<n>::/64 (rango de documentacion);
 #                   identificador de interfaz no trivial -> ::<n>
 #      Las IPv4 no se tocan: en las secciones conservadas solo hay rangos genericos o reservados
-#      e IPs publicas de Microsoft de reglas del Firewall de Windows (verify-amwall-fixture.ps1
-#      comprueba que no aparece ninguna IP ni MAC del equipo).
+#      (192.168.1.0/24, 10.0.0.0/8...) e IPs publicas de Microsoft de la lista anti-telemetria
+#      de amwall (filtros spy_<ip>). verify-amwall-fixture.ps1 comprueba que no aparece ninguna
+#      IP ni MAC del equipo.
 #   4. Comprueba que la estructura XML no ha cambiado y que no queda ningun valor real en texto.
 #   5. Escribe UTF-8 sin BOM, conservando los finales de linea de netsh.
 #
