@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use crate::NetshError;
+use crate::error::shorten;
 
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
@@ -33,7 +34,7 @@ pub(crate) fn document_range(bytes: &[u8]) -> Result<Range<usize>, NetshError> {
     let name = root_name(bytes, start)?;
     let name_bytes = &bytes[name.clone()];
     let unclosed = || NetshError::UnclosedRoot {
-        root: String::from_utf8_lossy(name_bytes).into_owned(),
+        root: shorten(&String::from_utf8_lossy(name_bytes)),
     };
     let tag_end = tag_end(bytes, name.end).ok_or_else(unclosed)?;
     // Raíz vacía: `<wfpstate/>`.

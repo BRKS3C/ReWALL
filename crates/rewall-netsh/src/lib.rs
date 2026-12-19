@@ -499,6 +499,26 @@ mod tests {
     }
 
     #[test]
+    fn huge_names_are_shortened_in_errors() {
+        let long = "x".repeat(10_000);
+        let NetshError::WrongRoot { found } = error(&format!("<{long}/>")) else {
+            panic!("esperaba WrongRoot");
+        };
+        assert!(found.chars().count() <= 65, "{} caracteres", found.len());
+        let NetshError::UnclosedRoot { root } = error(&format!("<{long}>")) else {
+            panic!("esperaba UnclosedRoot");
+        };
+        assert!(root.chars().count() <= 65);
+        let xml = sample(CATCH_ALL)
+            .replace(AMWALL_SUBLAYER, &long)
+            .replace("<weight>65534</weight>", "<weight>x</weight>");
+        let NetshError::Invalid { context, .. } = error(&xml) else {
+            panic!("esperaba Invalid");
+        };
+        assert!(context.chars().count() < 120, "{context}");
+    }
+
+    #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());
         assert!(matches!(

@@ -5,8 +5,9 @@
 //! cargo run -p rewall-netsh --release --example read_state -- <state.xml> [veces]
 //! ```
 //!
-//! Solo escribe recuentos y tiempos, nunca nombres ni rutas del archivo: se puede usar con una
-//! copia sin anonimizar.
+//! Si la lectura va bien, solo escribe recuentos y tiempos, nunca nombres ni rutas del archivo:
+//! se puede usar con una copia sin anonimizar. Un error sí puede citar la ruta pasada o una
+//! clave del XML: no copiarlo a un informe sin mirarlo.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};

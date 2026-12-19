@@ -358,6 +358,12 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     256 MiB (`MAX_STATE_BYTES`).
   - Los `ConditionValue::Unknown` en una copia real indican un formato que el lector no
     entiende: el test de integración comprueba que el fixture no tiene ninguno.
+  - **Una copia se puede falsificar** (por ejemplo, poner el GUID del proveedor de ReWALL en
+    filtros ajenos). Sirve para diagnosticar, nunca para decidir qué es de ReWALL ni para
+    borrar o desactivar nada: eso se decide releyendo la WFP real con la API (revisión de
+    seguridad del prompt 06).
+  - El modelo lleva rutas de usuario y SID (`Blob`, `Sid`, `Unknown.raw`): lo que se registre
+    o se guarde a partir de él sigue la regla de anonimizar.
 - **Rendimiento** (fixture de 2,9 MB, 1094 filtros, Ryzen 5 5600): release 25 ms (21 ms son
   de `roxmltree`), debug 215 ms.
 - **Comprobado**: 2026-12-19 (prompt 06) con el fixture y con la copia original sin

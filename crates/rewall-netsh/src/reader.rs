@@ -24,6 +24,7 @@ use rewall_model::{
 use roxmltree::{Document, Node, ParsingOptions};
 
 use crate::NetshError;
+use crate::error::shorten;
 use crate::node::{
     Ctx, child, data_text, elements, invalid, items, line, optional_text, parse_uint,
     parse_uint_as, required, required_text, text,
@@ -43,7 +44,7 @@ pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
     let found = root.tag_name().name();
     if found != ROOT {
         return Err(NetshError::WrongRoot {
-            found: found.to_owned(),
+            found: shorten(found),
         });
     }
 
@@ -89,7 +90,7 @@ fn read_sublayer(item: Node<'_, '_>) -> Result<SubLayer, NetshError> {
     let key_text = required_text(item, "subLayerKey", &|| {
         format!("subcapa (línea {})", line(item))
     })?;
-    let ctx = || format!("subcapa {key_text} (línea {})", line(item));
+    let ctx = || format!("subcapa {} (línea {})", shorten(key_text), line(item));
     let weight_text = required_text(item, "weight", &ctx)?;
     let weight = parse_uint_as(weight_text)
         .ok_or_else(|| invalid(&ctx, "weight", weight_text, "no es un número de 16 bits"))?;
@@ -110,7 +111,7 @@ fn read_layer_item(item: Node<'_, '_>, parts: &mut SnapshotParts) -> Result<(), 
     let key_text = required_text(layer, "layerKey", &|| {
         format!("capa (línea {})", line(layer))
     })?;
-    let ctx = || format!("capa {key_text} (línea {})", line(layer));
+    let ctx = || format!("capa {} (línea {})", shorten(key_text), line(layer));
     let id_text = required_text(layer, "layerId", &ctx)?;
     let layer_id = parse_uint_as(id_text)
         .ok_or_else(|| invalid(&ctx, "layerId", id_text, "no es un número de 16 bits"))?;
