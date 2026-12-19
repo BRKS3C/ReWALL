@@ -11,9 +11,9 @@ use rewall_model::flags::filter::{CLEAR_ACTION_RIGHT, PERSISTENT};
 use rewall_model::identity::{REWALL_PROVIDER, REWALL_SUBLAYER, REWALL_SUBLAYER_WEIGHT};
 use rewall_model::{
     ActionType, Condition, ConditionValue, Direction, Filter, FilterAction, Flags, Guid, Key,
-    KnownFolder, LayerInfo, MatchType, NetEvent, NetEventKind, ProbeError, Provider,
-    RequestedWeight, ServiceState, SnapshotParts, StartType, SubLayer, SystemProbe, UninstallEntry,
-    UtcTime, WfpSnapshot, wellknown as wk,
+    KnownFolder, LayerInfo, MatchType, NetEvent, NetEventKind, ProbeError, ProgramIdentity,
+    Provider, RequestedWeight, ServiceState, Signature, SignatureSource, SnapshotParts, StartType,
+    SubLayer, SystemProbe, UninstallEntry, UtcTime, VersionInfo, WfpSnapshot, wellknown as wk,
 };
 
 use crate::explain::position;
@@ -21,6 +21,8 @@ use crate::owner::MAX_OWN_PROGRAMS;
 
 /// El dueño completo del prompt 09: tabla de proveedores conocidos y pruebas.
 mod dueno;
+/// La identidad del programa del prompt 10: nombre legible, editor y firma.
+mod identidad;
 use crate::{
     Action, BlockStrength, Case, Diagnosis, Evidence, InstallState, OwnerCategory, Query,
     RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,
@@ -31,7 +33,8 @@ use crate::{
 // ---------------------------------------------------------------------------------------------
 
 /// Un sistema de mentira: un disco con archivos (con sus mayúsculas reales), unos servicios y
-/// el volumen `\device\harddiskvolume2` montado en `C:`.
+/// el volumen `\device\harddiskvolume2` montado en `C:`. Los archivos sin identidad propia
+/// (`identities`) no tienen recurso de versión ni firma.
 #[derive(Default)]
 struct FakeProbe {
     files: Vec<&'static str>,
@@ -50,6 +53,10 @@ struct FakeProbe {
     paths_fail: bool,
     /// Cuántas veces se ha leído "Programas instalados".
     uninstall_reads: Cell<usize>,
+    /// Identidad (versión y firma) de algunos archivos, por su ruta normal.
+    identities: Vec<(&'static str, ProgramIdentity)>,
+    /// Si es `true`, preguntar por la identidad de un programa falla.
+    identity_fail: bool,
 }
 
 const VOLUME: &str = r"\device\harddiskvolume2\";
@@ -122,6 +129,30 @@ impl SystemProbe for FakeProbe {
             });
         }
         Ok(self.uninstall.clone())
+    }
+
+    fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+        if self.identity_fail {
+            return Err(ProbeError {
+                what: "la identidad del programa".into(),
+                reason: "acceso denegado".into(),
+            });
+        }
+        let path = path.to_string_lossy();
+        if let Some((_, identity)) = self
+            .identities
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(&path))
+        {
+            return Ok(Some(identity.clone()));
+        }
+        let exists = self.files.iter().any(|f| f.eq_ignore_ascii_case(&path));
+        Ok(exists.then_some(ProgramIdentity {
+            version: None,
+            signature: Signature::Unsigned {
+                catalog_checked: true,
+            },
+        }))
     }
 
     fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {

@@ -7,6 +7,8 @@
 //! - [`explain_program`]: explica un programa sin evento ([`Query`]) con el simulador de
 //!   arbitraje ([`simulate_layer`]), que evalúa las condiciones con lógica de tres valores
 //!   ([`eval_filter`], [`Truth`]).
+//! - El programa ([`Program`]) lleva su identidad ([`IdentityStatus`]): nombre legible, editor
+//!   y firma digital, que da el sistema.
 //! - [`render_text`] lo pinta en español para el usuario y [`render_json`], como JSON para los
 //!   tests y el servicio.
 //! - El dueño del filtro ([`OwnerStatus`]) sale de la tabla de proveedores conocidos
@@ -26,9 +28,10 @@ mod simulate;
 
 pub use diagnosis::{
     Action, Arbitration, BlockStrength, Case, CategorySource, Connection, Diagnosis, Evidence,
-    ExceptionGroup, ExceptionReason, FilterRef, FilterSummary, InstallState, LayerSimulation,
-    LayerSummary, OthersAllowed, OwnerCategory, OwnerStatus, ProductKind, Program, ProviderSummary,
-    RewallPosition, SubLayerDecision, SubLayerResult, SubLayerSummary, UninstallMatch, Verdict,
+    ExceptionGroup, ExceptionReason, FilterRef, FilterSummary, IdentityStatus, InstallState,
+    LayerSimulation, LayerSummary, OthersAllowed, OwnerCategory, OwnerStatus, ProductKind, Program,
+    ProviderSummary, RewallPosition, SubLayerDecision, SubLayerResult, SubLayerSummary,
+    UninstallMatch, Verdict,
 };
 pub use eval::{FilterMatch, eval_condition, eval_field, eval_filter};
 pub use explain::{explain_event, explain_program};

@@ -3,6 +3,21 @@
     "nt_path": "\\device\\harddiskvolume2\\program files\\java\\jdk-21\\bin\\java.exe",
     "path": "C:\\Program Files\\Java\\jdk-21\\bin\\java.exe",
     "exe_name": "java.exe",
+    "name": "Java(TM) Platform SE binary",
+    "identity": {
+      "state": "known",
+      "version": {
+        "description": "Java(TM) Platform SE binary",
+        "product": "Java(TM) Platform SE 21.0.5",
+        "company": "Oracle Corporation",
+        "version": "21.0.5.0"
+      },
+      "signature": {
+        "state": "valid",
+        "signer": "Oracle America, Inc.",
+        "source": "embedded"
+      }
+    },
     "package_sid": null
   },
   "verdict": "blocked",

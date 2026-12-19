@@ -5,6 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
 use std::net::IpAddr;
+use std::path::Path;
 
 use rewall_model::flags::{FILTER_FLAGS, provider as provider_flags};
 use rewall_model::identity::REWALL_SUBLAYER_WEIGHT;
@@ -15,8 +16,8 @@ use rewall_model::{
 
 use crate::diagnosis::{
     Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, ExceptionReason,
-    FilterSummary, InstallState, LayerSimulation, LayerSummary, OthersAllowed, OwnerCategory,
-    OwnerStatus, Program, ProviderSummary, RewallPosition, SubLayerSummary, Verdict,
+    FilterSummary, IdentityStatus, InstallState, LayerSimulation, LayerSummary, OthersAllowed,
+    OwnerCategory, OwnerStatus, Program, ProviderSummary, RewallPosition, SubLayerSummary, Verdict,
 };
 use crate::eval::eval_field;
 use crate::owner;
@@ -411,7 +412,8 @@ fn program_of(event: &NetEvent, probe: &dyn SystemProbe) -> Program {
     program_from(event.app_id.as_deref(), event.package_sid.as_deref(), probe)
 }
 
-/// El programa de una ruta NT y un SID de paquete (el SID nulo no es una app de la Store).
+/// El programa de una ruta NT y un SID de paquete (el SID nulo no es una app de la Store), con
+/// su identidad si tiene ruta normal.
 fn program_from(
     app_id: Option<&str>,
     package_sid: Option<&str>,
@@ -428,14 +430,42 @@ fn program_from(
         .and_then(|p| p.rsplit('\\').next())
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
+    let identity = path
+        .as_deref()
+        .map(|p| match probe.program_identity(Path::new(p)) {
+            Ok(Some(identity)) => IdentityStatus::Known(identity),
+            Ok(None) => IdentityStatus::Missing,
+            Err(e) => IdentityStatus::Unknown { reason: e.reason },
+        });
+    let name = readable_name(identity.as_ref(), exe_name.as_deref());
     Program {
         nt_path,
         path,
         exe_name,
+        name,
+        identity,
         package_sid: package_sid
             .filter(|s| !s.eq_ignore_ascii_case(NULL_SID))
             .map(str::to_owned),
     }
+}
+
+/// El nombre legible de un programa: la descripción de su recurso de versión, si no su
+/// producto y si no el nombre del ejecutable.
+fn readable_name(identity: Option<&IdentityStatus>, exe_name: Option<&str>) -> Option<String> {
+    let version = match identity {
+        Some(IdentityStatus::Known(identity)) => identity.version.as_ref(),
+        _ => None,
+    };
+    version
+        .and_then(|v| usable(v.description.as_deref()).or_else(|| usable(v.product.as_deref())))
+        .or(exe_name)
+        .map(str::to_owned)
+}
+
+/// Un texto que no está vacío ni es solo espacios.
+fn usable(text: Option<&str>) -> Option<&str> {
+    text.map(str::trim).filter(|t| !t.is_empty())
 }
 
 fn connection_of(event: &NetEvent) -> Connection {

@@ -7,12 +7,12 @@
 use std::fmt::Write as _;
 use std::net::IpAddr;
 
-use rewall_model::{Direction, known_name};
+use rewall_model::{Direction, Signature, known_name};
 
 use crate::diagnosis::{
     Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, ExceptionReason, FilterRef,
-    InstallState, LayerSimulation, OwnerCategory, OwnerStatus, ProductKind, RewallPosition,
-    SubLayerDecision, Verdict,
+    IdentityStatus, InstallState, LayerSimulation, OwnerCategory, OwnerStatus, ProductKind,
+    RewallPosition, SubLayerDecision, Verdict,
 };
 use crate::owner::evidence_phrase;
 use crate::query::Query;
@@ -49,33 +49,21 @@ pub fn render_text(diagnosis: &Diagnosis) -> String {
         .and_then(|c| c.direction)
         .or_else(|| diagnosis.query.as_ref().and_then(|q| q.direction))
         == Some(Direction::Inbound);
+    let who = headline_name(diagnosis, &program);
     let headline = match (diagnosis.verdict, inbound) {
-        (Verdict::Permitted, true) => format!("{program} puede recibir conexiones."),
-        (Verdict::Permitted, false) => format!("{program} tiene internet."),
+        (Verdict::Permitted, true) => format!("{who} puede recibir conexiones."),
+        (Verdict::Permitted, false) => format!("{who} tiene internet."),
         (Verdict::Depends, true) => {
-            format!("No se puede asegurar si {program} puede recibir conexiones.")
+            format!("No se puede asegurar si {who} puede recibir conexiones.")
         }
-        (Verdict::Depends, false) => format!("No se puede asegurar si {program} tiene internet."),
-        (_, true) => format!("{program} no puede recibir conexiones."),
-        (_, false) => format!("{program} no tiene internet."),
+        (Verdict::Depends, false) => format!("No se puede asegurar si {who} tiene internet."),
+        (_, true) => format!("{who} no puede recibir conexiones."),
+        (_, false) => format!("{who} no tiene internet."),
     };
     out.push_str(&headline);
     out.push_str("\n\n");
 
-    // Programa.
-    let mut lines = vec![program.clone()];
-    if let Some(path) = diagnosis
-        .program
-        .path
-        .as_ref()
-        .or(diagnosis.program.nt_path.as_ref())
-    {
-        lines.push(path.clone());
-    }
-    if let Some(sid) = &diagnosis.program.package_sid {
-        lines.push(format!("app de la Store ({sid})"));
-    }
-    row(&mut out, "Programa", &lines);
+    row(&mut out, "Programa", &program_lines(diagnosis, &program));
 
     if let Some(text) = diagnosis.connection.as_ref().and_then(connection_text) {
         row(&mut out, "Conexión", &[text]);
@@ -136,6 +124,91 @@ pub fn render_text(diagnosis: &Diagnosis) -> String {
     }
     notes(&mut out, &diagnosis.notes);
     out
+}
+
+/// Quién, en el titular: el nombre legible y, si es otro, el ejecutable entre paréntesis
+/// (`Java(TM) Platform SE binary (java.exe)`).
+fn headline_name(diagnosis: &Diagnosis, program: &str) -> String {
+    match (&diagnosis.program.name, &diagnosis.program.exe_name) {
+        (Some(name), Some(exe)) if !name.eq_ignore_ascii_case(exe) => format!("{name} ({exe})"),
+        _ => program.to_owned(),
+    }
+}
+
+/// La fila "Programa": nombre legible, editor y firma, como en el ejemplo de `PLANS.md`
+/// (`Java(TM) Platform SE binary · Oracle America, Inc. (firmado)`), la ruta y lo que no se
+/// sabe.
+fn program_lines(diagnosis: &Diagnosis, program: &str) -> Vec<String> {
+    let p = &diagnosis.program;
+    let name = p.name.clone().unwrap_or_else(|| program.to_owned());
+    let mut lines = Vec::new();
+    let mut after_path = None;
+    match &p.identity {
+        None => lines.push(name),
+        Some(IdentityStatus::Known(identity)) => {
+            let company = identity
+                .version
+                .as_ref()
+                .and_then(|v| v.company.as_deref())
+                .map(str::trim)
+                .filter(|c| !c.is_empty());
+            let mut first = name;
+            if let Some(company) = company {
+                first.push_str(" · ");
+                first.push_str(company);
+            }
+            let _ = write!(first, " ({})", signature_text(&identity.signature, company));
+            lines.push(first);
+        }
+        Some(IdentityStatus::Missing) => {
+            lines.push(name);
+            after_path = Some("El archivo ya no existe en esa ruta.".to_owned());
+        }
+        Some(IdentityStatus::Unknown { reason }) => {
+            lines.push(name);
+            after_path = Some(format!(
+                "No se sabe quién lo hizo ni quién lo firma: {}.",
+                reason.trim_end_matches('.')
+            ));
+        }
+    }
+    if let Some(path) = p.path.as_ref().or(p.nt_path.as_ref()) {
+        lines.push(path.clone());
+    }
+    lines.extend(after_path);
+    if let Some(sid) = &p.package_sid {
+        lines.push(format!("app de la Store ({sid})"));
+    }
+    lines
+}
+
+/// La firma, para el paréntesis de la fila "Programa". Si el firmante es el mismo editor, basta
+/// con "firmado".
+fn signature_text(signature: &Signature, company: Option<&str>) -> String {
+    match signature {
+        Signature::Valid { signer, .. } => match signer.as_deref().map(str::trim) {
+            Some(signer)
+                if !signer.is_empty()
+                    && !company.is_some_and(|c| c.eq_ignore_ascii_case(signer)) =>
+            {
+                format!("firmado por {signer}")
+            }
+            _ => "firmado".to_owned(),
+        },
+        Signature::Invalid { signer, reason, .. } => match signer.as_deref().map(str::trim) {
+            Some(signer) if !signer.is_empty() => {
+                format!("firmado por {signer}, pero la firma NO es válida: {reason}")
+            }
+            _ => format!("la firma NO es válida: {reason}"),
+        },
+        Signature::Unsigned {
+            catalog_checked: true,
+        } => "sin firma".to_owned(),
+        Signature::Unsigned {
+            catalog_checked: false,
+        } => "sin firma incrustada".to_owned(),
+        Signature::Unknown { .. } => "no se pudo comprobar su firma".to_owned(),
+    }
 }
 
 fn program_name(diagnosis: &Diagnosis) -> String {

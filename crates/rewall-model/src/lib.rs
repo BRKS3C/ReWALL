@@ -8,7 +8,8 @@
 //!   ([`flags`]).
 //! - Fuerza de una acción en el arbitraje ([`ActionStrength`]).
 //! - Eventos de red ([`NetEvent`]) y la foto del estado de WFP ([`WfpSnapshot`]).
-//! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]).
+//! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]), incluida la identidad de un
+//!   programa ([`ProgramIdentity`]: versión y firma).
 //! - La identidad fija de ReWALL en WFP: proveedor, subcapa y su peso ([`identity`]).
 //!
 //! Todo lo que llega de fuera se guarda aunque no se conozca (variantes `Unknown`): leer un
@@ -37,5 +38,8 @@ pub use guid::{Guid, GuidParseError};
 pub use key::{Key, known_guid, known_name};
 pub use layer::{IpVersion, KnownLayer};
 pub use object::{Filter, LayerInfo, Provider, RequestedWeight, SubLayer};
-pub use probe::{KnownFolder, ProbeError, ServiceState, StartType, SystemProbe, UninstallEntry};
+pub use probe::{
+    KnownFolder, ProbeError, ProgramIdentity, ServiceState, Signature, SignatureSource, StartType,
+    SystemProbe, UninstallEntry, VersionInfo,
+};
 pub use snapshot::{SnapshotParts, WfpSnapshot};

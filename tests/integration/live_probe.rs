@@ -1,18 +1,22 @@
-//! `LiveProbe` (`rewall-sys`) contra el sistema real, sin administrador (prompt 09).
+//! `LiveProbe` (`rewall-sys`) contra el sistema real, sin administrador (prompts 09 y 10).
 //!
 //! Lo que es igual en cualquier Windows 10 22H2 u 11 se comprueba tal cual: el servicio `BFE`
-//! existe y arranca solo, un servicio inventado no existe, hay programas instalados y una ruta
-//! de red da `ProbeError` sin tocar la red. Lo que depende de **este PC** lo dice el nombre del
+//! existe y arranca solo, un servicio inventado no existe, hay programas instalados, una ruta
+//! de red da `ProbeError` sin tocar la red, `cmd.exe` tiene descripción y firma de catálogo de
+//! Microsoft y un ejecutable compilado por el workspace no tiene firma. Lo que depende de **este PC** lo dice el nombre del
 //! test y su mensaje: amwall se desinstaló aquí el 2026-12-18.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use rewall_diag::{Evidence, InstallState, OwnerCategory, ProductKind, explain_event, render_text};
+use rewall_diag::{
+    Evidence, IdentityStatus, InstallState, OwnerCategory, ProductKind, Query, explain_event,
+    explain_program, render_text,
+};
 use rewall_model::{
-    Direction, Key, KnownFolder, NetEvent, NetEventKind, ServiceState, StartType, SystemProbe,
-    UtcTime, WfpSnapshot, wellknown,
+    Direction, Key, KnownFolder, NetEvent, NetEventKind, ServiceState, Signature, SignatureSource,
+    StartType, SystemProbe, UtcTime, WfpSnapshot, wellknown,
 };
 use rewall_sys::LiveProbe;
 
@@ -235,4 +239,131 @@ fn este_pc_amwall_sale_como_no_instalado() {
         owner.evidence
     );
     assert!(render_text(&d).contains("NO está instalado"));
+}
+
+// --- Identidad del programa (prompt 10) ----------------------------------------------------
+
+/// `cmd.exe` con sus mayúsculas reales, donde lo instala Windows.
+const CMD: &str = r"C:\Windows\System32\cmd.exe";
+
+#[test]
+fn este_pc_la_ruta_nt_de_cmd_exe_sale_con_sus_mayusculas_reales() {
+    // Depende de ESTE PC: C: es \Device\HarddiskVolume2. WFP da la ruta en minúsculas; como
+    // el archivo existe, sale con sus mayúsculas reales.
+    let dos = LiveProbe
+        .nt_to_dos_path(r"\device\harddiskvolume2\windows\system32\cmd.exe")
+        .expect("se leen las unidades")
+        .expect("en este PC, harddiskvolume2 es C:");
+    assert_eq!(dos, PathBuf::from(CMD));
+}
+
+#[test]
+fn ida_y_vuelta_normal_nt_normal_con_las_mayusculas_reales() {
+    let nt = LiveProbe
+        .dos_to_nt_path(Path::new(r"C:\WINDOWS\system32\CMD.exe"))
+        .expect("FwpmGetAppIdFromFileName0 sin administrador");
+    assert!(nt.starts_with(r"\device\"), "{nt}");
+    assert!(nt.ends_with(r"\windows\system32\cmd.exe"), "{nt}");
+    let back = LiveProbe
+        .nt_to_dos_path(&nt)
+        .expect("se leen las unidades")
+        .expect("C: tiene letra de unidad");
+    assert_eq!(back, PathBuf::from(CMD));
+}
+
+#[test]
+fn cmd_exe_tiene_descripcion_y_firma_de_catalogo_de_microsoft() {
+    let identity = LiveProbe
+        .program_identity(Path::new(CMD))
+        .expect("se lee la identidad")
+        .expect("cmd.exe existe");
+    let version = identity.version.expect("cmd.exe tiene recurso de versión");
+    let description = version.description.expect("cmd.exe tiene descripción");
+    assert!(!description.trim().is_empty());
+    assert!(
+        version
+            .company
+            .as_deref()
+            .is_some_and(|c| c.contains("Microsoft")),
+        "{:?}",
+        version.company
+    );
+    // La versión real (10.0.…), no la que Windows da a los procesos sin manifiesto (6.2.…).
+    let number = version.version.expect("cmd.exe tiene versión");
+    assert!(number.starts_with("10.0."), "{number}");
+    // cmd.exe no lleva firma dentro: está en un catálogo de Windows firmado por Microsoft.
+    match identity.signature {
+        Signature::Valid {
+            signer: Some(signer),
+            source: SignatureSource::Catalog,
+        } => assert!(signer.contains("Microsoft"), "{signer}"),
+        other => panic!("cmd.exe debería tener firma de catálogo de Microsoft: {other:?}"),
+    }
+}
+
+#[test]
+fn un_ejecutable_compilado_por_el_workspace_no_tiene_firma() {
+    // Este mismo binario de tests: lo acaba de compilar cargo y nadie lo ha firmado.
+    let exe = std::env::current_exe().expect("ruta del binario de tests");
+    let identity = LiveProbe
+        .program_identity(&exe)
+        .expect("se lee la identidad")
+        .expect("el binario existe");
+    assert_eq!(
+        identity.signature,
+        Signature::Unsigned {
+            catalog_checked: true
+        },
+        "{}",
+        exe.display()
+    );
+}
+
+#[test]
+fn la_identidad_de_un_archivo_que_no_existe_es_que_no_existe() {
+    assert_eq!(
+        LiveProbe.program_identity(&windows_dir().join("rewall-no-existe.exe")),
+        Ok(None)
+    );
+    // Una carpeta no es un programa: no se sabe, no "no existe".
+    assert!(LiveProbe.program_identity(&windows_dir()).is_err());
+}
+
+#[test]
+fn una_ruta_de_red_de_wfp_se_traduce_y_su_identidad_no_se_sabe_sin_tocar_la_red() {
+    for (nt, dos) in [
+        (r"\device\mup\servidor\x.exe", r"\\servidor\x.exe"),
+        (
+            r"\device\mup\192.0.2.1\recurso\x.exe",
+            r"\\192.0.2.1\recurso\x.exe",
+        ),
+    ] {
+        // Sin tocar la red: resolver «servidor» o conectar con 192.0.2.1 (TEST-NET-1, nadie
+        // responde) tardaría segundos; sin consultarlas, todo es inmediato.
+        let start = Instant::now();
+        let path = LiveProbe
+            .nt_to_dos_path(nt)
+            .expect("se traduce como texto")
+            .expect("es una ruta de red");
+        assert_eq!(path, PathBuf::from(dos));
+        let err = LiveProbe.program_identity(&path).expect_err(dos);
+        assert!(err.reason.contains("rutas de red"), "{dos}: {err}");
+        assert!(LiveProbe.dos_to_nt_path(&path).is_err(), "{dos}");
+
+        // El diagnóstico lo dice: la ruta y que no se sabe quién lo hizo ni quién lo firma.
+        let d = explain_program(&SNAP, &Query::outbound_tcp(nt), &LiveProbe);
+        assert_eq!(d.program.path.as_deref(), Some(dos));
+        assert!(
+            matches!(&d.program.identity, Some(IdentityStatus::Unknown { reason }) if reason.contains("rutas de red")),
+            "{:?}",
+            d.program.identity
+        );
+        let text = render_text(&d);
+        assert!(
+            text.contains("No se sabe quién lo hizo ni quién lo firma"),
+            "{text}"
+        );
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_secs(1), "{nt}: {elapsed:?}");
+    }
 }

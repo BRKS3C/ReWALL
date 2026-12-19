@@ -1,7 +1,8 @@
-curl.exe tiene internet.
+The curl executable (curl.exe) tiene internet.
 
-  Programa      curl.exe
-                C:\windows\system32\curl.exe
+  Programa      The curl executable · curl, https://curl.se/ (firmado por
+                Microsoft 3rd Party Application Component)
+                C:\Windows\System32\curl.exe
   Conexión      saliente por TCP a cualquier dirección. Sin evento: ReWALL
                 lo deduce de las reglas de WFP.
   Resultado     IPv4 e IPv6: permitido por «Allow curl.exe».
