@@ -288,8 +288,11 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
 - **Al revés**: `GetLogicalDriveStringsW` da las letras de unidad y `QueryDosDeviceW("C:")`,
   su dispositivo (`\Device\HarddiskVolume2`). Se compara el prefijo sin distinguir mayúsculas
   y se exige que detrás venga `\`, para que `volume1` no case con `volume13`.
-  `\device\mup\servidor\recurso` es `\\servidor\recurso`. Implementado y con tests en
-  `prototypes/wfp-read/src/paths.rs`.
+  `\device\mup\servidor\recurso` es `\\servidor\recurso` (solo como texto: no se abre).
+  Implementado y con tests en `crates/rewall-sys/src/paths.rs` (2026-12-19, prompt 09b),
+  portado de `prototypes/wfp-read/src/paths.rs` con dos arreglos: `\device\mup` también exige
+  `\` detrás (el prototipo convertía `\device\mupx\a` en `\x\a`), y una ruta que no se
+  reconoce da `None` en vez de devolverse tal cual.
 - **Ojo**:
   - Desde LocalSystem (el servicio), `QueryDosDevice` solo ve el espacio de nombres global:
     las unidades de red de un usuario no salen ⚠️.
@@ -297,6 +300,73 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     `GetFinalPathNameByHandleW` ⚠️.
   - Puede no ser una ruta (`System`, del kernel) o venir vacía: en este PC, 9 de 30 descartes
     de entrada llegaron sin `appId`.
+
+### Tabla de proveedores conocidos: añadir una entrada
+- **Cuándo**: un proveedor o una subcapa de WFP sale en el diagnóstico sin nombre legible o
+  con una clase equivocada: un antivirus, una VPN, otro cortafuegos o un componente de Windows
+  nuevo.
+- **Cómo**:
+  1. Sacar su GUID, su nombre y su `serviceName` de `netsh wfp show state`, como administrador
+     (tarea `\Claude\AdminRunner`) y **en una carpeta temporal fuera del repositorio**: escribe
+     `wfpstate.xml` en la carpeta actual y trae rutas de usuario, SID y el nombre del equipo.
+     Los de Microsoft salen de ahí. Si el GUID está en `fwpmu.h`, se usa su constante de
+     `rewall_model::wellknown` en vez del número.
+  2. Añadir a `KNOWN`, en `crates/rewall-diag/src/known.rs`, un `provider(…)` o un
+     `sublayer(…)` con:
+     - el GUID;
+     - un nombre legible en español;
+     - la clase (`WindowsFirewall`, `Windows`, `Firewall`, `Vpn` o `Antivirus`);
+     - sus pistas (`InstallHints`): los servicios que instala, su programa dentro de
+       `Program Files` o `Program Files (x86)` y cómo aparece en "Programas instalados".
+     El proveedor y la subcapa de un mismo producto comparten las pistas en una `const`
+     (como `SIMPLEWALL`).
+  3. Añadir el GUID al test que le toque (`los_proveedores_y_subcapas_de_microsoft_de_este_pc_estan`
+     o `simplewall_amwall_y_los_guid_de_claude_md`). `no_hay_claves_repetidas` vigila que no
+     se repita.
+  4. Anotar de dónde sale en la cabecera de `known.rs`.
+- **Ojo**:
+  - El GUID del proveedor "Microsoft Windows edge traversal socket option authorization
+    provider" **cambia entre arranques**: `18fd6e34…` en el fixture del 2026-12-18 y
+    `301856d8…` en este PC el 2026-12-19. Están los dos; si aparece otro, se añade. Un GUID de
+    Microsoft que no está en `fwpmu.h` puede no ser fijo.
+  - El programa de las pistas es solo dónde se instala el producto **por defecto**. Si un
+    programa de los filtros del proveedor no se pudo comprobar, que falte ahí no cuenta
+    (`owner.rs`, prompt 09b): un simplewall portable o de Scoop no está en `Program Files`.
+  - Lo de ReWALL y sus tests se reconoce solo por su proveedor: un filtro sin proveedor en la
+    subcapa de ReWALL no se da por suyo.
+- **Comprobado**: 2026-12-19 (prompt 09), con los 14 proveedores y las 20 subcapas de
+  Microsoft de este PC, simplewall, amwall y los cuatro GUID de `CLAUDE.md`.
+
+### `LiveProbe`: qué consulta al sistema y con qué límites
+- **Cuándo**: para saber qué responde el `SystemProbe` real (`crates/rewall-sys`) y qué no
+  puede responder. Ninguna consulta necesita administrador ni toca la red.
+- **Cómo**:
+  - `service_state`: `OpenSCManagerW`, `OpenServiceW`, `QueryServiceConfigW` y
+    `QueryServiceStatus`. Un nombre de más de 256 caracteres o con `/` o `\` da error, no "no
+    existe".
+  - `file_exists`: `GetDriveTypeW` sobre la letra (sin abrir nada) y `GetFileAttributesW`.
+    Acceso denegado o una unidad sin disco dan error, no "no existe".
+  - `uninstall_entries`: `...\CurrentVersion\Uninstall` de HKLM en 64 y 32 bits y de HKCU, con
+    límites de entradas (4096 por vista), de tamaño de valor (64 KiB) y de texto (1024
+    caracteres).
+  - `known_folder`: `ProgramFilesDir` y `ProgramFilesDir (x86)` del registro.
+  - `nt_to_dos_path`: `GetLogicalDriveStringsW` y `QueryDosDeviceW` (receta "Rutas NT a rutas
+    normales"). La ruta NT solo se trata como texto.
+- **Ojo**:
+  - `file_exists` solo acepta `X:\…` de una unidad que no sea de red. UNC, `\\?\`, `\\.\`,
+    rutas relativas, unidades de red, unidades que no existen y rutas de 260 caracteres o más
+    dan `ProbeError` sin consultarlas.
+  - Desde un servicio (LocalSystem, fase 2), `HKCU` es el de LocalSystem: los programas
+    instalados solo para el usuario de la sesión no salen. Tampoco salen sus unidades de red
+    en `QueryDosDeviceW`.
+  - Un enlace simbólico local que apunte a la red **se seguiría**: Windows evalúa los enlaces
+    local → remoto por defecto. Las rutas que se consultan salen de `Program Files`, de
+    condiciones de filtros de WFP o del `appId` de un evento.
+  - `nt_to_dos_path` da la ruta en minúsculas, como WFP. Las mayúsculas reales
+    (`GetFinalPathNameByHandleW`) llegan en el prompt 10.
+- **Comprobado**: 2026-12-19 (prompts 09 y 09b), con `tests/integration/live_probe.rs` sin
+  administrador. En este PC, `C:` es `\Device\HarddiskVolume2`, y amwall sale "NO instalado"
+  por su propio «Allow amwall.exe»: ni `C:\program files\amwall\amwall.exe` ni su carpeta.
 
 ### Qué habría bastado para explicar el caso amwall
 Comprobado con la copia `%LOCALAPPDATA%\wfp-backup-2026-12-18` (`state.xml` y `filters.xml`).

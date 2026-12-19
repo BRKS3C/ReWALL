@@ -70,6 +70,11 @@
   "owner": {
     "name": "amwall",
     "category": "third_party",
+    "kind": "firewall",
+    "identified_by": {
+      "source": "table",
+      "key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}"
+    },
     "state": "not_installed",
     "evidence": [
       {
@@ -83,6 +88,9 @@
         "folder": "C:\\program files\\amwall",
         "folder_exists": false,
         "error": null
+      },
+      {
+        "kind": "no_uninstall_entry"
       }
     ]
   },

@@ -21,8 +21,10 @@ roxmltree = "0.21"
 rewall-model = { path = "crates/rewall-model" }
 rewall-netsh = { path = "crates/rewall-netsh" }
 rewall-diag = { path = "crates/rewall-diag" }
+rewall-sys = { path = "crates/rewall-sys" }
 
-# `windows` se declara ya para fijar su versión, aunque ningún crate lo use hasta el prompt 10.
+# Lints compartidos: cada crate los hereda con `[lints] workspace = true`, así que esta sección
+# tiene que existir. Una dependencia declarada antes de que ningún crate la use no es un fallo.
 [workspace.lints.cargo]
 unused_workspace_dependencies = "allow"
 

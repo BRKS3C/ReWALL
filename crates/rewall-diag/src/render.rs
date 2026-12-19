@@ -11,8 +11,8 @@ use rewall_model::{Direction, known_name};
 
 use crate::diagnosis::{
     Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, ExceptionReason, FilterRef,
-    InstallState, LayerSimulation, OwnerCategory, OwnerStatus, RewallPosition, SubLayerDecision,
-    Verdict,
+    InstallState, LayerSimulation, OwnerCategory, OwnerStatus, ProductKind, RewallPosition,
+    SubLayerDecision, Verdict,
 };
 use crate::owner::evidence_phrase;
 use crate::query::Query;
@@ -528,6 +528,17 @@ fn state_phrase(owner: &OwnerStatus) -> &'static str {
     }
 }
 
+/// "del cortafuegos", "del programa de VPN"… (siempre en masculino, para que concuerde con
+/// "que sigue instalado").
+fn kind_noun(kind: Option<ProductKind>) -> &'static str {
+    match kind {
+        Some(ProductKind::Firewall) => "del cortafuegos",
+        Some(ProductKind::Vpn) => "del programa de VPN",
+        Some(ProductKind::Antivirus) => "del antivirus",
+        Some(ProductKind::Unknown) | None => "del programa",
+    }
+}
+
 /// "a", "a y b", "a, b y c".
 fn join_spanish(items: &[String]) -> String {
     match items {
@@ -584,6 +595,10 @@ fn blocked_by(diagnosis: &Diagnosis) -> String {
             "el filtro «{filter_name}», de un componente de Windows ({}).",
             owner.name
         ),
+        (_, Some(_), Some(owner)) if owner.category == OwnerCategory::RewallTests => format!(
+            "el filtro «{filter_name}», de los tests de ReWALL: es de una prueba en curso, y \
+             Windows lo borra cuando acaba."
+        ),
         (case, Some(_), Some(owner)) => {
             let evidence = evidence_text(owner);
             let evidence = if evidence.is_empty() {
@@ -592,7 +607,8 @@ fn blocked_by(diagnosis: &Diagnosis) -> String {
                 format!(" ({evidence})")
             };
             let mut text = format!(
-                "el filtro «{filter_name}», del programa {}, {}{evidence}",
+                "el filtro «{filter_name}», {} {}, {}{evidence}",
+                kind_noun(owner.kind),
                 owner.name,
                 state_phrase(owner)
             );

@@ -37,5 +37,5 @@ pub use guid::{Guid, GuidParseError};
 pub use key::{Key, known_guid, known_name};
 pub use layer::{IpVersion, KnownLayer};
 pub use object::{Filter, LayerInfo, Provider, RequestedWeight, SubLayer};
-pub use probe::{ProbeError, ServiceState, StartType, SystemProbe, UninstallEntry};
+pub use probe::{KnownFolder, ProbeError, ServiceState, StartType, SystemProbe, UninstallEntry};
 pub use snapshot::{SnapshotParts, WfpSnapshot};

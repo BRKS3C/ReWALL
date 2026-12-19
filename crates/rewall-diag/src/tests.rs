@@ -11,13 +11,16 @@ use rewall_model::flags::filter::{CLEAR_ACTION_RIGHT, PERSISTENT};
 use rewall_model::identity::{REWALL_PROVIDER, REWALL_SUBLAYER, REWALL_SUBLAYER_WEIGHT};
 use rewall_model::{
     ActionType, Condition, ConditionValue, Direction, Filter, FilterAction, Flags, Guid, Key,
-    LayerInfo, MatchType, NetEvent, NetEventKind, ProbeError, Provider, RequestedWeight,
-    ServiceState, SnapshotParts, StartType, SubLayer, SystemProbe, UninstallEntry, UtcTime,
-    WfpSnapshot, wellknown as wk,
+    KnownFolder, LayerInfo, MatchType, NetEvent, NetEventKind, ProbeError, Provider,
+    RequestedWeight, ServiceState, SnapshotParts, StartType, SubLayer, SystemProbe, UninstallEntry,
+    UtcTime, WfpSnapshot, wellknown as wk,
 };
 
 use crate::explain::position;
 use crate::owner::MAX_OWN_PROGRAMS;
+
+/// El dueño completo del prompt 09: tabla de proveedores conocidos y pruebas.
+mod dueno;
 use crate::{
     Action, BlockStrength, Case, Diagnosis, Evidence, InstallState, OwnerCategory, Query,
     RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,
@@ -37,6 +40,16 @@ struct FakeProbe {
     services_fail: bool,
     /// Cuántas veces se ha preguntado por un archivo.
     file_checks: Cell<usize>,
+    /// "Programas instalados".
+    uninstall: Vec<UninstallEntry>,
+    /// Si es `true`, leer "Programas instalados" falla.
+    uninstall_fail: bool,
+    /// Si es `true`, preguntar por una carpeta del sistema falla.
+    folders_fail: bool,
+    /// Si es `true`, traducir una ruta NT falla (como el `LiveProbe` del prompt 09).
+    paths_fail: bool,
+    /// Cuántas veces se ha leído "Programas instalados".
+    uninstall_reads: Cell<usize>,
 }
 
 const VOLUME: &str = r"\device\harddiskvolume2\";
@@ -72,6 +85,12 @@ impl SystemProbe for FakeProbe {
     }
 
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        if self.paths_fail {
+            return Err(ProbeError {
+                what: "la ruta normal de una ruta NT".into(),
+                reason: "no se pueden leer las unidades".into(),
+            });
+        }
         let Some(rest) = nt_path.strip_prefix(VOLUME) else {
             return Ok(None);
         };
@@ -95,7 +114,27 @@ impl SystemProbe for FakeProbe {
     }
 
     fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
-        Ok(Vec::new())
+        self.uninstall_reads.set(self.uninstall_reads.get() + 1);
+        if self.uninstall_fail {
+            return Err(ProbeError {
+                what: "los programas instalados".into(),
+                reason: "acceso denegado".into(),
+            });
+        }
+        Ok(self.uninstall.clone())
+    }
+
+    fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+        if self.folders_fail {
+            return Err(ProbeError {
+                what: "la carpeta de programas".into(),
+                reason: "acceso denegado".into(),
+            });
+        }
+        Ok(Some(PathBuf::from(match folder {
+            KnownFolder::ProgramFiles => r"C:\Program Files",
+            KnownFolder::ProgramFilesX86 => r"C:\Program Files (x86)",
+        })))
     }
 }
 
@@ -480,17 +519,21 @@ fn caso_d_ajeno_huerfano_sin_servicio_y_sin_carpeta() {
     let owner = d.owner.as_ref().unwrap();
     assert_eq!(owner.state, InstallState::NotInstalled);
     assert_eq!(owner.evidence[0], Evidence::NoServiceDeclared);
-    // Solo la ruta que parece suya (no la de curl).
+    // Solo la ruta que parece suya (no la de curl) y, desde el prompt 09 (ampliado con la
+    // aprobación del usuario), que no aparece entre los programas instalados.
     assert_eq!(
         owner.evidence[1..],
-        [Evidence::Program {
-            nt_path: r"\device\harddiskvolume2\program files\viejowall\viejowall.exe".into(),
-            path: Some(r"C:\program files\viejowall\viejowall.exe".into()),
-            exists: Some(false),
-            folder: Some(r"C:\program files\viejowall".into()),
-            folder_exists: Some(false),
-            error: None,
-        }]
+        [
+            Evidence::Program {
+                nt_path: r"\device\harddiskvolume2\program files\viejowall\viejowall.exe".into(),
+                path: Some(r"C:\program files\viejowall\viejowall.exe".into()),
+                exists: Some(false),
+                folder: Some(r"C:\program files\viejowall".into()),
+                folder_exists: Some(false),
+                error: None,
+            },
+            Evidence::NoUninstallEntry,
+        ]
     );
     // Borrar todo lo del proveedor (3 filtros y su subcapa), solo el filtro, o permitir duro
     // porque ReWALL (0xFFFF) pesa más que 0xFFFE.
@@ -516,7 +559,10 @@ fn caso_d_ajeno_huerfano_sin_servicio_y_sin_carpeta() {
     );
     let text = flat_text(&d);
     assert!(
-        text.contains("que NO está instalado (no tiene servicio y su carpeta ya no existe)"),
+        text.contains(
+            "que NO está instalado (no tiene servicio, su carpeta ya no existe y no aparece \
+             entre los programas instalados)"
+        ),
         "{text}"
     );
     assert!(text.contains(JAVA_DOS), "{text}");
@@ -530,14 +576,21 @@ fn caso_d_tambien_si_su_servicio_ya_no_existe() {
     assert_eq!(d.case, Some(Case::Orphan));
     let owner = d.owner.as_ref().unwrap();
     assert_eq!(owner.state, InstallState::NotInstalled);
+    // Ampliado en el prompt 09, con la aprobación del usuario: tampoco aparece entre los
+    // programas instalados.
     assert_eq!(
         owner.evidence,
-        vec![Evidence::Service {
-            name: "otrowallsvc".into(),
-            state: ServiceState::Missing
-        }]
+        vec![
+            Evidence::Service {
+                name: "otrowallsvc".into(),
+                state: ServiceState::Missing
+            },
+            Evidence::NoUninstallEntry,
+        ]
     );
-    assert!(flat_text(&d).contains("su servicio «otrowallsvc» ya no existe"));
+    assert!(flat_text(&d).contains(
+        "su servicio «otrowallsvc» ya no existe y no aparece entre los programas instalados"
+    ));
 }
 
 #[test]
