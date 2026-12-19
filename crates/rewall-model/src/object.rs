@@ -66,7 +66,7 @@ pub struct Filter {
     #[serde(default)]
     pub description: String,
     pub flags: Flags,
-    /// Proveedor del filtro. Puede faltar aunque su subcapa sí tenga (caso amwall): ver
+    /// Proveedor del filtro. Puede faltar aunque su subcapa sí tenga: ver
     /// [`crate::WfpSnapshot::effective_provider`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_key: Option<Key>,
