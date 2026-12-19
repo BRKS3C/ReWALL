@@ -1,0 +1,479 @@
+{
+  "program": {
+    "nt_path": "\\device\\harddiskvolume2\\windows\\system32\\curl.exe",
+    "path": "C:\\windows\\system32\\curl.exe",
+    "exe_name": "curl.exe",
+    "package_sid": null
+  },
+  "verdict": "permitted",
+  "connection": null,
+  "query": {
+    "app_id": "\\device\\harddiskvolume2\\windows\\system32\\curl.exe",
+    "ip_protocol": 6,
+    "local_addr": null,
+    "local_port": null,
+    "remote_addr": null,
+    "remote_port": null,
+    "direction": "Outbound",
+    "package_sid": "S-1-0-0",
+    "loopback": false
+  },
+  "filter_id": 90173,
+  "layer": {
+    "layer_id": 48,
+    "key": "{c38d57d1-05a7-4c33-904f-7fbceee60e82}",
+    "name": "ALE_AUTH_CONNECT_V4",
+    "discard": false
+  },
+  "filter": {
+    "filter_id": 90173,
+    "key": "{c976d667-c6db-4aab-a215-f64f9ccb5b75}",
+    "name": "Allow curl.exe",
+    "description": "amwall: per-app permit",
+    "action": "FWP_ACTION_PERMIT",
+    "callout_key": null,
+    "flags": "PERSISTENT|INDEXED",
+    "weight_range": 9,
+    "effective_weight": 10376293816339529728,
+    "persistent": true,
+    "boot_time": false,
+    "disabled": false,
+    "conditions": [
+      {
+        "field": "{d78e1e87-8644-4ea5-9437-d809ecefc971}",
+        "match_type": "Equal",
+        "value": {
+          "Blob": [
+            92,
+            0,
+            100,
+            0,
+            101,
+            0,
+            118,
+            0,
+            105,
+            0,
+            99,
+            0,
+            101,
+            0,
+            92,
+            0,
+            104,
+            0,
+            97,
+            0,
+            114,
+            0,
+            100,
+            0,
+            100,
+            0,
+            105,
+            0,
+            115,
+            0,
+            107,
+            0,
+            118,
+            0,
+            111,
+            0,
+            108,
+            0,
+            117,
+            0,
+            109,
+            0,
+            101,
+            0,
+            50,
+            0,
+            92,
+            0,
+            119,
+            0,
+            105,
+            0,
+            110,
+            0,
+            100,
+            0,
+            111,
+            0,
+            119,
+            0,
+            115,
+            0,
+            92,
+            0,
+            115,
+            0,
+            121,
+            0,
+            115,
+            0,
+            116,
+            0,
+            101,
+            0,
+            109,
+            0,
+            51,
+            0,
+            50,
+            0,
+            92,
+            0,
+            99,
+            0,
+            117,
+            0,
+            114,
+            0,
+            108,
+            0,
+            46,
+            0,
+            101,
+            0,
+            120,
+            0,
+            101,
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    ]
+  },
+  "sublayer": {
+    "key": "{af715b16-1777-40d4-a7ca-3ed388fa5201}",
+    "name": "amwall sublayer",
+    "weight": 65534,
+    "provider_key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}"
+  },
+  "provider": {
+    "key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}",
+    "name": "amwall",
+    "description": "Rust port of simplewall — Windows Filtering Platform firewall",
+    "service_name": null,
+    "persistent": true,
+    "from_sublayer": false
+  },
+  "strength": null,
+  "arbitration": null,
+  "owner": null,
+  "others": null,
+  "simulation": [
+    {
+      "layer": "{c38d57d1-05a7-4c33-904f-7fbceee60e82}",
+      "layer_name": "ALE_AUTH_CONNECT_V4",
+      "verdict": "permitted",
+      "decided_by": {
+        "filter_id": 90173,
+        "name": "Allow curl.exe",
+        "action": "FWP_ACTION_PERMIT",
+        "weight_range": 9,
+        "sublayer": "amwall sublayer",
+        "sublayer_weight": 65534
+      },
+      "sublayers": [
+        {
+          "key": "{af715b16-1777-40d4-a7ca-3ed388fa5201}",
+          "name": "amwall sublayer",
+          "weight": 65534,
+          "decision": {
+            "kind": "permit",
+            "hard": false
+          },
+          "filter": {
+            "filter_id": 90173,
+            "name": "Allow curl.exe",
+            "action": "FWP_ACTION_PERMIT",
+            "weight_range": 9,
+            "sublayer": "amwall sublayer",
+            "sublayer_weight": 65534
+          },
+          "doubtful_before": 172
+        },
+        {
+          "key": "{ffe221c3-92a8-4564-a59f-dafb70756020}",
+          "name": "Subcapa de aislamiento de aplicaciones MPSSVC integrada de WFP",
+          "weight": 7,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2302}",
+          "name": "Subnivel de cuarentena MPSSVC integrado de WFP",
+          "weight": 4,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2300}",
+          "name": "Subnivel de refuerzo de servicios de Windows integrado de WFP",
+          "weight": 3,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 1
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2301}",
+          "name": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+          "weight": 2,
+          "decision": {
+            "kind": "permit",
+            "hard": false
+          },
+          "filter": {
+            "filter_id": 93220,
+            "name": "Default Outbound",
+            "action": "FWP_ACTION_PERMIT",
+            "weight_range": 3,
+            "sublayer": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+            "sublayer_weight": 2
+          },
+          "doubtful_before": 2
+        }
+      ],
+      "overridden": [
+        {
+          "filter_id": 90255,
+          "name": "amwall default-catch-all",
+          "action": "FWP_ACTION_BLOCK",
+          "weight_range": 8,
+          "sublayer": "amwall sublayer",
+          "sublayer_weight": 65534
+        }
+      ],
+      "overridden_count": 1,
+      "exceptions": [
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "IP_REMOTE_ADDRESS"
+            ]
+          },
+          "verdict": "blocked",
+          "count": 166,
+          "examples": [
+            {
+              "filter_id": 89927,
+              "name": "spy_13.64.90.137",
+              "action": "FWP_ACTION_BLOCK",
+              "weight_range": 13,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89928,
+              "name": "spy_13.66.56.243",
+              "action": "FWP_ACTION_BLOCK",
+              "weight_range": 13,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            },
+            {
+              "filter_id": 89929,
+              "name": "spy_13.68.31.193",
+              "action": "FWP_ACTION_BLOCK",
+              "weight_range": 13,
+              "sublayer": "amwall sublayer",
+              "sublayer_weight": 65534
+            }
+          ]
+        },
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "ALE_USER_ID"
+            ]
+          },
+          "verdict": "blocked",
+          "count": 1,
+          "examples": [
+            {
+              "filter_id": 93655,
+              "name": "WSH Default Outbound Block",
+              "action": "FWP_ACTION_BLOCK",
+              "weight_range": 0,
+              "sublayer": "Subnivel de refuerzo de servicios de Windows integrado de WFP",
+              "sublayer_weight": 3
+            }
+          ]
+        },
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "IP_REMOTE_PORT"
+            ]
+          },
+          "verdict": "depends",
+          "count": 1,
+          "examples": [
+            {
+              "filter_id": 93668,
+              "name": "Filtro de inspección de FTP",
+              "action": "FWP_ACTION_CALLOUT_UNKNOWN",
+              "weight_range": 15,
+              "sublayer": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+              "sublayer_weight": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "layer": "{4a72393b-319f-44bc-84c3-ba54dcb3b6b4}",
+      "layer_name": "ALE_AUTH_CONNECT_V6",
+      "verdict": "permitted",
+      "decided_by": {
+        "filter_id": 90174,
+        "name": "Allow curl.exe",
+        "action": "FWP_ACTION_PERMIT",
+        "weight_range": 9,
+        "sublayer": "amwall sublayer",
+        "sublayer_weight": 65534
+      },
+      "sublayers": [
+        {
+          "key": "{af715b16-1777-40d4-a7ca-3ed388fa5201}",
+          "name": "amwall sublayer",
+          "weight": 65534,
+          "decision": {
+            "kind": "permit",
+            "hard": false
+          },
+          "filter": {
+            "filter_id": 90174,
+            "name": "Allow curl.exe",
+            "action": "FWP_ACTION_PERMIT",
+            "weight_range": 9,
+            "sublayer": "amwall sublayer",
+            "sublayer_weight": 65534
+          },
+          "doubtful_before": 6
+        },
+        {
+          "key": "{ffe221c3-92a8-4564-a59f-dafb70756020}",
+          "name": "Subcapa de aislamiento de aplicaciones MPSSVC integrada de WFP",
+          "weight": 7,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2302}",
+          "name": "Subnivel de cuarentena MPSSVC integrado de WFP",
+          "weight": 4,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 0
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2300}",
+          "name": "Subnivel de refuerzo de servicios de Windows integrado de WFP",
+          "weight": 3,
+          "decision": {
+            "kind": "no_match"
+          },
+          "filter": null,
+          "doubtful_before": 1
+        },
+        {
+          "key": "{b3cdd441-af90-41ba-a745-7c6008ff2301}",
+          "name": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+          "weight": 2,
+          "decision": {
+            "kind": "permit",
+            "hard": false
+          },
+          "filter": {
+            "filter_id": 93222,
+            "name": "Default Outbound",
+            "action": "FWP_ACTION_PERMIT",
+            "weight_range": 3,
+            "sublayer": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+            "sublayer_weight": 2
+          },
+          "doubtful_before": 2
+        }
+      ],
+      "overridden": [
+        {
+          "filter_id": 90256,
+          "name": "amwall default-catch-all",
+          "action": "FWP_ACTION_BLOCK",
+          "weight_range": 8,
+          "sublayer": "amwall sublayer",
+          "sublayer_weight": 65534
+        }
+      ],
+      "overridden_count": 1,
+      "exceptions": [
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "ALE_USER_ID"
+            ]
+          },
+          "verdict": "blocked",
+          "count": 1,
+          "examples": [
+            {
+              "filter_id": 93654,
+              "name": "WSH Default Outbound Block",
+              "action": "FWP_ACTION_BLOCK",
+              "weight_range": 0,
+              "sublayer": "Subnivel de refuerzo de servicios de Windows integrado de WFP",
+              "sublayer_weight": 3
+            }
+          ]
+        },
+        {
+          "reason": {
+            "kind": "unknown",
+            "fields": [
+              "IP_REMOTE_PORT"
+            ]
+          },
+          "verdict": "depends",
+          "count": 1,
+          "examples": [
+            {
+              "filter_id": 93669,
+              "name": "Filtro de inspección de FTP",
+              "action": "FWP_ACTION_CALLOUT_UNKNOWN",
+              "weight_range": 15,
+              "sublayer": "Subnivel de Firewall de Windows de MPSSVC integrado de WFP",
+              "sublayer_weight": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "case": null,
+  "actions": [],
+  "notes": []
+}

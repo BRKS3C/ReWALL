@@ -11,3 +11,7 @@ workspace = true
 rewall-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# Solo para el ejemplo `explain_time`, que lee una copia de `netsh wfp show state`.
+rewall-netsh.workspace = true

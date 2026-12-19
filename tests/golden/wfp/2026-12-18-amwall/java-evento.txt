@@ -13,6 +13,10 @@ java.exe no tiene internet.
                 de Windows (la más alta pesa 0xC000): ningún filtro con
                 menos peso, sea de otro cortafuegos o de Windows, puede
                 darle paso.
+  Otros sí      En la misma subcapa hay permisos con más peso que este
+                bloqueo para otros 45 programas (amwall.exe,
+                bcuninstaller.exe, brave.exe…): por eso esos sí tienen
+                internet. Ninguno es para java.exe.
   ReWALL        pondrá sus permisos en una subcapa de peso 0xFFFF, más que
                 esta, así que un permiso duro de ReWALL sí podría ganarle.
 

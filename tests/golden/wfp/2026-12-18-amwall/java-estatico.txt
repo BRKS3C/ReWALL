@@ -1,0 +1,45 @@
+java.exe no tiene internet.
+
+  Programa      java.exe
+                C:\Program Files\Java\jdk-21\bin\java.exe
+  Conexión      saliente por TCP a cualquier dirección. Sin evento: ReWALL
+                lo deduce de las reglas de WFP.
+  Resultado     IPv4 e IPv6: bloqueado por «amwall default-catch-all».
+  Lo bloquea    el filtro «amwall default-catch-all», del programa amwall,
+                que NO está instalado (no tiene servicio y su carpeta ya no
+                existe): es un resto que dejó al desinstalarse.
+  Por qué gana  Windows consulta los grupos de filtros (subcapas) de más a
+                menos peso, y un bloqueo duro como este no lo puede anular
+                ningún grupo con menos peso. Este filtro está en la subcapa
+                «amwall sublayer», de peso 0xFFFE, por encima de todas las
+                de Windows (la más alta pesa 0xC000): ningún filtro con
+                menos peso, sea de otro cortafuegos o de Windows, puede
+                darle paso.
+  Otros sí      En la misma subcapa hay permisos con más peso que este
+                bloqueo para otros 45 programas (amwall.exe,
+                bcuninstaller.exe, brave.exe…): por eso esos sí tienen
+                internet. Ninguno es para java.exe.
+  Excepciones   IPv4 e IPv6, según el destino: 4 filtros le darían paso
+                («WS-Discovery [events]», «UPnP»…).
+                IPv4 e IPv6, según el usuario o el servicio que lo ejecute:
+                2 filtros le darían paso («Cryptographic service», «NCSI»).
+                IPv4 e IPv6, si Windows consulta antes un filtro del mismo
+                peso: 1 filtro dejaría el resultado en manos de un driver
+                («amwall block-connection-tcp-templates»).
+  ReWALL        pondrá sus permisos en una subcapa de peso 0xFFFF, más que
+                esta, así que un permiso duro de ReWALL sí podría ganarle.
+
+  Qué se puede hacer
+    1. Borrar lo que dejó amwall: 472 filtros, 1 subcapa y su proveedor, con
+       copia previa (llegará en la fase 4).
+    2. Borrar solo el filtro «amwall default-catch-all», con copia previa
+       (llegará en la fase 4).
+    3. Dar paso a java.exe con un permiso duro de ReWALL, que anula el
+       bloqueo de amwall (llegará en la fase 4).
+
+  Notas
+    - El filtro es persistente: Windows lo guarda y lo vuelve a aplicar en
+      cada arranque, aunque se desinstale el programa que lo creó.
+    - Hay filtros del mismo peso que el que decide, y Windows no documenta
+      en qué orden los consulta: ReWALL da por bueno el filtro normal (fue
+      lo que pasó en el caso real de amwall) y cita el otro como excepción.

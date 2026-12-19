@@ -15,6 +15,7 @@
     "remote_addr": "192.0.2.1",
     "remote_port": 443
   },
+  "query": null,
   "filter_id": 90255,
   "layer": {
     "layer_id": 48,
@@ -83,6 +84,19 @@
       }
     ]
   },
+  "others": {
+    "permits": 45,
+    "programs": 45,
+    "examples": [
+      "amwall.exe",
+      "bcuninstaller.exe",
+      "brave.exe",
+      "choco.exe",
+      "chrome.exe"
+    ],
+    "own": 0
+  },
+  "simulation": [],
   "case": "D",
   "actions": [
     {
