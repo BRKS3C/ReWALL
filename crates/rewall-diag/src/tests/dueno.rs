@@ -13,6 +13,7 @@ use crate::{CategorySource, ProductKind, UninstallMatch};
 /// GUID de amwall y simplewall (`tests/fixtures/README.md` y `SKILLS.md`).
 const AMWALL_PROVIDER: Guid = Guid::from_u128(0xc6d7462a_f26f_4f18_9f35_5ed442a6d98e);
 const AMWALL_SUBLAYER: Guid = Guid::from_u128(0xaf715b16_1777_40d4_a7ca_3ed388fa5201);
+const SIMPLEWALL_PROVIDER: Guid = Guid::from_u128(0xb0d553e2_c6a0_4a9a_aeb8_c7524838d62f);
 const SIMPLEWALL_SUBLAYER: Guid = Guid::from_u128(0x9fee6f59_b951_4f9a_b52f_133dcf7a4279);
 
 const AMWALL_EXE: &str = r"C:\Program Files\amwall\amwall.exe";
@@ -559,6 +560,101 @@ fn la_ruta_de_la_tabla_no_se_comprueba_dos_veces() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Un programa propio sin comprobar (prompt 09b)
+// ---------------------------------------------------------------------------------------------
+
+/// simplewall portable o instalado con Scoop: su proveedor sin servicio, su subcapa, un bloqueo
+/// y su «Allow simplewall.exe» con la ruta donde está de verdad, fuera de `Program Files`.
+fn simplewall_portable(nt_path: &str) -> WfpSnapshot {
+    let block = filter(
+        700,
+        "bloqueo",
+        ActionType::Block,
+        SIMPLEWALL_SUBLAYER,
+        Some(SIMPLEWALL_PROVIDER),
+    );
+    let mut allow = filter(
+        701,
+        "Allow simplewall.exe",
+        ActionType::Permit,
+        SIMPLEWALL_SUBLAYER,
+        Some(SIMPLEWALL_PROVIDER),
+    );
+    allow.conditions = vec![app_id(nt_path)];
+    snapshot(
+        vec![provider(SIMPLEWALL_PROVIDER, "simplewall", None)],
+        vec![sublayer(
+            SIMPLEWALL_SUBLAYER,
+            "simplewall",
+            0x1000,
+            Some(SIMPLEWALL_PROVIDER),
+        )],
+        vec![block, allow],
+    )
+}
+
+#[test]
+fn simplewall_portable_con_su_programa_sin_comprobar_no_se_sabe() {
+    // No declara servicio, no aparece en "Programas instalados" y falta su carpeta de la tabla
+    // (`Program Files\simplewall`), pero sus filtros dicen dónde está su programa y no se puede
+    // comprobar: su volumen no tiene letra o la ruta NT no se puede traducir. La carpeta de la
+    // tabla es solo donde se instala por defecto: que falte no prueba nada mientras su programa
+    // pueda seguir donde dicen sus filtros. Sin pruebas no hay un "no" ("Riesgos" de PLANS.md),
+    // y lo que quizá sigue instalado no se ofrece borrar (SKILLS.md, "Desbloquear").
+    let cases = [
+        (
+            r"\device\harddiskvolume5\herramientas\simplewall\simplewall.exe",
+            FakeProbe::default(),
+        ),
+        (
+            r"\device\harddiskvolume2\users\usuario\scoop\apps\simplewall\current\simplewall.exe",
+            FakeProbe {
+                paths_fail: true,
+                ..FakeProbe::default()
+            },
+        ),
+    ];
+    for (nt_path, probe) in cases {
+        let (d, owner) = owner_of(&simplewall_portable(nt_path), &probe);
+        assert_eq!(owner.name, "simplewall");
+        // Las pruebas siguen ahí, se muestran todas: lo que cambia es lo que se concluye.
+        assert!(
+            owner.evidence.iter().any(|e| matches!(
+                e,
+                Evidence::Program { nt_path: p, exists: None, .. } if p == nt_path
+            )),
+            "{nt_path}: {:?}",
+            owner.evidence
+        );
+        assert!(owner.evidence.contains(&Evidence::KnownProgram {
+            path: r"C:\Program Files\simplewall\simplewall.exe".into(),
+            exists: Some(false),
+            folder: Some(r"C:\Program Files\simplewall".into()),
+            folder_exists: Some(false),
+            error: None,
+        }));
+        assert_eq!(
+            owner.state,
+            InstallState::Unknown,
+            "{nt_path}: {:?}",
+            owner.evidence
+        );
+        assert_ne!(d.case, Some(Case::Orphan), "{nt_path}");
+        assert!(
+            !d.actions.iter().any(|a| matches!(
+                a,
+                Action::DeleteProviderObjects { .. } | Action::DeleteFilter { .. }
+            )),
+            "{nt_path}: {:?}",
+            d.actions
+        );
+        let text = flat_text(&d);
+        assert!(!text.contains("NO está instalado"), "{text}");
+        assert!(text.contains("no se pudo comprobar su programa"), "{text}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Las reglas de la decisión, prueba a prueba
 // ---------------------------------------------------------------------------------------------
 
@@ -742,6 +838,54 @@ fn decision_no_se_sabe() {
             Evidence::UninstallUnchecked { error: "x".into() },
         ]),
         Unknown
+    );
+}
+
+#[test]
+fn decision_un_programa_propio_sin_comprobar() {
+    use InstallState::{Installed, NotInstalled, ProbablyNotInstalled, Unknown};
+    // Sus filtros dicen dónde está su programa y no se pudo comprobar: la ausencia en la
+    // ubicación de la tabla (donde se instala por defecto) no cuenta, ni fuerte ni débil.
+    assert_eq!(
+        decide(&[
+            Evidence::NoServiceDeclared,
+            program(None, None),
+            known_program(Some(false), Some(false)),
+        ]),
+        Unknown
+    );
+    assert_eq!(
+        decide(&[
+            Evidence::NoServiceDeclared,
+            program(None, None),
+            known_program(Some(false), Some(true)),
+        ]),
+        Unknown
+    );
+    // Impide "no instalado", como un servicio sin comprobar: otro programa suyo que no está,
+    // ni él ni su carpeta, solo llega a "probablemente".
+    assert_eq!(
+        decide(&[
+            Evidence::NoServiceDeclared,
+            program(None, None),
+            program(Some(false), Some(false)),
+        ]),
+        ProbablyNotInstalled
+    );
+    // Cualquier prueba de que está sigue ganando, también la de la tabla.
+    assert_eq!(
+        decide(&[
+            Evidence::NoServiceDeclared,
+            program(None, None),
+            known_program(Some(true), Some(true)),
+        ]),
+        Installed
+    );
+    // El servicio que declaró y ya no existe es la prueba más fiable (cabecera de `owner`):
+    // sigue diciendo "no instalado".
+    assert_eq!(
+        decide(&[service(ServiceState::Missing), program(None, None)]),
+        NotInstalled
     );
 }
 

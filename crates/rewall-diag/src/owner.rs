@@ -14,12 +14,20 @@
 //!    los nombres de la tabla).
 //! 4. Las pistas de la tabla: sus servicios y dónde se instala su programa.
 //!
-//! Cualquier prueba de que está gana: es lo prudente, porque no se ofrece borrar lo de un
-//! programa que quizá sigue ahí. Sin ninguna, un servicio declarado que ya no existe dice "no
-//! instalado"; un programa suyo que no está, ni él ni su carpeta, también (salvo que no se haya
-//! podido comprobar su servicio); el resto de ausencias, "probablemente no instalado", y sin
-//! pruebas, "no se sabe". No aparecer en "Programas instalados" no prueba nada por sí solo
-//! (muchos programas no se registran ahí), pero se muestra.
+//! Las reglas, en orden:
+//! - Cualquier prueba de que está gana: es lo prudente, porque no se ofrece borrar lo de un
+//!   programa que quizá sigue ahí.
+//! - Sin ninguna, un servicio declarado que ya no existe dice "no instalado".
+//! - Un programa que no está, ni él ni su carpeta (de sus filtros o de la tabla), también, salvo
+//!   que haya quedado sin comprobar su servicio o uno de los programas de sus filtros: lo que no
+//!   se pudo comprobar impide el "no".
+//! - La pista de la tabla (4) solo dice dónde se instala el producto por defecto. Si un programa
+//!   de sus filtros quedó sin comprobar (su volumen no tiene letra, no se pudo traducir la ruta),
+//!   puede seguir ahí, instalado en otro sitio (portable, Scoop), y su ausencia en la ubicación
+//!   de la tabla no cuenta, ni como fuerte ni como débil. Que esté ahí sí cuenta.
+//! - El resto de ausencias dicen "probablemente no instalado", y sin pruebas, "no se sabe".
+//! - No aparecer en "Programas instalados" no prueba nada por sí solo (muchos programas no se
+//!   registran ahí), pero se muestra.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -400,7 +408,10 @@ fn program_check(exists: Option<bool>, folder_exists: Option<bool>) -> ProgramCh
 /// Decide el estado a partir de las pruebas (las reglas, en la cabecera del módulo).
 pub(crate) fn decide(evidence: &[Evidence]) -> InstallState {
     let (mut present, mut service_missing, mut service_unchecked) = (false, false, false);
-    let (mut strong_missing, mut weak_missing) = (false, false);
+    // Sus programas, los de sus filtros (`own`) y los de la tabla (`known`), por separado: la
+    // tabla solo dice dónde se instala por defecto.
+    let (mut own_strong_missing, mut own_weak_missing, mut own_unchecked) = (false, false, false);
+    let (mut known_strong_missing, mut known_weak_missing) = (false, false);
     let mut known_service_missing = false;
     for e in evidence {
         match e {
@@ -408,15 +419,20 @@ pub(crate) fn decide(evidence: &[Evidence]) -> InstallState {
                 exists,
                 folder_exists,
                 ..
-            }
-            | Evidence::KnownProgram {
+            } => match program_check(*exists, *folder_exists) {
+                ProgramCheck::Present => present = true,
+                ProgramCheck::StrongMissing => own_strong_missing = true,
+                ProgramCheck::WeakMissing => own_weak_missing = true,
+                ProgramCheck::Unchecked => own_unchecked = true,
+            },
+            Evidence::KnownProgram {
                 exists,
                 folder_exists,
                 ..
             } => match program_check(*exists, *folder_exists) {
                 ProgramCheck::Present => present = true,
-                ProgramCheck::StrongMissing => strong_missing = true,
-                ProgramCheck::WeakMissing => weak_missing = true,
+                ProgramCheck::StrongMissing => known_strong_missing = true,
+                ProgramCheck::WeakMissing => known_weak_missing = true,
                 ProgramCheck::Unchecked => {}
             },
             Evidence::OwnProvider
@@ -446,9 +462,14 @@ pub(crate) fn decide(evidence: &[Evidence]) -> InstallState {
             | Evidence::KnownService { state: None, .. } => {}
         }
     }
+    // Si un programa suyo quedó sin comprobar, puede seguir donde dicen sus filtros: que falte
+    // en la ubicación de la tabla no cuenta.
+    let known_counts = !own_unchecked;
+    let strong_missing = own_strong_missing || (known_counts && known_strong_missing);
+    let weak_missing = own_weak_missing || (known_counts && known_weak_missing);
     if present {
         InstallState::Installed
-    } else if service_missing || (strong_missing && !service_unchecked) {
+    } else if service_missing || (strong_missing && !service_unchecked && !own_unchecked) {
         InstallState::NotInstalled
     } else if strong_missing || weak_missing || known_service_missing {
         InstallState::ProbablyNotInstalled

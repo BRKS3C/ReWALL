@@ -46,6 +46,8 @@ struct FakeProbe {
     uninstall_fail: bool,
     /// Si es `true`, preguntar por una carpeta del sistema falla.
     folders_fail: bool,
+    /// Si es `true`, traducir una ruta NT falla (como el `LiveProbe` del prompt 09).
+    paths_fail: bool,
     /// Cuántas veces se ha leído "Programas instalados".
     uninstall_reads: Cell<usize>,
 }
@@ -83,6 +85,12 @@ impl SystemProbe for FakeProbe {
     }
 
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        if self.paths_fail {
+            return Err(ProbeError {
+                what: "la ruta normal de una ruta NT".into(),
+                reason: "no se pueden leer las unidades".into(),
+            });
+        }
         let Some(rest) = nt_path.strip_prefix(VOLUME) else {
             return Ok(None);
         };
