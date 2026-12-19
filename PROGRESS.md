@@ -6,12 +6,39 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 04 terminado. Hay workspace de Cargo con `rewall-model` completo
+- **Último hito**: prompt 04a terminado. Hay workspace de Cargo con `rewall-model` completo
   (36 tests), los demás crates vacíos, el binario `rewall` (imprime la versión) y
-  `scripts/check.ps1`, que pasa en verde. El plan está en `PLANS.md`; quedan los prompts 05–14.
+  `scripts/check.ps1`, que pasa en verde. `cargo audit` está limpio (0 avisos en los 19
+  paquetes de `Cargo.lock`) y la revisión de seguridad de `rewall-model`, sin hallazgos. El
+  plan está en `PLANS.md`; quedan los prompts 05–14.
 - **Siguiente paso**: `prompts/05-fixture-amwall.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompt 04a: primera revisión con `cargo audit`
+
+**Hecho**
+- `cargo audit` (cargo-audit 0.23.0, base de RustSec con 1662 avisos, primera descarga en
+  este PC): 0 vulnerabilidades y 0 avisos en los 19 paquetes de `Cargo.lock` (`serde`,
+  `serde_json`, `thiserror` y sus dependencias, más los 6 crates propios). `windows` aún no
+  está en el lock porque nadie la usa: se auditará cuando entre.
+- Revisión de seguridad de `crates/rewall-model`, a mano con la lista de `CLAUDE.md` (la rama
+  ya estaba fusionada, así que `/security-review` no tenía diff): sin `unsafe`, sin E/S y sin
+  pánicos fuera de los tests. Comprobado con una prueba desechable de texto aleatorio en debug
+  (unos 1,5 millones de llamadas a `Guid::from_str`, `Key::parse`, serde de `WfpSnapshot` y
+  demás, y textos de 10 MB): 0 pánicos.
+- Dos observaciones para más adelante, en el informe: `ConditionValue::Range` es recursivo
+  (serde_json corta a 128 niveles; si el named pipe usa otro formato, comprobar su límite) y
+  `GuidParseError` guarda el texto entero (recortarlo al registrarlo).
+- Filas "`cargo audit`" y "Revisión de seguridad del cambio" en
+  `tests/reports/2026-12-18-feat-workspace-model.md`, marcadas como hechas después de fusionar.
+- Receta "Revisar las dependencias con `cargo audit`" en `SKILLS.md`, "Rust", con los códigos
+  de salida comprobados también con dependencias vulnerables en un proyecto desechable.
+- Prompt 04a borrado (regla 6).
+
+**Tests**: sin cambios de código; solo documentación, directa a `main`.
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-18 — Revisión de seguridad de cada cambio e interfaz moderna
 
