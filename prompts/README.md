@@ -13,7 +13,6 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 05 | [Fixture del caso amwall, anonimizado](05-fixture-amwall.md) | pendiente |
 | 06 | [`rewall-netsh`: leer una copia de `netsh wfp show state`](06-lector-netsh.md) | pendiente |
 | 07 | [Diagnóstico I: explicar un evento de descarte (CA1)](07-diagnostico-evento.md) | pendiente |
 | 08 | [Diagnóstico II: condiciones y simulador de arbitraje (CA2 y CA3)](08-simulador-arbitraje.md) | pendiente |
