@@ -6,14 +6,66 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 04a terminado. Hay workspace de Cargo con `rewall-model` completo
-  (36 tests), los demás crates vacíos, el binario `rewall` (imprime la versión) y
-  `scripts/check.ps1`, que pasa en verde. `cargo audit` está limpio (0 avisos en los 19
-  paquetes de `Cargo.lock`) y la revisión de seguridad de `rewall-model`, sin hallazgos. El
-  plan está en `PLANS.md`; quedan los prompts 05–14.
-- **Siguiente paso**: `prompts/05-fixture-amwall.md`.
+- **Último hito**: prompt 05 terminado. El caso real ya está en el repositorio, anonimizado:
+  `tests/fixtures/wfp/2026-12-18-amwall/state.xml`, con sus datos (GUID, `filterId`,
+  recuentos y pesos) en `tests/fixtures/README.md`. Lo generan y comprueban dos scripts de
+  `tests/fixtures/tools/`. Hay workspace de Cargo con `rewall-model` completo, los demás
+  crates vacíos y `scripts/check.ps1` en verde (37 tests). Nueva regla: se adapta el programa
+  a los tests, no los tests al programa (`CLAUDE.md`, "Regla de oro"; también en ProDOCS).
+  Quedan los prompts 06–14.
+- **Siguiente paso**: `prompts/06-lector-netsh.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompt 05: fixture del caso amwall, anonimizado
+
+**Hecho**
+- `tests/fixtures/wfp/2026-12-18-amwall/state.xml`: el estado real de WFP del 2026-12-18 (con
+  amwall instalado), anonimizado. UTF-8 sin BOM, con los CRLF de netsh, guardado byte a byte.
+- `tests/fixtures/tools/anonymize-wfp-state.ps1` (solo ASCII, sin ningún dato personal):
+  - Recorta la basura tras la raíz y conserva por lista blanca `timeStamp`, `providers`,
+    `providerContexts`, `subLayers` y `layers`, localizadas con `XmlReader`.
+  - Sustituye usuario → `usuario`, equipo → `EQUIPO`,
+    SID → `S-1-5-21-1000000000-2000000000-3000000000-<RID>` y el prefijo IPv6 /64 del ISP →
+    `2001:db8:1:1::/64`. Lo hace en texto, en texto con un punto tras cada byte, en
+    hexadecimal UTF-16LE o UTF-8 de `<data>` y, el SID, también en binario.
+  - Los valores reales los lee del entorno o los detecta por regla. Es determinista.
+- `tests/fixtures/tools/verify-amwall-fixture.ps1`: 20 comprobaciones, todas en verde. Mira el
+  formato, que no quede ningún dato del entorno en ninguna forma, las reglas genéricas, los
+  datos del caso, que los recuentos sean los mismos y que dos ejecuciones den el mismo hash.
+  Pasado sobre la copia sin anonimizar, falla donde debe.
+- Hallazgos: los datos personales salían también en hexadecimal y en `asString` con puntos, y
+  el estado traía el prefijo IPv6 del ISP en los rangos de "subred local" del Firewall.
+  `sessions` y `aleConnectedEndpoints` (IPs de las conexiones abiertas) se quitan.
+- `tests/fixtures/README.md`: origen, anonimización, cómo regenerarlo y los datos del caso
+  para los prompts 06–08 (GUID, `filterId` 90255–90258 de los catch-all, recuentos y pesos).
+- `SKILLS.md`: receta "Anonimizar un `netsh wfp show state` para un fixture", trampa de
+  `$PSScriptRoot` en `param()` y una corrección (los 172 "Allow <programa>.exe" son de rango 9;
+  los de rango 13 son los bloqueos `spy_<ip>`).
+- `.gitattributes`: los scripts de `tests/fixtures/tools/` son texto normal.
+- Revisión de seguridad (`/security-review`): sin hallazgos. Nota: el fixture sigue mostrando
+  qué programas hay instalados. No entra en la definición de dato personal; se dejó así.
+- Rama `feat/fixture-amwall` fusionada en `main` y borrada. Prompt 05 borrado (regla 6).
+
+**Tests**: `scripts/check.ps1` en verde (37 tests) antes y después de fusionar. Informe en
+`tests/reports/2026-12-19-feat-fixture-amwall.md`, con la salida de las comprobaciones del
+fixture y la revisión de seguridad.
+
+**Siguiente paso**: ver "Estado actual".
+
+### 2026-12-19 — Regla: se adapta el programa a los tests, no los tests al programa
+
+**Hecho**
+- Decisión del usuario, aquí y en ProDOCS: para que los tests y las pruebas de seguridad sean
+  efectivos y reales, si fallan se arregla el programa. Lo que espera un test sale de la
+  especificación, los fixtures reales y los golden no se retocan, y un test solo se cambia con
+  la aprobación explícita del usuario.
+- ReWALL: punto 8 y sección nueva en "Regla de oro" de `CLAUDE.md`, y una línea en "Revisión
+  de seguridad de cada cambio" (el arreglo va en el programa). También en `MEMORY.md`,
+  `tests/README.md` y `tests/reports/_PLANTILLA.md`.
+- ProDOCS: lo mismo en su `CLAUDE.md` (punto 7), `MEMORY.md`, `tests/README.md` y plantilla.
+
+**Tests**: solo documentación, directa a `main` en los dos repositorios.
 
 ### 2026-12-19 — Prompt 04a: primera revisión con `cargo audit`
 

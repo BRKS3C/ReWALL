@@ -2,7 +2,8 @@
 
 - **Fecha**: 2026-12-19
 - **Rama**: `feat/fixture-amwall`
-- **Commit probado**: `8b7ed62`
+- **Commit probado**: `2622382` (era `8b7ed62`: el SHA cambió al borrar el prompt 05 del
+  historial; el contenido probado es el mismo)
 - **Qué cambia**: añade el fixture real del caso amwall
   (`tests/fixtures/wfp/2026-12-18-amwall/state.xml`), anonimizado con
   `tests/fixtures/tools/anonymize-wfp-state.ps1` y comprobado con
