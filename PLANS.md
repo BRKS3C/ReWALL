@@ -474,6 +474,13 @@ tests en verde y su informe en `tests/reports/`.
 
 - **"¿Sigue instalado?"** es heurístico cuando el proveedor no tiene servicio: siempre se
   muestran las pruebas y la certeza, nunca un sí o un no a secas.
+- **La pista de la tabla nunca basta sola si el programa propio no se pudo comprobar**
+  (2026-12-19, prompt 09b). La tabla de proveedores conocidos solo dice dónde se instala un
+  producto por defecto (`Program Files\simplewall`). Si un programa de los filtros del
+  proveedor quedó sin comprobar (volumen sin letra, ruta sin traducir), puede seguir instalado
+  en otro sitio (portable, Scoop): su ausencia en la ubicación de la tabla no cuenta, y no se
+  concluye "no instalado" ni se ofrece borrar sus filtros. La revisión de seguridad del prompt
+  09 lo encontró: antes salía el caso D.
 - **Empate de pesos** con otro producto en `0xFFFF`: orden sin documentar; se detecta y se
   avisa.
 - **Callouts**: deciden drivers que ReWALL no ve por dentro; pueden vetar un permitir duro.
