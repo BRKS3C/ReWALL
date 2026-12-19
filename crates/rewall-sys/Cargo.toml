@@ -8,3 +8,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rewall-model.workspace = true
+
+# ReWALL es solo para Windows (R33): `windows` va siempre.
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+] }

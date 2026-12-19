@@ -3,6 +3,7 @@
 
 mod diag_amwall;
 mod golden;
+mod live_probe;
 mod netsh_amwall;
 
 use rewall_model::{Guid, Key, layer, wellknown};
