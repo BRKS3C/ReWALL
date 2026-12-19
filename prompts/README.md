@@ -13,7 +13,8 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 10 | [Identidad del programa: rutas NT, versión y firma](10-identidad-programa.md) | pendiente |
+| 10 | [Identidad del programa: rutas NT, versión y firma](10-identidad-programa.md) | hecho en la rama `feat/program-identity`, sin fusionar; lo que falta está en el 10b |
+| 10b | [Abrir rutas sin seguir enlaces y cerrar el prompt 10](10b-rutas-sin-enlaces.md) | pendiente |
 | 11 | [Leer el estado de WFP en vivo y primeros tests de administrador](11-wfp-en-vivo.md) | pendiente |
 | 12 | [Eventos de red: registro, suscripción y recogida](12-eventos-de-red.md) | pendiente |
 | 13 | [CLI `rewall`: `why` y `status`](13-cli-rewall.md) | pendiente |

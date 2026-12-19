@@ -6,14 +6,17 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompts 09 y 09b terminados y fusionados (`feat/diag-owner`).
-  - `rewall-diag` sabe de quién es un filtro (tabla de proveedores conocidos) y si su dueño
-    sigue instalado, con las pruebas a la vista.
-  - `rewall-sys` tiene `LiveProbe`, el `SystemProbe` real: servicios, archivos solo en
-    unidades locales, programas instalados, `Program Files` y rutas NT a rutas normales.
-
-  En este PC, amwall sale "NO instalado" por su propio «Allow amwall.exe». CA1, CA2 y CA3
-  pasan. `scripts/check.ps1` en verde con 216 tests. Quedan los prompts 10–14.
+- **Último hito**: prompt 10 hecho en la rama `feat/program-identity` (subida, **sin
+  fusionar**). El diagnóstico dice qué programa es: nombre legible, editor, versión y firma
+  (incrustada o de catálogo), con la ruta en sus mayúsculas reales. `scripts/check.ps1` en
+  verde en la rama, con 256 tests.
+- **Falta para fusionar** (prompt 10b):
+  - Cerrar el hallazgo de la revisión de seguridad (confianza 6/10): un enlace simbólico en
+    una carpeta de la ruta del `appId` lleva a la red. Hay que abrir las rutas sin seguir
+    enlaces y leerlo todo desde el handle.
+  - Aprobación del usuario para los dos titulares cambiados en
+    `tests/integration/diag_amwall.rs` (el detalle está en el prompt 10b).
+  - Informe en `tests/reports/`, `PLANS.md` y la fusión.
 - **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
@@ -22,9 +25,43 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - más de 8 programas propios.
 
   Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
-- **Siguiente paso**: `prompts/10-identidad-programa.md`.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompt 10 (sin terminar): identidad del programa
+
+- **Hecho** (rama `feat/program-identity`, subida, sin fusionar):
+  - `rewall-model`: `SystemProbe::program_identity` y los tipos `ProgramIdentity`,
+    `VersionInfo`, `Signature` y `SignatureSource`.
+  - `rewall-sys`:
+    - mayúsculas reales de las rutas (`GetFinalPathNameByHandleW`, en `nt_to_dos_path`);
+    - normal → NT (`LiveProbe::dos_to_nt_path`, con `FwpmGetAppIdFromFileName0`, sin
+      administrador);
+    - recurso de versión, con la versión numérica leída del recurso crudo, porque
+      `GetFileVersionInfoW` da 6.2 por 10.0 a los procesos sin manifiesto;
+    - firma con `WinVerifyTrust` sin interfaz ni red, incrustada y de catálogo.
+
+    Todo pasa por `LocalPath`, que solo acepta unidades locales, y los textos del archivo se
+    limpian (`clean_text`). Hay un ejemplo `identity` para verlo a mano.
+  - `rewall-diag`: `Program` gana `name` (descripción, si no producto y si no ejecutable) e
+    `identity` (`IdentityStatus`: conocida, el archivo ya no existe o no se sabe). El texto la
+    muestra como en el ejemplo del plan.
+  - Golden CA1–CA3 regenerados con una identidad fija de Java y curl. Cambiaron dos titulares
+    en `tests/integration/diag_amwall.rs`: pendiente de la aprobación del usuario.
+  - `SKILLS.md`: "Identidad de un programa: versión y firma", y añadidos en "Rutas NT a rutas
+    normales" y "`LiveProbe`".
+- **Tests**: `scripts/check.ps1` en verde en la rama (256 tests). Nuevos:
+  - 14 unitarios de identidad en diag;
+  - los de `rewall-sys` (mayúsculas reales, ida y vuelta, `appId`, versión, códigos de
+    `WinVerifyTrust` y `clean_text`);
+  - 6 de integración con `LiveProbe`: `cmd.exe` tiene firma de catálogo de Microsoft y versión
+    10.0; el binario de tests no tiene firma; `\device\mup\…` sale "no se sabe" sin tocar la
+    red.
+- **Revisión de seguridad**: sin hallazgos de confianza alta. Uno de confianza 6/10: un enlace
+  simbólico en una carpeta de la ruta del `appId` lleva a la red. Se arregla en el prompt 10b
+  antes de fusionar.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
 
 ### 2026-12-19 — Prompts 09 y 09b: dueño del filtro, rutas NT y fusión
 
