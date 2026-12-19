@@ -286,8 +286,9 @@ Comprobado con la copia `%LOCALAPPDATA%\wfp-backup-2026-12-18` (`state.xml` y `f
    (`\device\harddiskvolume2\program files\amwall\amwall.exe`), que ya no existiría, y las
    entradas de desinstalación del registro ⚠️.
 5. **Por qué `curl`, `node` y `winget` sí tenían red**: en la misma subcapa había 172 filtros
-   "Allow <programa>.exe" con más peso (rangos 9 y 13) que el catch-all (rango 8). Para
-   `java.exe` no había ninguno.
+   "Allow <programa>.exe", todos de rango 9, más que el catch-all (rango 8). Para `java.exe` no
+   había ninguno. (Los de rango 13 son los bloqueos anti-telemetría `spy_<ip>`; comprobado en
+   el fixture `tests/fixtures/wfp/2026-12-18-amwall/state.xml` el 2026-12-19.)
 6. **Totales**: 472 filtros de amwall, todos con `providerKey` y 16 de ellos de arranque: 245
    en `ALE_AUTH_CONNECT_V4`, 75 en la V6 y 68 en cada `ALE_AUTH_RECV_ACCEPT`. `show filters`
    solo trajo 466 (ver "Averiguar qué filtro bloquea un programa").
@@ -295,6 +296,24 @@ Comprobado con la copia `%LOCALAPPDATA%\wfp-backup-2026-12-18` (`state.xml` y `f
 **Conclusión**: evento (`filterId`, capa y `appId`), filtro, subcapa (con su peso) y proveedor
 (con `serviceName` y descripción) bastan para el mensaje de la especificación. Saber si el
 dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servicio.
+
+### Anonimizar un `netsh wfp show state` para un fixture
+- **Cuándo**: antes de subir al repositorio cualquier estado real de WFP.
+- **Cómo**: `tests/fixtures/tools/anonymize-wfp-state.ps1` y, después,
+  `verify-amwall-fixture.ps1` (uso y detalles en `tests/fixtures/README.md`).
+- **Ojo**:
+  - Los datos personales salen en cuatro formas, y hay que tratarlas todas: texto normal
+    (`<asString>` de `ALE_APP_ID`, `<sd>`); texto con un punto detrás de cada byte (el
+    `asString` de los blobs que netsh no decodifica, como los nombres de reglas del Firewall
+    en `providerContexts`: `u.s.e.r.s.\.<n.o.m.b.r.e>`); hexadecimal UTF-16LE en `<data>`; y,
+    en teoría, SID binarios.
+  - Además del usuario, el SID y el equipo, el estado trae el **prefijo IPv6 /64 del ISP** en
+    los rangos de "subred local" de las reglas del Firewall (`FWP_BYTE_ARRAY16_TYPE`). Cambia
+    con el tiempo, así que no se puede sacar del entorno: se detecta por regla.
+  - `sessions` (usuario, SID y PID) y `aleConnectedEndpoints` (IP local e IPs remotas de las
+    conexiones abiertas) no sirven para el diagnóstico: se quitan.
+  - Ejecutarlo como el usuario de la copia, no como SYSTEM (el script lo comprueba).
+- **Comprobado**: 2026-12-19, fixture `tests/fixtures/wfp/2026-12-18-amwall/state.xml`.
 
 ### Prueba de concepto `wfp-read` (rama `proto/wfp-read`)
 - **Cómo**: ver `prototypes/wfp-read/README.md`. Rust con el crate `windows` 0.101. Todo el
@@ -392,6 +411,12 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   escriba en stderr se vuelve un error fatal. Usar `Continue` y comprobar los resultados a
   mano.
 - **Comprobado**: 2026-12-18.
+
+### PowerShell 5.1: `$PSScriptRoot` está vacío en los valores por defecto de `param()`
+- **Ojo**: `param([string]$Ruta = (Join-Path $PSScriptRoot 'x'))` falla al ejecutarlo con
+  `-File` ("cadena vacía"). Dejar el valor por defecto en `''` y resolverlo en el cuerpo:
+  `if (-not $Ruta) { $Ruta = Join-Path $PSScriptRoot 'x' }`.
+- **Comprobado**: 2026-12-19.
 
 ### P/Invoke desde PowerShell: `$null` llega como `""`
 - **Ojo**: si una API espera `NULL` en un parámetro de texto, se declara como `IntPtr` y se
