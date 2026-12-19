@@ -1,0 +1,110 @@
+{
+  "program": {
+    "nt_path": "\\device\\harddiskvolume2\\program files\\java\\jdk-21\\bin\\java.exe",
+    "path": "C:\\Program Files\\Java\\jdk-21\\bin\\java.exe",
+    "exe_name": "java.exe",
+    "package_sid": null
+  },
+  "verdict": "blocked",
+  "connection": {
+    "time": 134420866140000000,
+    "direction": "Outbound",
+    "ip_protocol": 6,
+    "local_addr": null,
+    "local_port": null,
+    "remote_addr": "192.0.2.1",
+    "remote_port": 443
+  },
+  "filter_id": 90255,
+  "layer": {
+    "layer_id": 48,
+    "key": "{c38d57d1-05a7-4c33-904f-7fbceee60e82}",
+    "name": "ALE_AUTH_CONNECT_V4",
+    "discard": false
+  },
+  "filter": {
+    "filter_id": 90255,
+    "key": "{bf69460a-a97b-4bda-b915-906bb00d41a7}",
+    "name": "amwall default-catch-all",
+    "description": "amwall: catch-all at lowest weight (action per Block toggles)",
+    "action": "FWP_ACTION_BLOCK",
+    "callout_key": null,
+    "flags": "PERSISTENT|CLEAR_ACTION_RIGHT",
+    "weight_range": 8,
+    "effective_weight": 9223372036854775808,
+    "persistent": true,
+    "boot_time": false,
+    "disabled": false,
+    "conditions": []
+  },
+  "sublayer": {
+    "key": "{af715b16-1777-40d4-a7ca-3ed388fa5201}",
+    "name": "amwall sublayer",
+    "weight": 65534,
+    "provider_key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}"
+  },
+  "provider": {
+    "key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}",
+    "name": "amwall",
+    "description": "Rust port of simplewall — Windows Filtering Platform firewall",
+    "service_name": null,
+    "persistent": true,
+    "from_sublayer": false
+  },
+  "strength": "hard",
+  "arbitration": {
+    "weight": 65534,
+    "heavier": [],
+    "top_windows": {
+      "key": "{758c84f4-fb48-4de9-9aeb-3ed9551ab1fd}",
+      "name": "Subnivel de auditoría integrado de RPC",
+      "weight": 49152,
+      "provider_key": null
+    },
+    "rewall_weight": 65535,
+    "rewall": "above"
+  },
+  "owner": {
+    "name": "amwall",
+    "category": "third_party",
+    "state": "not_installed",
+    "evidence": [
+      {
+        "kind": "no_service_declared"
+      },
+      {
+        "kind": "program",
+        "nt_path": "\\device\\harddiskvolume2\\program files\\amwall\\amwall.exe",
+        "path": "C:\\program files\\amwall\\amwall.exe",
+        "exists": false,
+        "folder": "C:\\program files\\amwall",
+        "folder_exists": false,
+        "error": null
+      }
+    ]
+  },
+  "case": "D",
+  "actions": [
+    {
+      "kind": "delete_provider_objects",
+      "provider_key": "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}",
+      "provider_name": "amwall",
+      "filters": 472,
+      "sublayers": 1
+    },
+    {
+      "kind": "delete_filter",
+      "filter_id": 90255,
+      "filter_key": "{bf69460a-a97b-4bda-b915-906bb00d41a7}",
+      "filter_name": "amwall default-catch-all"
+    },
+    {
+      "kind": "hard_permit",
+      "app_id": "\\device\\harddiskvolume2\\program files\\java\\jdk-21\\bin\\java.exe",
+      "overrides": "amwall"
+    }
+  ],
+  "notes": [
+    "El filtro es persistente: Windows lo guarda y lo vuelve a aplicar en cada arranque, aunque se desinstale el programa que lo creó."
+  ]
+}
