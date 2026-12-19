@@ -477,6 +477,39 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   error, pero ensucian la salida.
 - **Comprobado**: 2026-12-18 con cargo 1.100.1.
 
+### Revisar las dependencias con `cargo audit`
+- **Cuándo**: siempre que cambie `Cargo.lock` (dependencia nueva, actualizada o quitada),
+  antes de fusionar; el resultado va a la fila "`cargo audit`" del informe de
+  `tests/reports/` ("Revisión de seguridad de cada cambio" en `CLAUDE.md`). Conviene repetirlo
+  de vez en cuando en `main`: salen avisos nuevos sobre versiones que ya estaban.
+- **Cómo**: `cargo audit` en la raíz del repositorio. Descarga o actualiza la base de avisos
+  de RustSec (un repositorio git en `%USERPROFILE%\.cargo\advisory-db`), actualiza el índice
+  de crates.io y revisa `Cargo.lock`; tarda unos 5 s. Variantes:
+  - `cargo audit --deny warnings`: falla también con avisos (*unmaintained*, *unsound*,
+    *yanked*).
+  - `cargo audit --json`: resumen exacto (`vulnerabilities.count`, `warnings` y la versión
+    de la base en `database`).
+  - `cargo audit --no-fetch`: sin red, con la copia local de la base.
+  - Instalación, si falta: `cargo install cargo-audit --locked`.
+- **Ojo**:
+  - Código de salida: 1 si hay alguna vulnerabilidad; 0 si solo hay avisos (comprobado con
+    uno *unmaintained*, que sale como `warning: 1 allowed warning found`). Para que también
+    fallen, `--deny warnings`.
+  - Solo mira `Cargo.lock`: una dependencia de `[workspace.dependencies]` que nadie usa
+    (ahora `windows`) no está en el lock y no se audita hasta que un crate la use.
+  - Cada aviso trae `Crate`, `Version`, `Title`, `ID` (`RUSTSEC-…`) y `Solution` (versión
+    que lo arregla o "No fixed upgrade is available!").
+  - Si sale algo, no se arregla de paso: rama `fix/…`, `cargo update -p <crate>` (o subir la
+    versión en `Cargo.toml` si el arreglo sale de su rango), comprobaciones de la regla de
+    oro e informe. `--ignore RUSTSEC-…` solo con el visto bueno del usuario.
+  - `cargo audit --version` escribe `cargo-audit-audit 0.23.0`, con el nombre repetido: es
+    normal.
+- **Comprobado**: 2026-12-19 (prompt 04a), cargo-audit 0.23.0 y base de 1662 avisos. En
+  ReWALL: 0 vulnerabilidades y 0 avisos en los 19 paquetes de `Cargo.lock`; `--deny warnings`,
+  `--json` y `--no-fetch` devuelven 0. Con un proyecto desechable (`smallvec` 1.6.0 y
+  `ansi_term` 0.12.1): sale `RUSTSEC-2021-0003` y devuelve 1; dejando solo el aviso
+  *unmaintained* (`RUSTSEC-2021-0139`) devuelve 0, y con `--deny warnings`, 1.
+
 ### Regenerar la tabla de GUID conocidos de WFP
 - **Cuándo**: si cambia el Windows SDK o falta un nombre de `fwpmu.h` en
   `crates/rewall-model/src/wellknown.rs`.
