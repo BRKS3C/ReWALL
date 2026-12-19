@@ -530,6 +530,10 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Desinstalar (como administrador, por ejemplo con un último trabajo):
     `Unregister-ScheduledTask -TaskPath '\Claude\' -TaskName 'AdminRunner' -Confirm:$false` y
     borrar `C:\ProgramData\ClaudeAdmin`.
+  - Hay una copia de `install.ps1`, `runner.ps1`, `Invoke-Admin.ps1` y `README.md` en
+    `scripts\claude-admin\`, para reinstalarlo en un PC nuevo (receta "Restaurar el proyecto
+    en un PC nuevo"). Si se cambia el ejecutor de `C:\ProgramData\ClaudeAdmin`, hay que
+    actualizar la copia, con su revisión de seguridad.
 - **Comprobado**: 2026-12-18. Instalada con un único aviso de UAC. Un script de `jobs\` se
   ejecutó como administrador sin aviso; uno de fuera se rechazó; el ejecutor no se pudo
   modificar sin elevar, y `wfp-read` leyó WFP a través de la tarea.
@@ -645,6 +649,47 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-18.
 
 ## Git y GitHub
+
+### Restaurar el proyecto en un PC nuevo
+- **Cuándo**: después de formatear o en otro PC.
+- **Qué hay en GitHub**: todo el proyecto. Código, documentación, fixtures anonimizados,
+  goldens, informes de tests, las ramas (`main`, `feat/program-identity` y `proto/wfp-read`)
+  y la copia del ejecutor de administrador (`scripts\claude-admin\`).
+- **Qué no está, a propósito**:
+  - `target\` y `prototypes\` (solo compilación): se rehacen con `cargo build`.
+  - `graphify-out\` y los hooks de `.git\hooks`: se rehacen con la receta "graphify".
+  - `%LOCALAPPDATA%\wfp-backup-2026-12-18`, el estado real de WFP sin anonimizar (rutas de
+    usuario, SID y nombre del equipo): nunca se sube (`CLAUDE.md`, "Datos personales"). Su
+    versión anonimizada está en `tests\fixtures\`. Para conservar el original, copiarlo
+    aparte (USB o nube personal).
+  - La configuración global de Claude Code (`~\.claude\`: `CLAUDE.md` global, la skill de
+    graphify y el MCP de Helium), que no es del proyecto.
+- **Cómo**:
+  1. Instalar git, gh (`gh auth login` con la cuenta `BRKS3C`), Rust 1.100.1 (MSVC) y Visual
+     Studio 2022 Build Tools (MSVC 14.44). Detalle en el `SKILLS.md` de ProDOCS, "Rust".
+  2. Clonar: `gh repo clone BRKS3C/ReWALL C:\Users\<usuario>\Desktop\A\VM\ReWALL`. Las otras
+     ramas se crean en local con `git checkout <rama>`.
+  3. Dentro del repositorio, el email *noreply* solo para él:
+     `git config user.name BRKS3C` y
+     `git config user.email 180598496+BRKS3C@users.noreply.github.com`.
+  4. Comprobar que todo compila y pasa: `scripts\check.ps1`.
+  5. Ejecutor de administrador (un único aviso de UAC), desde una PowerShell abierta **como
+     administrador con la misma cuenta**:
+     ```powershell
+     $r = 'C:\Users\<usuario>\Desktop\A\VM'
+     powershell -NoProfile -ExecutionPolicy Bypass -File "$r\ReWALL\scripts\claude-admin\install.ps1" -SourceDir "$r\ReWALL\scripts\claude-admin" -RepoRoots "$r\ReWALL;$r\ProDOCS" -LogFile "$env:TEMP\claude-admin-install.log"
+     ```
+     El log tiene que acabar en `INSTALADO`. Después, probarlo con un script de `jobs\`
+     (receta "Ejecutar como administrador sin aviso de UAC").
+  6. graphify: instalar `uv` y `uv tool install graphifyy`, y seguir la receta "graphify".
+- **Ojo**:
+  - `install.ps1` crea la tarea a nombre de `$env:USERNAME`. Si la cuenta de Windows no es
+    administradora y el aviso de UAC pide otra cuenta, la tarea y `%LOCALAPPDATA%` serían los
+    de esa otra cuenta: hay que ejecutarlo con la cuenta de trabajo.
+  - `-RepoRoots` acepta carpetas que aún no existen: si ProDOCS se clona después, no hay que
+    reinstalar.
+- **Comprobado**: ⚠️ sin probar en un PC nuevo. `install.ps1` es el que instaló la tarea el
+  2026-12-18, y la copia es idéntica byte a byte (2026-12-19).
 
 ### Borrar un prompt que ya no sirve sin dejar rastro en el historial
 - **Cuándo**: al terminar un prompt o cuando queda obsoleto (regla 6 de "Prompts por partes"
