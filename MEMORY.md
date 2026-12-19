@@ -34,7 +34,8 @@ se borra.
   Requisito R39 en `PLANS.md`. (2026-12-18)
 - **Se adapta el programa a los tests, no los tests al programa**, para que los tests y las
   pruebas de seguridad sean efectivos y reales. Si fallan, se arregla el programa; un test
-  solo se cambia con su aprobación. Regla en `CLAUDE.md`, "Regla de oro". (2026-12-19)
+  solo se cambia con su aprobación. Aquí y en ProDOCS. Regla en `CLAUDE.md`, "Regla de oro".
+  (2026-12-19)
 
 ## Origen y decisiones
 

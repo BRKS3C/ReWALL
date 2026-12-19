@@ -142,8 +142,8 @@ se hace**, no solo al final de la sesión.
 
 ### Se adapta el programa a los tests, no los tests al programa
 
-Decisión del usuario (2026-12-19): para que los tests y las pruebas de seguridad sean
-**efectivos y reales**, el programa se adapta a ellos, y nunca al revés.
+Decisión del usuario (2026-12-19), aquí y en ProDOCS: para que los tests y las pruebas de
+seguridad sean **efectivos y reales**, el programa se adapta a ellos, y nunca al revés.
 
 - Un test describe lo que el programa **debe** hacer, sacado de la especificación
   (`prompts/especificacion.md`, `PLANS.md`, los principios de "Seguridad" y el caso real del
