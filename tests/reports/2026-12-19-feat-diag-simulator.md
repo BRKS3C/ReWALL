@@ -2,8 +2,9 @@
 
 - **Fecha**: 2026-12-19
 - **Rama**: `feat/diag-simulator`
-- **Commit probado**: `a4ccd21` (código). Los commits siguientes de la rama son solo de
-  documentación.
+- **Commit probado**: `b0c947d` (código). Antes era `a4ccd21`: el SHA cambió al borrar el
+  prompt 08 del historial, pero el contenido probado es el mismo. Los commits siguientes de la
+  rama son solo de documentación.
 - **Qué cambia**: el simulador de arbitraje en `rewall-diag` (prompt 08). Añade la consulta
   (`Query`) con lógica de tres valores (`Truth`), el evaluador de condiciones (`eval_filter`) y
   `simulate_layer`. Añade también `explain_program` (diagnóstico sin evento, CA2 y CA3) y el

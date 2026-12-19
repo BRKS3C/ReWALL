@@ -6,15 +6,58 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 07 terminado. `rewall-diag` explica un evento de descarte
-  (`explain_event` → `Diagnosis`, con `render_text` en español y `render_json`), con los casos
-  `A`–`H` y el dueño en versión mínima. **CA1 pasa** con sus golden revisados
-  (`tests/golden/wfp/2026-12-18-amwall/java-evento.*`). Ya estaban `rewall-model`,
-  `rewall-netsh` (lee el fixture en 26 ms en release) y el fixture anonimizado del caso amwall.
-  `scripts/check.ps1` en verde con 109 tests. Quedan los prompts 08–14.
-- **Siguiente paso**: `prompts/08-simulador-arbitraje.md`.
+- **Último hito**: prompt 08 terminado. `rewall-diag` ya tiene:
+  - el evaluador de condiciones de tres valores y el simulador de arbitraje (`simulate_layer`);
+  - `explain_program`, que explica un programa sin evento.
+
+  **CA1, CA2 y CA3 pasan** con sus golden revisados (`java-evento`, `java-estatico` y
+  `curl-estatico`), y el paso 9 ("por qué otros sí") está en los dos diagnósticos. Explicar un
+  programa sobre el fixture tarda menos de 1 ms en release (más 26 ms de leer el XML).
+  `scripts/check.ps1` en verde con 158 tests. Quedan los prompts 09–14.
+- **Siguiente paso**: `prompts/09-dueno-del-filtro.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompt 08: condiciones y simulador de arbitraje (CA2 y CA3)
+
+**Hecho**
+- `rewall-diag`:
+  - `Query` (lo que se sabe de una conexión, todo opcional; `Query::outbound_tcp` es la consulta
+    por defecto) y `Truth` (Sí, No, Depende).
+  - `eval_filter` / `eval_condition`: campos de la fase 1 y la dirección del tráfico, todos los
+    `FWP_MATCH_*` para los tipos del modelo, `ALE_APP_ID` sin distinguir mayúsculas; mismo
+    campo O, campos distintos Y.
+  - `simulate_layer` (`LayerSimulation`): subcapas por peso, filtros por peso efectivo, derecho
+    duro o blando por subcapa, callouts, empates, veredicto del **caso general** con
+    **excepciones** agrupadas y bloqueos superados. Reglas y motivo en `PLANS.md`, "Simulador de
+    arbitraje".
+  - `explain_program`: `ALE_AUTH_CONNECT` v4 y v6 (o `RECV_ACCEPT`, o solo la versión del
+    destino), y si bloquea, el mismo análisis que un evento (refactorizado en `analyze_block`).
+  - Paso 9 (`OthersAllowed`) en los dos diagnósticos. El texto gana "Resultado", "Lo permite",
+    "Otros sí" y "Excepciones".
+  - Ejemplo `explain_time` para medir en release.
+- Decisión (en `PLANS.md`): con la regla literal del prompt ("depende si un filtro dudoso va
+  antes") CA2 y CA3 eran imposibles, por los `spy_<ip>` de amwall y por el callout TCP
+  templates, que empata con el catch-all. Por eso el veredicto es el del caso general y las
+  dudas van como excepciones. Ningún test se cambió.
+- Lecciones en `SKILLS.md`:
+  - el orden a igual peso no está documentado;
+  - qué acciones deciden;
+  - `FWP_DIRECTION` (0 y 1);
+  - las flags de loopback;
+  - el SID nulo de los programas de escritorio.
+
+  Las consulté en learn.microsoft.com con Helium, que se cerró después.
+- Revisión de seguridad: dos costes cuadráticos con fotos enormes (probar cada filtro dudoso y
+  agrupar condiciones), arreglados con sus tests; `/security-review` sin hallazgos ≥ 8.
+  `cargo audit` sin avisos.
+- Rama `feat/diag-simulator` fusionada en `main` y borrada. Prompt 08 borrado (regla 6).
+
+**Tests**: `scripts/check.ps1` en verde (158 tests: 68 de `rewall-diag`, 37 de `rewall-model`,
+35 de `rewall-netsh` y 18 de integración). Informe en
+`tests/reports/2026-12-19-feat-diag-simulator.md`.
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-19 — Prompt 07: diagnóstico de un evento de descarte (CA1)
 
