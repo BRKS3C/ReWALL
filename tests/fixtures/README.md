@@ -92,8 +92,12 @@ todas las comprobaciones de datos personales y de secciones.
 
 Es el caso real del incidente y la prueba de aceptación de ReWALL. Lo usan los tests del lector
 de netsh (prompt 06), del diagnóstico a partir de un evento (07) y del simulador de arbitraje
-(08). Golden que salen de él: `tests/golden/wfp/2026-12-18-amwall/java-evento.json` y `.txt`
-(CA1: el evento de `java.exe` es inventado en el test, porque la copia no guarda eventos).
+(08). Golden que salen de él, en `tests/golden/wfp/2026-12-18-amwall/`:
+
+- `java-evento.json` y `.txt` (CA1): el evento de `java.exe` es inventado en el test, porque
+  la copia no guarda eventos.
+- `java-estatico.json` y `.txt` (CA2) y `curl-estatico.json` y `.txt` (CA3): `java.exe` y
+  `curl.exe` sin evento, con el simulador.
 
 ### Datos del caso (comprobados en el fixture)
 
@@ -126,3 +130,9 @@ de netsh (prompt 06), del diagnóstico a partir de un evento (07) y del simulado
   bloquear 8 (10, entre ellos los catch-all), 9 (2), 13 (166, los `spy_<ip>`) y 14 (2);
   callout 8 (2) y 14 (2).
 - 68 filtros llevan rutas de `\users\usuario\` (programas instalados en el perfil).
+- **En `ALE_AUTH_CONNECT_V4`, con más peso que el catch-all** (contados a mano en el prompt
+  08): 45 permisos con condición `ALE_APP_ID` (43 «Allow \<programa\>.exe», «KMS service» y
+  «Security policy»), 166 bloqueos `spy_<ip>` (rango 13) y permisos por puerto sin programa
+  («WS-Discovery [events]», dos «UPnP», «NetBIOS [outbound]»). Empata con el catch-all un
+  callout: `amwall block-connection-tcp-templates` (90253 en v4, 90254 en v6). Ningún filtro de
+  arranque en `ALE_AUTH_CONNECT`.

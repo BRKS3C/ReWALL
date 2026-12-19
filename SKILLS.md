@@ -125,6 +125,16 @@ se ha probado** en este PC.
   bajos son automáticos; con `FWP_UINT64`, se usa tal cual. El resultado está en
   `effectiveWeight`. Ejemplo: el catch-all de amwall pidió el rango 8, que da
   `0x8000000000000000`.
+- **Filtros del mismo peso efectivo**: Microsoft no documenta en qué orden se consultan
+  ("Filter Weight Assignment" solo avisa de que dos callouts con el mismo peso en una subcapa
+  "pueden dar problemas"). Pasa de verdad: en el fixture, `amwall block-connection-tcp-templates`
+  (90253, callout `FWPM_CALLOUT_TCP_TEMPLATES_CONNECT_LAYER_V4`) y `amwall default-catch-all`
+  (90255) pesan los dos `0x8000000000000000`; el evento real de `java.exe` citó el 90255.
+- **Qué acciones deciden** (`FWPM_ACTION0`): `PERMIT` y `BLOCK`, sí; `CALLOUT_TERMINATING`
+  siempre devuelve permitir o bloquear; `CALLOUT_UNKNOWN` puede decidir o seguir;
+  `CALLOUT_INSPECTION` nunca devuelve permitir ni bloquear; `CONTINUE` y `NONE` siguen.
+- **Comprobado**: 2026-12-19 (prompt 08), en learn.microsoft.com ("Filter Arbitration" y
+  "Filter Weight Assignment") y en el fixture.
 
 ### Permitir y bloquear, blandos y duros; vetos
 La acción que sale de cada subcapa lleva el derecho `FWPS_RIGHT_ACTION_WRITE`, que dice si una
@@ -149,6 +159,22 @@ subcapa de **menos** peso puede cambiarla. `FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT`
   filtro que valga. Un permitir duro en una subcapa de más peso gana a cualquier bloqueo de
   filtro que esté debajo, salvo veto de un callout. Si dos subcapas pesan lo mismo, el orden no
   está documentado.
+
+### Evaluar condiciones: constantes que engañan
+- **Cuándo**: al evaluar condiciones de filtros (simulador de `rewall-diag`) o al crearlas.
+- **Qué** (`shared\fwptypes.h`, SDK 10.0.26100):
+  - `FWPM_CONDITION_DIRECTION` usa `FWP_DIRECTION`: `OUTBOUND` = 0 e `INBOUND` = 1. No son los
+    `0x3900`/`0x3901` del `msFwpDirection` de los eventos.
+  - Flags de loopback de `FWPM_CONDITION_FLAGS`: `IS_LOOPBACK` = `0x1`,
+    `IS_APPCONTAINER_LOOPBACK` = `0x400000` e `IS_NON_APPCONTAINER_LOOPBACK` = `0x800000`. Los
+    `allow-loopback-*` de amwall miran `FLAGS_ANY_SET 0x400001`.
+  - Un programa de escritorio tiene `ALE_PACKAGE_ID` = `S-1-0-0` (SID nulo): las reglas de
+    Windows para apps de la Store dicen `ALE_PACKAGE_ID` distinto de `S-1-0-0`.
+  - Una dirección IPv4 suelta es un `FWP_UINT32` en orden de host; un rango de "todas" es
+    `0`–`0xFFFFFFFF` (lo usan las reglas "InternetClient" de Windows).
+- **Ojo**: agrupar las condiciones por campo con una búsqueda lineal es cuadrático: con 50.000
+  condiciones tardaba 13,6 s en debug. Con un índice por campo, 0,06 s.
+- **Comprobado**: 2026-12-19 (prompt 08), en el SDK y en el fixture.
 
 ### Persistentes, de arranque, estáticos y dinámicos
 - **Dinámico**: se crea en una sesión con `FWPM_SESSION_FLAG_DYNAMIC` y se borra al cerrarse
