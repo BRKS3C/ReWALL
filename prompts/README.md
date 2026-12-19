@@ -13,7 +13,6 @@ en `PROGRESS.md`.
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 08 | [Diagnóstico II: condiciones y simulador de arbitraje (CA2 y CA3)](08-simulador-arbitraje.md) | pendiente |
 | 09 | [Dueño del filtro: proveedores conocidos y "¿sigue instalado?"](09-dueno-del-filtro.md) | pendiente |
 | 10 | [Identidad del programa: rutas NT, versión y firma](10-identidad-programa.md) | pendiente |
 | 11 | [Leer el estado de WFP en vivo y primeros tests de administrador](11-wfp-en-vivo.md) | pendiente |
