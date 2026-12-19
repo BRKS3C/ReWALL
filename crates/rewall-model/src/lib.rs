@@ -9,6 +9,7 @@
 //! - Fuerza de una acción en el arbitraje ([`ActionStrength`]).
 //! - Eventos de red ([`NetEvent`]) y la foto del estado de WFP ([`WfpSnapshot`]).
 //! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]).
+//! - La identidad fija de ReWALL en WFP: proveedor, subcapa y su peso ([`identity`]).
 //!
 //! Todo lo que llega de fuera se guarda aunque no se conozca (variantes `Unknown`): leer un
 //! estado de WFP nunca falla por un valor nuevo.
@@ -20,6 +21,7 @@ pub mod condition;
 pub mod event;
 pub mod flags;
 mod guid;
+pub mod identity;
 mod key;
 pub mod layer;
 mod object;

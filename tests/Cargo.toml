@@ -11,6 +11,8 @@ workspace = true
 [dev-dependencies]
 rewall-model.workspace = true
 rewall-netsh.workspace = true
+rewall-diag.workspace = true
+serde_json.workspace = true
 
 [[test]]
 name = "integration"

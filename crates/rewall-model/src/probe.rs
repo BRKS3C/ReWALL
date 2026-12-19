@@ -4,7 +4,7 @@
 //! *trait*. `rewall-sys` da la implementación real (`LiveProbe`) y los tests usan una falsa.
 //! El prompt 10 le añade la identidad del programa (versión y firma).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -72,9 +72,24 @@ pub struct UninstallEntry {
 }
 
 /// Lo que el diagnóstico pregunta al sistema.
+///
+/// **Nunca toca la red.** Las rutas llegan de fuera (condiciones de filtros que puede crear
+/// cualquier programa con permiso en WFP y el `appId` de un evento, que es la ruta del proceso)
+/// y pueden ser de red (`\device\mup\…`, `\\servidor\…`). Abrir o consultar una de ellas haría
+/// que el equipo se conectara a ese servidor y se autenticara con su cuenta (desde el servicio,
+/// la del equipo), y ReWALL no se conecta a nada. Con una ruta que no es de una unidad local,
+/// una implementación no la consulta y responde que no lo sabe (`ProbeError`).
 pub trait SystemProbe {
-    /// ¿Existe este archivo? Acepta rutas normales (`C:\…`).
+    /// ¿Existe este archivo o esta carpeta? Acepta rutas normales de unidades locales
+    /// (`C:\…`); con cualquier otra, `ProbeError` sin consultarla.
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError>;
+
+    /// Ruta normal de una ruta NT de WFP (`\device\harddiskvolume2\…` → `C:\…`), con sus
+    /// mayúsculas reales si el archivo existe (WFP la da en minúsculas). `None` si su volumen
+    /// no tiene letra de unidad o no es una ruta (`System`). Una ruta de red
+    /// (`\device\mup\servidor\recurso` → `\\servidor\recurso`) se traduce solo como texto, sin
+    /// abrirla. Receta en `SKILLS.md`, "Rutas NT a rutas normales".
+    fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError>;
 
     /// Estado del servicio con ese nombre corto (`mpssvc`, `BFE`…).
     fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError>;
@@ -93,6 +108,12 @@ mod tests {
     impl SystemProbe for Fake {
         fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
             Ok(path.ends_with("amwall.exe"))
+        }
+
+        fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(nt_path
+                .strip_prefix(r"\device\harddiskvolume2\")
+                .map(|rest| PathBuf::from(format!(r"C:\{rest}"))))
         }
 
         fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
@@ -132,6 +153,11 @@ mod tests {
             "no se pudo comprobar el servicio secreto: acceso denegado"
         );
         assert!(probe.uninstall_entries().unwrap().is_empty());
+        assert_eq!(
+            probe.nt_to_dos_path(r"\device\harddiskvolume2\x\y.exe"),
+            Ok(Some(PathBuf::from(r"C:\x\y.exe")))
+        );
+        assert_eq!(probe.nt_to_dos_path("System"), Ok(None));
     }
 
     #[test]

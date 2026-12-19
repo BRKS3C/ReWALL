@@ -1,6 +1,8 @@
 //! Tests de integración de ReWALL: combinan varios módulos sin tocar la WFP real (ver
 //! `tests/README.md`). Los prompts siguientes añaden aquí sus módulos.
 
+mod diag_amwall;
+mod golden;
 mod netsh_amwall;
 
 use rewall_model::{Guid, Key, layer, wellknown};

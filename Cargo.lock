@@ -39,6 +39,11 @@ version = "0.1.0"
 [[package]]
 name = "rewall-diag"
 version = "0.1.0"
+dependencies = [
+ "rewall-model",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rewall-model"
@@ -66,8 +71,10 @@ version = "0.1.0"
 name = "rewall-tests"
 version = "0.1.0"
 dependencies = [
+ "rewall-diag",
  "rewall-model",
  "rewall-netsh",
+ "serde_json",
 ]
 
 [[package]]

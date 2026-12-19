@@ -165,6 +165,26 @@ desinstalación) lo pide a través de un *trait* (`SystemProbe`), que en los tes
 | G. Filtro desaparecido | `filterId` sin resolver | Era dinámico o se borró | Volver a probar |
 | H. Capacidades (Store) | `CAPABILITY_DROP` | La app no declara acceso a la red | Nada |
 
+Cómo se decide en `rewall-diag` (prompt 07):
+
+- **Orden**: H (capacidades), G (filtro desaparecido), E (callout), F (ReWALL), A (Firewall de
+  Windows), D (dueño no instalado o probablemente no) y, si no, B o C según el peso de la
+  subcapa frente al de ReWALL. Si falta la subcapa en la foto, no se decide el caso.
+- **F** se reconoce solo por el proveedor que responde del filtro (el suyo o el de su
+  subcapa): un filtro con el proveedor de otro programa metido en la subcapa de ReWALL es
+  ajeno.
+- **A** se reconoce por las subcapas `MPSSVC_*` y la del proveedor IPsec del firewall, por los
+  proveedores `MPSSVC_*` o por `serviceName` `mpssvc` (claves sacadas del fixture).
+- **C** solo puede ser un **empate**: el peso de una subcapa es un `UINT16` y el de ReWALL es
+  `0xFFFF` (D4), así que nadie pesa más. El empate se dice como tal.
+- **Dueño, versión mínima** (el prompt 09 añade desinstalaciones y proveedores conocidos):
+  instalado si su servicio existe o si su programa sigue en su sitio; **no instalado** si
+  su servicio ya no existe, o si no declara servicio y ni su programa ni su carpeta existen;
+  **probablemente no** si solo falta el programa; si no hay pruebas, **no se sabe**, y
+  entonces no se ofrece borrar nada.
+- En el caso D, si ReWALL pesa más que la subcapa, se ofrece también un permiso duro como
+  alternativa a borrar.
+
 ### Salida
 
 - Una estructura (`Diagnosis`): programa, veredicto, filtro y subcapa que deciden, proveedor,
@@ -189,6 +209,13 @@ desinstalación) lo pide a través de un *trait* (`SystemProbe`), que en los tes
       1. Borrar las 472 reglas que dejó amwall, con copia previa (fase 4).
       2. Ver los detalles: rewall why java --details
   ```
+
+- El texto que da hoy `render_text` para CA1 está en
+  `tests/golden/wfp/2026-12-18-amwall/java-evento.txt`. Cambios frente al ejemplo, para que lo
+  entienda quien no sabe qué es WFP: explica qué es una subcapa y un bloqueo duro, añade la
+  conexión y una fila "ReWALL" (si una regla suya podría ganar) y deja dos espacios tras las
+  etiquetas. "Otros sí" llega con el paso 9 (prompt 08), la identidad del programa con el
+  prompt 10 y "Ver los detalles", con la CLI (prompt 13).
 
 ### Criterios de aceptación de la fase 1
 
@@ -352,6 +379,9 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-18 | **R39**: la interfaz tiene que verse lo más moderna posible (estilo Windows 11) | Petición del usuario: que no quede fea |
 | 2026-12-18 | **R40**: revisión de seguridad de cada cambio que la pida (`cargo audit` y revisión del diff), anotada en el informe de tests | Petición del usuario: que todo esté en orden |
 | 2026-12-18 | En el modelo, las claves de capas, subcapas, proveedores, campos y callouts son `Key`: un `Guid` o, si la fuente solo dio un nombre que no está en la tabla de `fwpmu.h`, ese nombre (`Key::Unknown`). Los nombres de la tabla se convierten en su GUID, así que la API y netsh dan la misma clave. Lo mismo con flags (`Flags::unknown`), acciones, comparaciones y valores (`Unknown`) | `netsh` escribe nombres en vez de GUID; leer un estado nunca debe fallar por un valor nuevo (en Windows 11 26300 ya aparece la flag `HAS_FILTER_ORIGIN`, que el SDK 26100 no trae) |
+| 2026-12-19 | Los GUID fijos de ReWALL y de los tests, y el peso `0xFFFF` de su subcapa, viven en `rewall_model::identity`, con un test que los compara con `CLAUDE.md` | Los necesitan el diagnóstico, `rewall-sys` y el servicio; un solo sitio evita copias que diverjan |
+| 2026-12-19 | `SystemProbe` gana `nt_to_dos_path` y **nunca toca la red**: con una ruta que no es de una unidad local responde que no lo sabe | El dueño se comprueba con rutas sacadas de filtros ajenos; abrir una ruta UNC desde el servicio entregaría la autenticación del equipo a otro servidor |
+| 2026-12-19 | `Diagnosis` es serializable y lleva los pasos 1–8 y 10 por separado (capa, filtro, subcapa, proveedor, fuerza, arbitraje, dueño con pruebas, caso, acciones y notas); se pinta con `render_text` y `render_json`. Reglas de los casos en "Casos y lo que ReWALL dice y ofrece" | Lo usan los tests (golden), la CLI y el servicio por el pipe |
 
 ## Fases
 
@@ -409,4 +439,9 @@ tests en verde y su informe en `tests/reports/`.
 - **Empate de pesos** con otro producto en `0xFFFF`: orden sin documentar; se detecta y se
   avisa.
 - **Callouts**: deciden drivers que ReWALL no ve por dentro; pueden vetar un permitir duro.
+- **Rutas de red en los datos de WFP y en los eventos**: un filtro ajeno o el `appId` de un
+  proceso pueden traer `\device\mup\…` (UNC). Si el servicio (LocalSystem) abriera esa ruta
+  para comprobarla, se autenticaría ante ese servidor con la cuenta del equipo (retransmisión
+  NTLM). Por eso `SystemProbe` nunca toca la red: con una ruta que no es de una unidad local
+  responde que no lo sabe. `LiveProbe` (prompts 09 y 10) lo cumple con su test.
 - **Malware con la cuenta del usuario** podría manejar la interfaz (D11).
