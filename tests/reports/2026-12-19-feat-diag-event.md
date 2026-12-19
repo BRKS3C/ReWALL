@@ -2,7 +2,8 @@
 
 - **Fecha**: 2026-12-19
 - **Rama**: `feat/diag-event`
-- **Commit probado**: `a3edefd`
+- **Commit probado**: `c9670fe` (era `a3edefd`: el SHA cambió al borrar el prompt 07 del
+  historial; el contenido probado es el mismo)
 - **Qué cambia**: implementa el diagnóstico de un evento de descarte en `rewall-diag`
   (prompt 07): `explain_event` (pasos 1–8 y 10 del plan), `Diagnosis` serializable,
   `render_text` en español y `render_json`. Casos `A`–`H`, dueño en versión mínima (servicio y

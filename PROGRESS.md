@@ -6,16 +6,55 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 06 terminado. `rewall-netsh` lee una copia de
-  `netsh wfp show state` (con o sin BOM, con la basura del final) y la convierte en un
-  `WfpSnapshot` completo: `read_state_file`, `parse_state` y `trim_document`. Lee el fixture
-  del caso amwall en 26 ms (release). Ya estaban `rewall-model` completo, el fixture
-  anonimizado (`tests/fixtures/wfp/2026-12-18-amwall/state.xml`, datos en
-  `tests/fixtures/README.md`) y `scripts/check.ps1`, ahora en verde con 82 tests. Quedan los
-  prompts 07–14.
+- **Último hito**: prompt 07 terminado. `rewall-diag` explica un evento de descarte
+  (`explain_event` → `Diagnosis`, con `render_text` en español y `render_json`), con los casos
+  `A`–`H` y el dueño en versión mínima. **CA1 pasa** con sus golden revisados
+  (`tests/golden/wfp/2026-12-18-amwall/java-evento.*`). Ya estaban `rewall-model`,
+  `rewall-netsh` (lee el fixture en 26 ms en release) y el fixture anonimizado del caso amwall.
+  `scripts/check.ps1` en verde con 109 tests. Quedan los prompts 08–14.
 - **Siguiente paso**: `prompts/08-simulador-arbitraje.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompt 07: diagnóstico de un evento de descarte (CA1)
+
+**Hecho**
+- `rewall-model`:
+  - `identity`: GUID fijos de ReWALL y de los tests y el peso `0xFFFF` de su subcapa (D4), con
+    un test que los compara con `CLAUDE.md`.
+  - `SystemProbe::nt_to_dos_path`. `file_exists` vale también para carpetas, y el trait dice
+    que **nunca toca la red**.
+- `rewall-diag`:
+  - `Diagnosis` serializable: programa (ruta NT, ruta normal y ejecutable), veredicto,
+    conexión, capa, filtro, subcapa, proveedor (y si salió de la subcapa), fuerza, arbitraje
+    (subcapas más pesadas en la capa, la de Windows más alta y ReWALL arriba, empatado o
+    debajo), dueño (`OwnerStatus` con su estado y las pruebas), caso, acciones y notas.
+  - `explain_event`: pasos 1–8 y 10. Firewall de Windows reconocido por las claves `MPSSVC_*`
+    del fixture. Casos B y C frente a `0xFFFF`, con el empate dicho como tal (C solo puede ser
+    un empate: el peso es un `UINT16`). Reglas en `PLANS.md`, "Casos y lo que ReWALL dice y
+    ofrece".
+  - Dueño mínimo: servicio del proveedor y, para programas de terceros, hasta 8 rutas
+    `ALE_APP_ID` de sus filtros cuyo ejecutable o carpeta se llaman como el proveedor.
+  - `render_text`, revisado a mano para quien no sabe qué es WFP, y `render_json`.
+- Tests: 23 unitarios en `rewall-diag` (uno por caso `A`–`H`, el dueño, la salida y una
+  regresión), CA1 de integración (comprueba cada dato y después los golden) y dos casos reales
+  del Firewall de Windows del fixture: "Query User" (A) y el callout "Port scan" (E).
+- Golden regenerables con `REWALL_UPDATE_GOLDEN=1` (`tests/README.md`, `SKILLS.md`).
+- `cargo audit` sin avisos. `/security-review`: ningún hallazgo con confianza ≥ 8. Aplicados
+  dos avisos: un filtro ajeno en la subcapa de ReWALL ya no se trata como propio (test de
+  regresión) y el ancho del texto usa `saturating_sub`. El tercero queda para los prompts 09
+  y 10: una sonda real que abriera rutas de red entregaría la autenticación del equipo. Está
+  escrito en el trait, en los prompts y en `PLANS.md`, "Riesgos".
+- Incidente al fusionar: `git merge -F -` no lee de la entrada estándar, y como los comandos
+  iban encadenados se borró la rama local y la remota antes de fusionar. Se recuperaron del
+  mismo commit (`git branch` + `git push`) y se fusionó con el mensaje en un archivo. Sin
+  pérdidas.
+- Rama `feat/diag-event` fusionada en `main` y borrada. Prompt 07 borrado (regla 6).
+
+**Tests**: `scripts/check.ps1` en verde (109 tests) en la rama; `main` quedó con el mismo
+árbol. Informe en `tests/reports/2026-12-19-feat-diag-event.md`.
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-19 — Prompt 06: `rewall-netsh`, lector de `netsh wfp show state`
 

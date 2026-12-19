@@ -527,6 +527,22 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     con `main` salen con los mismos SHA nuevos, porque `filter-branch` es determinista.
 - **Comprobado**: 2026-12-18 (prompt 01 de ReWALL; otras ramas, prompt 03).
 
+### Fusionar una rama con un mensaje largo, sin borrarla antes de tiempo
+- **Cuándo**: al fusionar una rama de trabajo en `main` (`--no-ff`, con el mensaje
+  `tipo(ámbito): fusionar <rama> (prompt NN)`).
+- **Cómo** (Git Bash): escribir el mensaje en un archivo del scratchpad y
+  `git merge --no-ff -q -F "$S/merge-msg.txt" <rama>`. Borrar la rama solo después, y solo si
+  está fusionada:
+  `git branch --merged main | grep -q <rama> && git branch -d <rama> && git push origin --delete <rama>`.
+- **Ojo**:
+  - `git commit -F -` lee el mensaje de la entrada estándar (sirve con un *heredoc*), pero
+    `git merge -F -` **no**: falla con "could not read file '-'" y no fusiona.
+  - Los pasos que dependen de la fusión van encadenados con `&&`, nunca en líneas sueltas: el
+    2026-12-19 la fusión falló y las líneas siguientes borraron la rama local y la remota.
+  - Si pasa, los commits siguen en git: `git branch <rama> <sha>` y `git push -u origin <rama>`
+    la recuperan tal cual (el SHA sale en "Deleted branch <rama> (was <sha>)").
+- **Comprobado**: 2026-12-19 (prompt 07).
+
 ## Rust
 
 ### Toolchain de este PC
