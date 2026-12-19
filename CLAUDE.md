@@ -138,6 +138,26 @@ se hace**, no solo al final de la sesión.
 6. Para arreglar un bug, primero se escribe un test que lo reproduzca y después el arreglo.
 7. Los cambios **solo de documentación** (sin código ni configuración de compilación) pueden
    ir directos a `main`, porque no hay nada que testear.
+8. **Se adapta el programa a los tests, no los tests al programa** (ver abajo).
+
+### Se adapta el programa a los tests, no los tests al programa
+
+Decisión del usuario (2026-12-19): para que los tests y las pruebas de seguridad sean
+**efectivos y reales**, el programa se adapta a ellos, y nunca al revés.
+
+- Un test describe lo que el programa **debe** hacer, sacado de la especificación
+  (`prompts/especificacion.md`, `PLANS.md`, los principios de "Seguridad" y el caso real del
+  2026-12-18), y no de lo que el código hace en ese momento. Se escribe antes que el código o
+  sin mirarlo para decidir qué esperar.
+- Si un test o una prueba de seguridad falla, **se arregla el programa**. No se cambia lo que
+  el test espera, no se rebaja su exigencia (comparaciones más laxas, casos quitados, límites
+  más altos, tolerancias nuevas) y no se reescribe para que coincida con la salida actual.
+- Lo mismo con los datos de prueba: los fixtures reales (como el del caso amwall) y los
+  golden no se retocan para que el programa los entienda o los acierte. Es el programa el que
+  tiene que leer bien el dato real y dar la salida correcta.
+- Si Claude cree que el que está mal es el test (porque espera algo que no es lo correcto), lo
+  explica al usuario con el motivo y solo lo cambia con su aprobación explícita (punto 5). El
+  cambio y su motivo se anotan en el informe de `tests/reports/`.
 
 ## Seguridad: no dejar sin red, no dejar basura, no abrir agujeros
 
@@ -201,6 +221,9 @@ seguridad" de la plantilla).
   - Secretos o datos personales que pudieran acabar en el repositorio.
 - **Si se encuentra algo**, es un bug: test que lo reproduzca, arreglo y nueva revisión. No se
   fusiona hasta que esté resuelto, salvo que el usuario lo acepte de forma explícita.
+- **El arreglo va en el programa**, nunca en la prueba: no se suaviza el test que reproduce
+  el fallo, ni se quita un punto de esta lista, ni se rebaja un hallazgo para darlo por
+  resuelto (ver "Se adapta el programa a los tests, no los tests al programa").
 
 ## Convenciones
 

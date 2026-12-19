@@ -26,6 +26,10 @@ Copia este archivo como `tests/reports/AAAA-MM-DD-<rama>.md` y rellénalo antes 
 
 - `nombre_del_test`: qué comprueba.
 
+Se adapta el programa a los tests, no los tests al programa (`CLAUDE.md`, "Regla de oro"). Si
+se cambió lo que espera un test existente, o un fixture o un golden: cuál, por qué estaba mal
+y cuándo lo aprobó el usuario. Si no, "ningún test existente se ha cambiado".
+
 ## Seguridad
 
 - ¿Crea, borra o desactiva objetos WFP? Si es así, ¿solo los de ReWALL, con sus GUID fijos?

@@ -4,6 +4,19 @@ Toda función nueva o modificación se testea aquí **antes** de fusionarse con 
 aplicación oficial. La política completa está en `CLAUDE.md`, en "Regla de oro"; los
 principios de seguridad que estos tests deben respetar, en "Seguridad".
 
+**Se adapta el programa a los tests, no los tests al programa** (decisión del usuario,
+2026-12-19), para que los tests y las pruebas de seguridad sean efectivos y reales:
+
+- Lo que espera cada test sale de la especificación y de los principios de seguridad, no de
+  lo que el código hace en ese momento.
+- Si un test falla, se arregla el programa. No se cambia lo que espera ni se rebaja su
+  exigencia para que pase.
+- Los fixtures reales y los golden no se retocan para que el programa los acierte.
+- Un test que se crea erróneo solo se cambia con la aprobación explícita del usuario, y el
+  motivo se anota en el informe de `reports/`.
+
+Detalle en `CLAUDE.md`, "Se adapta el programa a los tests, no los tests al programa".
+
 ## Estructura
 
 | Carpeta | Qué contiene | Cómo se ejecuta |
