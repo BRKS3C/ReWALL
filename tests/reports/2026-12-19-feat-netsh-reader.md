@@ -2,7 +2,8 @@
 
 - **Fecha**: 2026-12-19
 - **Rama**: `feat/netsh-reader`
-- **Commit probado**: `063ec73`
+- **Commit probado**: `64985aa` (era `063ec73`: el SHA cambió al borrar el prompt 06 del
+  historial; el contenido probado es el mismo)
 - **Qué cambia**: implementa `rewall-netsh` (prompt 06): lee una copia de
   `netsh wfp show state` (UTF-8 con o sin BOM, con la basura del final) y la convierte en un
   `WfpSnapshot` del modelo, con proveedores, subcapas, capas y filtros completos. Añade
@@ -126,7 +127,7 @@ fluye el XML hasta el modelo. Se descarta todo lo que no llega a confianza 8 de 
 - **Datos personales en los mensajes de error**: los valores solo salen en errores de campos
   numéricos, recortados a 64 caracteres; los de las condiciones (rutas, SID) nunca acaban en
   un error. **Mejora aplicada**: el contexto de subcapas y capas y los nombres de raíz de
-  `WrongRoot` y `UnclosedRoot` no se recortaban; ahora sí (commit `063ec73`, con test).
+  `WrongRoot` y `UnclosedRoot` no se recortaban; ahora sí (commit `64985aa`, con test).
 - **Mejora aplicada**: el comentario del ejemplo `read_state` decía que nunca escribe rutas,
   pero un error puede citar la ruta pasada o una clave: corregido.
 - **Para las fases siguientes** (anotado en `SKILLS.md`): una copia de netsh se puede

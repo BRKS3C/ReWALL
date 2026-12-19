@@ -6,16 +6,58 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 05 terminado. El caso real ya está en el repositorio, anonimizado:
-  `tests/fixtures/wfp/2026-12-18-amwall/state.xml`, con sus datos (GUID, `filterId`,
-  recuentos y pesos) en `tests/fixtures/README.md`. Lo generan y comprueban dos scripts de
-  `tests/fixtures/tools/`. Hay workspace de Cargo con `rewall-model` completo, los demás
-  crates vacíos y `scripts/check.ps1` en verde (37 tests). Nueva regla: se adapta el programa
-  a los tests, no los tests al programa (`CLAUDE.md`, "Regla de oro"; también en ProDOCS).
-  Quedan los prompts 06–14.
-- **Siguiente paso**: `prompts/06-lector-netsh.md`.
+- **Último hito**: prompt 06 terminado. `rewall-netsh` lee una copia de
+  `netsh wfp show state` (con o sin BOM, con la basura del final) y la convierte en un
+  `WfpSnapshot` completo: `read_state_file`, `parse_state` y `trim_document`. Lee el fixture
+  del caso amwall en 26 ms (release). Ya estaban `rewall-model` completo, el fixture
+  anonimizado (`tests/fixtures/wfp/2026-12-18-amwall/state.xml`, datos en
+  `tests/fixtures/README.md`) y `scripts/check.ps1`, ahora en verde con 82 tests. Quedan los
+  prompts 07–14.
+- **Siguiente paso**: `prompts/07-diagnostico-evento.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompt 06: `rewall-netsh`, lector de `netsh wfp show state`
+
+**Hecho**
+- `crates/rewall-netsh` con `roxmltree` 0.21.3 (sin DTD):
+  - `trim_document`: quita la BOM y la basura tras la raíz (`<firewallState>`), sobre los
+    bytes y antes de validar el UTF-8; rechaza DTD y UTF-16.
+  - `read_state_file` / `parse_state`: proveedores, subcapas, capas (con `layerId`) y
+    filtros con flags, pesos, acción (con la clave del callout, que netsh escribe en
+    `<filterType>`) y condiciones de todos los tipos (IPv4 escritas con puntos en los
+    `FWP_UINT32`, IPv6 en los `BYTE_ARRAY16`, *blobs* en hexadecimal, máscaras, rangos, SID,
+    SDDL…).
+  - Lo desconocido se guarda como desconocido (claves, flags, acciones, comparaciones y valores
+    de condición), y los bits sin nombre (`00000020`) van a `Flags::bits`. Lo imprescindible
+    que falta o no es un número da un `NetshError` con el elemento y la línea.
+  - Límite de 256 MiB (`MAX_STATE_BYTES`); sin `unwrap` ni `unsafe` fuera de los tests.
+- Ejemplo `cargo run -p rewall-netsh --release --example read_state -- <state.xml>`: tiempos y
+  recuentos. Fixture (2,9 MB, 1094 filtros): **26 ms en release** (21 son de `roxmltree`) y
+  **217 ms en debug**. La copia original sin anonimizar da los mismos recuentos.
+- Tests: 35 unitarios con XML pequeños y 10 de integración sobre el fixture (recuentos, los 472
+  filtros de amwall por capa, el catch-all 90255, pesos de subcapa, proveedor sin
+  `serviceName`, `effective_provider`, capas `*_DISCARD`, "Allow curl.exe" con su ruta NT y
+  ningún valor de condición sin entender).
+- Datos que no cuadraban, investigados y corregidos donde tocaba:
+  - El prompt decía que los 16 filtros de amwall fuera de las capas ALE eran los de arranque:
+    hay 16 de cada, pero 12 de arranque están en esas capas y 4 en `ALE_AUTH_RECV_ACCEPT`.
+    `SKILLS.md` lo dejaba ambiguo; corregido.
+  - Ningún filtro del caso amwall estaba sin `providerKey` (ni en `show state` ni en
+    `show filters`). Corregidos dos comentarios de `rewall-model` y anotado en
+    `prompts/especificacion.md` y `SKILLS.md`; el caso sigue en R05 y en los tests unitarios.
+- `SKILLS.md`: receta "Leer una copia de `netsh wfp show state`" (formato de netsh, trampas,
+  rendimiento y que una copia se puede falsificar).
+- `cargo audit`: 0 vulnerabilidades y 0 avisos (20 paquetes). Revisión de seguridad
+  (`/security-review` y *fuzzing* desechable de 400 000 mutaciones): sin hallazgos ni pánicos;
+  se aplicaron dos mejoras menores (recortar claves y nombres de raíz en los errores, con test,
+  y el comentario del ejemplo).
+- Rama `feat/netsh-reader` fusionada en `main` y borrada. Prompt 06 borrado (regla 6).
+
+**Tests**: `scripts/check.ps1` en verde (82 tests) en la rama y después de fusionar. Informe
+en `tests/reports/2026-12-19-feat-netsh-reader.md`, con las medidas de tiempo.
+
+**Siguiente paso**: ver "Estado actual".
 
 ### 2026-12-19 — Prompt 05: fixture del caso amwall, anonimizado
 
