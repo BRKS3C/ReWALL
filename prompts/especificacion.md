@@ -46,7 +46,10 @@ confirmar en una ventana, así que en modo silencioso no hace nada.
 **Diagnóstico manual.**
 - `netsh wfp show netevents` da, para cada conexión descartada, el `filterId` y el `appId`.
 - Se cruza con `netsh wfp show filters` y `netsh wfp show state`.
-- Hubo filtros **sin `providerKey`** pero dentro de la subcapa de amwall.
+- Hubo filtros **sin `providerKey`** pero dentro de la subcapa de amwall. *(Nota del
+  2026-12-19: las copias de `show state` y `show filters` de ese día no lo confirman: los 472
+  filtros de amwall llevan su `providerKey`. El caso sigue en el requisito R05 por si aparece
+  en otro equipo.)*
 - Hubo filtros en las capas `*_DISCARD`, que solo aparecen en `show state`.
 
 **Arreglo manual.** Borrar por clave con `FwpmFilterDeleteByKey0` y después la subcapa y el

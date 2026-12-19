@@ -34,7 +34,10 @@ Es lo que ReWALL debe automatizar.
   - Los XML de `netsh wfp` traen basura después del cierre de la raíz: hay que recortarlos
     antes de analizarlos.
   - Puede haber filtros **sin `providerKey`** pero dentro de la subcapa de un cortafuegos;
-    hay que buscar también por `subLayerKey`.
+    hay que buscar también por `subLayerKey`. ⚠️ En el caso amwall no pasó: en las dos copias
+    del 2026-12-18 (`show state` y `show filters`) todos sus filtros, y todos los demás, llevan
+    `providerKey` (comprobado el 2026-12-19). ReWALL lo resuelve igual con
+    `WfpSnapshot::effective_provider`.
   - `show filters` tiene `verbose=off` por defecto y **oculta** los filtros que cree que no
     afectan a la conectividad. En la copia del caso amwall faltaban 6 de sus 472 filtros: los
     `default-catch-all` de entrada (`ALE_AUTH_RECV_ACCEPT` v4 y v6) y 4 con callout, dos de
@@ -289,8 +292,11 @@ Comprobado con la copia `%LOCALAPPDATA%\wfp-backup-2026-12-18` (`state.xml` y `f
    "Allow <programa>.exe", todos de rango 9, más que el catch-all (rango 8). Para `java.exe` no
    había ninguno. (Los de rango 13 son los bloqueos anti-telemetría `spy_<ip>`; comprobado en
    el fixture `tests/fixtures/wfp/2026-12-18-amwall/state.xml` el 2026-12-19.)
-6. **Totales**: 472 filtros de amwall, todos con `providerKey` y 16 de ellos de arranque: 245
-   en `ALE_AUTH_CONNECT_V4`, 75 en la V6 y 68 en cada `ALE_AUTH_RECV_ACCEPT`. `show filters`
+6. **Totales**: 472 filtros de amwall, todos con `providerKey`: 245 en `ALE_AUTH_CONNECT_V4`,
+   75 en la V6, 68 en cada `ALE_AUTH_RECV_ACCEPT` y 16 en otras capas (`IPFORWARD`,
+   `*_ICMP_ERROR` e `INBOUND_TRANSPORT_*_DISCARD`). Hay también 16 de arranque (`BOOTTIME`),
+   pero **no son esos 16**: 12 están en las otras capas y 4 en `ALE_AUTH_RECV_ACCEPT`
+   (comprobado con `rewall-netsh` el 2026-12-19; el prompt 06 los confundía). `show filters`
    solo trajo 466 (ver "Averiguar qué filtro bloquea un programa").
 
 **Conclusión**: evento (`filterId`, capa y `appId`), filtro, subcapa (con su peso) y proveedor
@@ -314,6 +320,54 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     conexiones abiertas) no sirven para el diagnóstico: se quitan.
   - Ejecutarlo como el usuario de la copia, no como SYSTEM (el script lo comprueba).
 - **Comprobado**: 2026-12-19, fixture `tests/fixtures/wfp/2026-12-18-amwall/state.xml`.
+
+### Leer una copia de `netsh wfp show state`
+- **Cuándo**: para analizar un estado de WFP sin administrador (R07), en los tests y en la CLI.
+- **Cómo**: `rewall_netsh::read_state_file(ruta)` (o `parse_state(&bytes)`) da un
+  `WfpSnapshot`. Para medir o probar una copia:
+  `cargo run -p rewall-netsh --release --example read_state -- <state.xml> [veces]` (solo
+  escribe recuentos y tiempos, así que vale para copias sin anonimizar).
+- **Formato de netsh** (visto en el fixture del caso amwall):
+  - Raíz `<wfpstate>` con `timeStamp`, `layers`, `providers`, `providerContexts`, `subLayers`
+    y, en la copia completa, `sessions`, `aleConnectedEndpoints`… Las listas son
+    `<x numItems="N"><item>…</item></x>`, o `<x/>` si están vacías.
+  - Los filtros van **dentro de su capa**: `layers/item/{layer, callouts, filters}`. La capa
+    lleva `layerKey`, `displayData` y `layerId` (el número que trae un evento: 48 es
+    `ALE_AUTH_CONNECT_V4`).
+  - Claves: el nombre de `fwpmu.h` si netsh lo conoce (`FWPM_SUBLAYER_MPSSVC_WF`) o el GUID
+    entre llaves. Un `<providerKey/>` o `<serviceName/>` vacío significa "no tiene".
+  - Flags como nombres (`<item>FWPM_FILTER_FLAG_PERSISTENT</item>`). Los que no conoce el SDK
+    salen por su nombre (`FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`, 186 filtros), y los bits que
+    netsh no sabe nombrar, en hexadecimal de 8 cifras (`00000020`, visto en callouts).
+  - Pesos: `<weight>` con `<type>` (`FWP_EMPTY`, `FWP_UINT8` o `FWP_UINT64`) y el valor en
+    un elemento con el nombre del tipo (`<uint8>8</uint8>`); `<effectiveWeight>` siempre
+    `FWP_UINT64`, en decimal. El peso de una subcapa, en cambio, es un número suelto.
+  - Acción: `<action><type>FWP_ACTION_BLOCK</type><filterType/></action>`. En las de callout,
+    la clave del callout va en **`<filterType>`** (comparten unión en `FWPM_ACTION0`).
+  - Valores de condición (`<conditionValue>`): `FWP_UINT32` de una dirección IPv4 sale como
+    `192.168.1.0`; `FWP_BYTE_ARRAY16_TYPE`, como IPv6 (`ff02::1:3`); el *blob* trae
+    `<data>` en hexadecimal y `<asString>`; `FWP_V4_ADDR_MASK` trae `addr` y `mask`;
+    `FWP_V6_ADDR_MASK`, `addr` y `prefixLength`; los rangos, `valueLow` y `valueHigh` con su
+    propio `<type>`; el SID va en `<sid>` y el descriptor, como SDDL, en `<sd>`.
+- **Ojo**:
+  - La basura tras la raíz es otro elemento, `<firewallState>…</firewallState>`. Se recorta
+    sobre los bytes y por el **último** `</wfpstate>`, antes de validar el UTF-8.
+  - `TextPos` de `roxmltree` (la línea de un nodo) recorre el texto desde el principio:
+    calcularla solo al construir un error, nunca por cada filtro.
+  - Rechazar DTD (`allow_dtd: false`, y el recorte también las rechaza) y archivos de más de
+    256 MiB (`MAX_STATE_BYTES`).
+  - Los `ConditionValue::Unknown` en una copia real indican un formato que el lector no
+    entiende: el test de integración comprueba que el fixture no tiene ninguno.
+  - **Una copia se puede falsificar** (por ejemplo, poner el GUID del proveedor de ReWALL en
+    filtros ajenos). Sirve para diagnosticar, nunca para decidir qué es de ReWALL ni para
+    borrar o desactivar nada: eso se decide releyendo la WFP real con la API (revisión de
+    seguridad del prompt 06).
+  - El modelo lleva rutas de usuario y SID (`Blob`, `Sid`, `Unknown.raw`): lo que se registre
+    o se guarde a partir de él sigue la regla de anonimizar.
+- **Rendimiento** (fixture de 2,9 MB, 1094 filtros, Ryzen 5 5600): release 25 ms (21 ms son
+  de `roxmltree`), debug 215 ms.
+- **Comprobado**: 2026-12-19 (prompt 06) con el fixture y con la copia original sin
+  anonimizar (BOM, basura y secciones extra): mismos recuentos.
 
 ### Prueba de concepto `wfp-read` (rama `proto/wfp-read`)
 - **Cómo**: ver `prototypes/wfp-read/README.md`. Rust con el crate `windows` 0.101. Todo el

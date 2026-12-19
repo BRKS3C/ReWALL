@@ -124,8 +124,9 @@ impl WfpSnapshot {
             .and_then(|&i| self.parts.layers.get(i))
     }
 
-    /// Proveedor que responde de un filtro: su `providerKey` o, si no tiene, el de su subcapa.
-    /// Es el caso amwall: sus filtros no tenían proveedor, pero su subcapa sí.
+    /// Proveedor que responde de un filtro: su `providerKey` o, si no tiene, el de su subcapa
+    /// (un filtro sin proveedor dentro de la subcapa de otro cortafuegos, requisito R05). En
+    /// las copias del caso amwall todos sus filtros llevaban `providerKey`.
     pub fn effective_provider<'a>(&'a self, filter: &'a Filter) -> Option<&'a Key> {
         filter.provider_key.as_ref().or_else(|| {
             self.sublayer(&filter.sublayer_key)

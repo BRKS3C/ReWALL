@@ -1,6 +1,8 @@
 //! Tests de integración de ReWALL: combinan varios módulos sin tocar la WFP real (ver
 //! `tests/README.md`). Los prompts siguientes añaden aquí sus módulos.
 
+mod netsh_amwall;
+
 use rewall_model::{Guid, Key, layer, wellknown};
 
 /// GUID del proveedor de ReWALL (`CLAUDE.md`, "Seguridad"). No cambia nunca.

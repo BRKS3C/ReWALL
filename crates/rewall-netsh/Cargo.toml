@@ -8,3 +8,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rewall-model.workspace = true
+roxmltree.workspace = true
+thiserror.workspace = true

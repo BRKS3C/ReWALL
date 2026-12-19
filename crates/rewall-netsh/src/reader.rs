@@ -1,0 +1,290 @@
+//! Del árbol XML de `netsh wfp show state` al modelo.
+//!
+//! ```text
+//! <wfpstate>
+//!   <timeStamp/>                 (no se usa)
+//!   <layers><item>
+//!       <layer>  layerKey, displayData, flags, field, defaultSubLayerKey, layerId
+//!       <callouts>                (no se usan)
+//!       <filters><item>  filterKey, displayData, flags, providerKey, providerData,
+//!                        layerKey, subLayerKey, weight, filterCondition, action,
+//!                        rawContext | providerContextKey, reserved, filterId,
+//!                        effectiveWeight
+//!   <providers><item>  providerKey, displayData, flags, providerData, serviceName
+//!   <providerContexts>            (no se usan)
+//!   <subLayers><item>  subLayerKey, displayData, flags, providerKey, providerData, weight
+//!   …                             (sessions, aleConnectedEndpoints…: no se usan)
+//! ```
+
+use rewall_model::flags::{FILTER_FLAGS, FlagTable, PROVIDER_FLAGS, SUBLAYER_FLAGS};
+use rewall_model::{
+    ActionType, Condition, Filter, FilterAction, Flags, Key, LayerInfo, MatchType, Provider,
+    RequestedWeight, SnapshotParts, SubLayer, WfpSnapshot,
+};
+use roxmltree::{Document, Node, ParsingOptions};
+
+use crate::NetshError;
+use crate::error::shorten;
+use crate::node::{
+    Ctx, child, data_text, elements, invalid, items, line, optional_text, parse_uint,
+    parse_uint_as, required, required_text, text,
+};
+use crate::value::read_value;
+
+/// Nombre de la raíz de `netsh wfp show state`.
+const ROOT: &str = "wfpstate";
+
+pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
+    let options = ParsingOptions {
+        allow_dtd: false,
+        ..ParsingOptions::default()
+    };
+    let doc = Document::parse_with_options(xml, options)?;
+    let root = doc.root_element();
+    let found = root.tag_name().name();
+    if found != ROOT {
+        return Err(NetshError::WrongRoot {
+            found: shorten(found),
+        });
+    }
+
+    let mut parts = SnapshotParts::default();
+    for section in elements(root) {
+        match section.tag_name().name() {
+            "providers" => {
+                for item in items(section) {
+                    parts.providers.push(read_provider(item)?);
+                }
+            }
+            "subLayers" => {
+                for item in items(section) {
+                    parts.sublayers.push(read_sublayer(item)?);
+                }
+            }
+            "layers" => {
+                for item in items(section) {
+                    read_layer_item(item, &mut parts)?;
+                }
+            }
+            // timeStamp, providerContexts, sessions, aleConnectedEndpoints…
+            _ => {}
+        }
+    }
+    Ok(WfpSnapshot::new(parts))
+}
+
+fn read_provider(item: Node<'_, '_>) -> Result<Provider, NetshError> {
+    let ctx = || format!("proveedor (línea {})", line(item));
+    let key = Key::parse(required_text(item, "providerKey", &ctx)?);
+    let (name, description) = display_data(item);
+    Ok(Provider {
+        key,
+        name,
+        description,
+        flags: read_flags(item, &PROVIDER_FLAGS),
+        service_name: optional_text(item, "serviceName").map(str::to_owned),
+    })
+}
+
+fn read_sublayer(item: Node<'_, '_>) -> Result<SubLayer, NetshError> {
+    let key_text = required_text(item, "subLayerKey", &|| {
+        format!("subcapa (línea {})", line(item))
+    })?;
+    let ctx = || format!("subcapa {} (línea {})", shorten(key_text), line(item));
+    let weight_text = required_text(item, "weight", &ctx)?;
+    let weight = parse_uint_as(weight_text)
+        .ok_or_else(|| invalid(&ctx, "weight", weight_text, "no es un número de 16 bits"))?;
+    let (name, description) = display_data(item);
+    Ok(SubLayer {
+        key: Key::parse(key_text),
+        name,
+        description,
+        flags: read_flags(item, &SUBLAYER_FLAGS),
+        provider_key: optional_text(item, "providerKey").map(Key::parse),
+        weight,
+    })
+}
+
+/// Un `<item>` de `<layers>`: la capa y sus filtros.
+fn read_layer_item(item: Node<'_, '_>, parts: &mut SnapshotParts) -> Result<(), NetshError> {
+    let layer = required(item, "layer", &|| format!("capa (línea {})", line(item)))?;
+    let key_text = required_text(layer, "layerKey", &|| {
+        format!("capa (línea {})", line(layer))
+    })?;
+    let ctx = || format!("capa {} (línea {})", shorten(key_text), line(layer));
+    let id_text = required_text(layer, "layerId", &ctx)?;
+    let layer_id = parse_uint_as(id_text)
+        .ok_or_else(|| invalid(&ctx, "layerId", id_text, "no es un número de 16 bits"))?;
+    let key = Key::parse(key_text);
+    let (name, _) = display_data(layer);
+    parts.layers.push(LayerInfo {
+        key: key.clone(),
+        layer_id,
+        name,
+    });
+
+    if let Some(filters) = child(item, "filters") {
+        for filter in items(filters) {
+            parts.filters.push(read_filter(filter, &key)?);
+        }
+    }
+    Ok(())
+}
+
+/// Un filtro. `layer_key` es la capa en la que aparece, por si el filtro no trae la suya.
+fn read_filter(item: Node<'_, '_>, layer_key: &Key) -> Result<Filter, NetshError> {
+    let no_id = || format!("filtro (línea {})", line(item));
+    let id_text = required_text(item, "filterId", &no_id)?;
+    let filter_id = parse_uint(id_text)
+        .ok_or_else(|| invalid(&no_id, "filterId", id_text, "no es un número de 64 bits"))?;
+    let ctx = || format!("filtro {filter_id} (línea {})", line(item));
+    let ctx: Ctx<'_> = &ctx;
+
+    let key = Key::parse(required_text(item, "filterKey", ctx)?);
+    let (name, description) = display_data(item);
+    let layer_key = optional_text(item, "layerKey").map_or_else(|| layer_key.clone(), Key::parse);
+    let sublayer_key = Key::parse(required_text(item, "subLayerKey", ctx)?);
+    let weight = read_weight(required(item, "weight", ctx)?, ctx)?;
+    let effective_weight = read_effective_weight(required(item, "effectiveWeight", ctx)?, ctx)?;
+    let action = read_action(required(item, "action", ctx)?, ctx)?;
+    let conditions = match child(item, "filterCondition") {
+        Some(list) => items(list)
+            .map(|c| read_condition(c, ctx))
+            .collect::<Result<Vec<_>, _>>()?,
+        None => Vec::new(),
+    };
+
+    Ok(Filter {
+        filter_id,
+        key,
+        name,
+        description,
+        flags: read_flags(item, &FILTER_FLAGS),
+        provider_key: optional_text(item, "providerKey").map(Key::parse),
+        layer_key,
+        sublayer_key,
+        weight,
+        effective_weight,
+        action,
+        conditions,
+    })
+}
+
+/// `<weight>`: `FWP_EMPTY` (lo calcula BFE), `FWP_UINT8` (rango) o `FWP_UINT64` (exacto).
+fn read_weight(weight: Node<'_, '_>, ctx: Ctx<'_>) -> Result<RequestedWeight, NetshError> {
+    let data_type = required_text(weight, "type", ctx)?;
+    let raw = data_text(weight);
+    Ok(match data_type {
+        "FWP_EMPTY" => RequestedWeight::Auto,
+        "FWP_UINT8" => RequestedWeight::Range(
+            parse_uint_as(raw)
+                .ok_or_else(|| invalid(ctx, "weight", raw, "no es un número de 8 bits"))?,
+        ),
+        "FWP_UINT64" => RequestedWeight::Exact(
+            parse_uint(raw)
+                .ok_or_else(|| invalid(ctx, "weight", raw, "no es un número de 64 bits"))?,
+        ),
+        other if raw.is_empty() => RequestedWeight::Unknown(other.to_owned()),
+        other => RequestedWeight::Unknown(format!("{other} {raw}")),
+    })
+}
+
+/// `<effectiveWeight>`: un `FWP_UINT64` que netsh escribe en decimal.
+fn read_effective_weight(node: Node<'_, '_>, ctx: Ctx<'_>) -> Result<u64, NetshError> {
+    let raw = data_text(node);
+    parse_uint(raw)
+        .ok_or_else(|| invalid(ctx, "effectiveWeight", raw, "no es un número de 64 bits"))
+}
+
+/// `<action>`: el tipo y, en las de callout, la clave del callout, que netsh escribe en
+/// `<filterType>` (el campo comparte la unión con `calloutKey` en `FWPM_ACTION0`).
+fn read_action(action: Node<'_, '_>, ctx: Ctx<'_>) -> Result<FilterAction, NetshError> {
+    let action_type = ActionType::from_name(required_text(action, "type", ctx)?);
+    let callout = optional_text(action, "calloutKey").or_else(|| {
+        action_type
+            .is_callout()
+            .then(|| optional_text(action, "filterType"))
+            .flatten()
+    });
+    Ok(FilterAction {
+        action_type,
+        callout_key: callout.map(Key::parse),
+    })
+}
+
+fn read_condition(item: Node<'_, '_>, filter_ctx: Ctx<'_>) -> Result<Condition, NetshError> {
+    let ctx = || format!("{}, condición de la línea {}", filter_ctx(), line(item));
+    let field = Key::parse(required_text(item, "fieldKey", &ctx)?);
+    let match_type = MatchType::from_name(required_text(item, "matchType", &ctx)?);
+    let value = read_value(required(item, "conditionValue", &ctx)?, &ctx)?;
+    Ok(Condition {
+        field,
+        match_type,
+        value,
+    })
+}
+
+/// Nombre y descripción de `<displayData>`; vacíos si faltan.
+fn display_data(item: Node<'_, '_>) -> (String, String) {
+    let data = child(item, "displayData");
+    let get = |name| {
+        data.and_then(|d| child(d, name))
+            .map_or("", text)
+            .to_owned()
+    };
+    (get("name"), get("description"))
+}
+
+/// `<flags numItems="2"><item>FWPM_FILTER_FLAG_PERSISTENT</item>…</flags>` o `<flags/>`.
+///
+/// Los nombres que no están en la tabla se guardan en `Flags::unknown`. Los bits que netsh
+/// no sabe nombrar los escribe en hexadecimal con 8 cifras (`00000020`): van a `Flags::bits`.
+fn read_flags(node: Node<'_, '_>, table: &FlagTable) -> Flags {
+    let Some(list) = child(node, "flags") else {
+        return Flags::default();
+    };
+    let mut numeric = 0;
+    let mut names = Vec::new();
+    for name in items(list).map(text).filter(|t| !t.is_empty()) {
+        match hex_bits(name) {
+            Some(bits) => numeric |= bits,
+            None => names.push(name),
+        }
+    }
+    let mut flags = Flags::from_names(names, table);
+    flags.bits |= numeric;
+    flags
+}
+
+/// `00000020` (8 cifras) o `0x20`: bits sin nombre.
+fn hex_bits(name: &str) -> Option<u32> {
+    let (digits, prefixed) = match name.strip_prefix("0x").or_else(|| name.strip_prefix("0X")) {
+        Some(digits) => (digits, true),
+        None => (name, false),
+    };
+    let len_ok = if prefixed {
+        (1..=8).contains(&digits.len())
+    } else {
+        digits.len() == 8
+    };
+    if len_ok && digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        u32::from_str_radix(digits, 16).ok()
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_flag_names() {
+        assert_eq!(hex_bits("00000020"), Some(0x20));
+        assert_eq!(hex_bits("0x4000"), Some(0x4000));
+        assert_eq!(hex_bits("0020"), None);
+        assert_eq!(hex_bits("FWPM_FILTER_FLAG_PERSISTENT"), None);
+        assert_eq!(hex_bits("DEADBEEF"), Some(0xDEAD_BEEF));
+        assert_eq!(hex_bits("0x"), None);
+    }
+}
