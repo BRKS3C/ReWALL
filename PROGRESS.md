@@ -6,19 +6,56 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 08 terminado. `rewall-diag` ya tiene:
-  - el evaluador de condiciones de tres valores y el simulador de arbitraje (`simulate_layer`);
-  - `explain_program`, que explica un programa sin evento.
+- **Último hito**: prompts 09 y 09b terminados y fusionados (`feat/diag-owner`).
+  - `rewall-diag` sabe de quién es un filtro (tabla de proveedores conocidos) y si su dueño
+    sigue instalado, con las pruebas a la vista.
+  - `rewall-sys` tiene `LiveProbe`, el `SystemProbe` real: servicios, archivos solo en
+    unidades locales, programas instalados, `Program Files` y rutas NT a rutas normales.
 
-  **CA1, CA2 y CA3 pasan** con sus golden revisados (`java-evento`, `java-estatico` y
-  `curl-estatico`), y el paso 9 ("por qué otros sí") está en los dos diagnósticos. Explicar un
-  programa sobre el fixture tarda menos de 1 ms en release (más 26 ms de leer el XML).
-  `scripts/check.ps1` en verde con 158 tests. Quedan los prompts 09–14.
-- **Prompt 09 a medias**: hecho y subido en la rama `feat/diag-owner`, **sin fusionar**. La
-  revisión de seguridad encontró un fallo de lógica en el dueño, que se arregla en el 09b.
-- **Siguiente paso**: `prompts/09b-arreglo-dueno.md`.
+  En este PC, amwall sale "NO instalado" por su propio «Allow amwall.exe». CA1, CA2 y CA3
+  pasan. `scripts/check.ps1` en verde con 216 tests. Quedan los prompts 10–14.
+- **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
+  hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
+  todo:
+  - una pista de la tabla sin comprobar no frena a otra;
+  - un simplewall portable cuyos filtros no nombran su programa;
+  - más de 8 programas propios.
+
+  Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
+- **Siguiente paso**: `prompts/10-identidad-programa.md`.
 
 ## Historial
+
+### 2026-12-19 — Prompts 09 y 09b: dueño del filtro, rutas NT y fusión
+
+- **Hecho** (09b, sobre la rama del 09):
+  - **Arreglo de `decide()`** (`owner.rs`), con los tests escritos antes y que fallaban sin
+    él:
+    - un programa propio sin comprobar impide "no instalado", como un servicio sin comprobar;
+    - si queda alguno sin comprobar, la ausencia en la ubicación de la tabla no cuenta.
+
+    simplewall portable o de Scoop ya no sale como caso D.
+  - **`LiveProbe::nt_to_dos_path`**: `paths.rs` portado del prototipo a `rewall-sys`, con
+    `GetLogicalDriveStringsW` y `QueryDosDeviceW`. `\device\mup\…` se traduce a `\\…` solo
+    como texto. Dos arreglos frente al prototipo: `\device\mupx\…` y las rutas que no
+    reconoce.
+  - **Cambios de tests aprobados por el usuario** en `tests/integration/live_probe.rs`:
+    - `este_pc_amwall_sale_como_no_instalado` acepta `Program` además de `KnownProgram`;
+    - `las_rutas_nt_llegan_en_el_prompt_10` pasa a ser
+      `este_pc_la_ruta_nt_de_cmd_exe_se_traduce`.
+  - **Documentación**:
+    - en `SKILLS.md`, "Tabla de proveedores conocidos: añadir una entrada" y "`LiveProbe`:
+      qué consulta al sistema y con qué límites";
+    - en `PLANS.md`, el riesgo de la pista de la tabla;
+    - el prompt 10, ajustado a lo que ya está hecho.
+  - Informe `tests/reports/2026-12-19-feat-diag-owner.md`. Rama fusionada en `main`, subida y
+    borrada. Prompts 09 y 09b borrados del PC, de GitHub y del historial.
+- **Tests**: `scripts/check.ps1` en verde con 216 tests (99 de `rewall-diag`, 37 de
+  `rewall-model`, 35 de `rewall-netsh`, 17 de `rewall-sys` y 28 de integración).
+  `cargo audit --deny warnings`: 0 vulnerabilidades y 0 avisos en 34 paquetes.
+- **Revisión de seguridad** (`/security-review` de la rama entera): sin hallazgos con
+  confianza ≥ 8. Dejó dos notas que no son de seguridad; están en "Para decidir", arriba.
+- **Siguiente paso**: `prompts/10-identidad-programa.md`.
 
 ### 2026-12-19 — Prompt 09 (sin terminar): dueño del filtro y `LiveProbe`
 
