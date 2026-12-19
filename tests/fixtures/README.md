@@ -92,7 +92,8 @@ todas las comprobaciones de datos personales y de secciones.
 
 Es el caso real del incidente y la prueba de aceptación de ReWALL. Lo usan los tests del lector
 de netsh (prompt 06), del diagnóstico a partir de un evento (07) y del simulador de arbitraje
-(08).
+(08). Golden que salen de él: `tests/golden/wfp/2026-12-18-amwall/java-evento.json` y `.txt`
+(CA1: el evento de `java.exe` es inventado en el test, porque la copia no guarda eventos).
 
 ### Datos del caso (comprobados en el fixture)
 

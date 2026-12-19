@@ -123,7 +123,19 @@ tests. Debe haber **cero** coincidencias. El resultado se anota en el informe.
   **anonimizados**: rutas de usuario, SID y nombre del equipo sustituidos por valores
   inventados y fijos. Origen y anonimización se anotan en `fixtures/README.md`.
 - **Golden**: misma ruta que el fixture del que salen, con la extensión de la salida.
-  Ejemplo: `golden/wfp/2026-12-18-amwall/helium-sin-red.json`.
+  Ejemplo: `golden/wfp/2026-12-18-amwall/java-evento.json` (y `.txt`, el texto que lee el
+  usuario). Los tests los comparan con `golden::assert_golden` (`integration/golden.rs`): byte
+  a byte, con finales LF (`.gitattributes`). Para **regenerarlos a propósito**, después de un
+  cambio de la salida:
+  ```powershell
+  $env:REWALL_UPDATE_GOLDEN = '1'; cargo test -p rewall-tests; Remove-Item Env:REWALL_UPDATE_GOLDEN
+  ```
+  Con la variable, cada test escribe su golden en vez de compararlo (las demás comprobaciones
+  del test se siguen haciendo antes). Después: revisar el diff a mano (`git diff tests/golden`;
+  el texto tiene que poder leerlo alguien que no sabe qué es WFP), volver a pasar los tests sin
+  la variable y anotar en el informe de `reports/` qué golden cambió y por qué. Un golden no
+  se regenera para que pase un test que falla por un fallo del programa (`CLAUDE.md`, "Se
+  adapta el programa a los tests").
 - **Informes**: `reports/AAAA-MM-DD-<rama>.md`, a partir de `reports/_PLANTILLA.md`.
 - **Bugs**: cada bug arreglado deja un test que lo reproduce, con el nombre
   `regresion_<descripción>`.

@@ -545,6 +545,24 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-18 (prompt 04): en verde, y con un fallo de formato provocado para
   en `fmt` y devuelve 1.
 
+### Comparar con golden y regenerarlos
+- **Cuándo**: un test compara una salida (el JSON o el texto de un diagnóstico) con un archivo
+  de `tests/golden/`, y la salida cambia a propósito.
+- **Cómo**: `golden::assert_golden("wfp/<origen>/<nombre>.<ext>", &salida)` en
+  `tests/integration/`. Para regenerar:
+  `$env:REWALL_UPDATE_GOLDEN = '1'; cargo test -p rewall-tests; Remove-Item Env:REWALL_UPDATE_GOLDEN`,
+  revisar `git diff tests/golden` a mano y volver a pasar los tests sin la variable. Detalles y
+  reglas en `tests/README.md`, "Convenciones".
+- **Ojo**:
+  - Las demás comprobaciones del test van **antes** de `assert_golden`: así, regenerar no
+    puede guardar una salida que incumple lo que pide el plan (en CA1, filtro, peso, caso y
+    acción se comprueban uno a uno).
+  - En el texto, las frases se parten en líneas: los tests que buscan una frase la buscan en
+    el texto aplanado (`split_whitespace` y `join(" ")`).
+  - `format!("{:#06X}", 0xFFFEu16)` da `0xFFFE` (Rust escribe `0x` también con `X`).
+- **Comprobado**: 2026-12-19 (prompt 07): con un golden alterado a mano el test falla y dice
+  cómo regenerar; con la variable se escribe y sin ella vuelve a pasar.
+
 ### Workspace: lints compartidos y dependencias declaradas antes de usarse
 - **Cuándo**: al añadir un crate al workspace o una dependencia a `[workspace.dependencies]`.
 - **Cómo**: cada `Cargo.toml` de crate lleva `[lints]` con `workspace = true` (si falta, cargo
