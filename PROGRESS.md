@@ -13,7 +13,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   anonimizado (`tests/fixtures/wfp/2026-12-18-amwall/state.xml`, datos en
   `tests/fixtures/README.md`) y `scripts/check.ps1`, ahora en verde con 82 tests. Quedan los
   prompts 07–14.
-- **Siguiente paso**: `prompts/07-diagnostico-evento.md`.
+- **Siguiente paso**: `prompts/08-simulador-arbitraje.md`.
 
 ## Historial
 
