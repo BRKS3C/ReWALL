@@ -31,6 +31,70 @@ $FullMask = 0x1F01FF
 $GenericAll = 0x10000000
 $Files = @('runner.ps1', 'Invoke-Admin.ps1', 'README.md')
 $Expected = @('allowed-roots.txt', 'audit.log', 'Invoke-Admin.ps1', 'README.md', 'runner.ps1')
+# Descriptor con el que nace la carpeta: dueno Administradores; sin herencia (P); SYSTEM y
+# Administradores, control total; Usuarios, solo leer y ejecutar (0x1200a9). Lo heredan los
+# archivos que se crean dentro (OICI).
+$DirSddl = 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
+$ErrorAlreadyExists = 183
+
+# CreateDirectoryW con un descriptor de seguridad: crea la carpeta y le pone los permisos en
+# la misma operacion, y falla si ya hay algo con ese nombre (carpeta, archivo o enlace, aunque
+# este roto) en lugar de reutilizarlo, como hacen New-Item y Directory.CreateDirectory.
+# Se compila con Add-Type dentro del try, para que un fallo quede en el log.
+$AtomicDirSource = @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class ClaudeAdminAtomicDir
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SECURITY_ATTRIBUTES
+    {
+        public int nLength;
+        public IntPtr lpSecurityDescriptor;
+        public int bInheritHandle;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        string stringSecurityDescriptor, uint stringSdRevision,
+        out IntPtr securityDescriptor, IntPtr securityDescriptorSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool CreateDirectoryW(string pathName, ref SECURITY_ATTRIBUTES securityAttributes);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr LocalFree(IntPtr mem);
+
+    // Crea la carpeta con el descriptor del SDDL. Devuelve 0 si la ha creado o el codigo de
+    // error de Win32 de CreateDirectoryW (183 = ya existe). Lanza si el SDDL no es valido.
+    public static int Create(string path, string sddl)
+    {
+        IntPtr sd;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out sd, IntPtr.Zero))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "SDDL no valido: " + sddl);
+        }
+        try
+        {
+            SECURITY_ATTRIBUTES sa = new SECURITY_ATTRIBUTES();
+            sa.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
+            sa.lpSecurityDescriptor = sd;
+            sa.bInheritHandle = 0;
+            if (CreateDirectoryW(path, ref sa))
+            {
+                return 0;
+            }
+            return Marshal.GetLastWin32Error();
+        }
+        finally
+        {
+            LocalFree(sd);
+        }
+    }
+}
+'@
 
 # icacls con comprobacion de su codigo de salida.
 function Invoke-Icacls {
@@ -83,26 +147,30 @@ try {
         throw '-InstallDir solo se admite con -NoTask (es para tests)'
     }
     $dir = [System.IO.Path]::GetFullPath($dir)
+    Add-Type -TypeDefinition $AtomicDirSource -ErrorAction Stop
 
-    # 1. La carpeta tiene que ser nueva. Si ya existe (o es un enlace, aunque este roto), otra
-    #    cuenta pudo crearla y darse permisos que icacls /grant:r no quita. New-Item sin
-    #    -Force falla si ya hay algo con ese nombre. No es atomico: una carpeta creada justo
-    #    entre Test-Path y New-Item (microsegundos) se aceptaria; la comprobacion del paso 3
-    #    detecta sus permisos, pero no un handle que otra cuenta tuviera ya abierto.
-    if (Test-Path -LiteralPath $dir) {
+    # 1. La carpeta tiene que ser nueva, y nace ya con sus permisos ($DirSddl), en una sola
+    #    operacion atomica (CreateDirectoryW). Si ya hay algo con ese nombre (carpeta, archivo o
+    #    enlace, aunque este roto), otra cuenta pudo crearlo, darse permisos que icacls no quita
+    #    o guardarse un handle abierto que Get-Acl no ve: falla con 183 y no se instala. Como
+    #    no hay comprobacion previa, no queda ninguna ventana entre comprobar y crear, ni un
+    #    momento en que la carpeta herede los permisos de C:\ProgramData (donde Usuarios puede
+    #    crear archivos). Asi un proceso sin elevar no puede cambiar el ejecutor ni borrar la
+    #    auditoria. Cualquier otro error (por ejemplo, que no exista la carpeta de arriba)
+    #    tambien para la instalacion.
+    $err = [ClaudeAdminAtomicDir]::Create($dir, $DirSddl)
+    if ($err -eq $ErrorAlreadyExists) {
         throw ($dir + ' ya existe. Para reinstalar, desinstala antes (ver la cabecera de install.ps1) y borra esa carpeta.')
     }
-    New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+    if ($err -ne 0) {
+        throw ('No se ha podido crear ' + $dir + ': ' + (New-Object System.ComponentModel.Win32Exception($err)).Message + ' (codigo ' + $err + ')')
+    }
 
-    # 2. Permisos antes de copiar nada: SYSTEM y Administradores, control total; Usuarios,
-    #    solo leer y ejecutar. Asi un proceso sin elevar no puede cambiar el ejecutor ni borrar
-    #    la auditoria.
-    Invoke-Icacls $dir /inheritance:r /grant:r ('*' + $SidSystem + ':(OI)(CI)F') ('*' + $SidAdmins + ':(OI)(CI)F') ('*' + $SidUsers + ':(OI)(CI)RX')
-    # Hasta ahora la carpeta heredaba los permisos de la de arriba, y en C:\ProgramData
-    # Usuarios puede crear archivos dentro: si alguien ha metido algo, se para.
+    # 2. Con esos permisos, solo SYSTEM y Administradores pueden crear algo dentro. Se
+    #    comprueba igual que esta vacia antes de copiar nada.
     $early = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)
     if ($early.Count -ne 0) {
-        throw ($dir + ' no esta vacia tras ponerle los permisos: ' + (($early | ForEach-Object { $_.Name }) -join ', ') + '. Borrala y vuelve a instalar.')
+        throw ($dir + ' no esta vacia recien creada: ' + (($early | ForEach-Object { $_.Name }) -join ', ') + '. Borrala y vuelve a instalar.')
     }
 
     foreach ($f in $Files) {

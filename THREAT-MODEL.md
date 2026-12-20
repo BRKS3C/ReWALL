@@ -230,10 +230,12 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I20 Solo se ejecuta un `.ps1` que no es un enlace y cuya ruta completa está dentro de una
     carpeta de `allowed-roots.txt`. Enforced: `scripts/claude-admin/runner.ps1` (`$isFile`,
     `$inRoot`).
-  - I21 La instalación se niega si la carpeta ya existe o es un enlace, la deja sin herencia
-    (dueño Administradores; control total solo SYSTEM y Administradores; Usuarios sin escritura)
-    y lo comprueba al final. Enforced: `scripts/claude-admin/install.ps1` (`Test-Path` del
-    paso 1, `Get-AclProblems`).
+  - I21 La instalación se niega si ya hay algo con el nombre de la carpeta (carpeta, archivo o
+    enlace, aunque esté roto). La crea en una sola operación atómica y ya sin herencia (dueño
+    Administradores; control total solo SYSTEM y Administradores; Usuarios sin escritura), sin
+    ningún momento en que herede permisos, y lo comprueba al final. Enforced:
+    `scripts/claude-admin/install.ps1` (`ClaudeAdminAtomicDir.Create` con `$DirSddl` en el
+    paso 1, `Get-AclProblems`). (assumed; prompt 10c, pendiente de que lo revise el usuario)
   - I22 Los tests de administrador nunca tocan `C:\ProgramData\ClaudeAdmin` ni la tarea real:
     instalan en una carpeta de `%TEMP%` (`-InstallDir`, `-NoTask`) y borran lo que crean.
     Enforced: `tests/admin/claude-admin-install.ps1` `Invoke-Install`.

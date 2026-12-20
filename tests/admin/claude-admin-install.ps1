@@ -10,6 +10,11 @@
 # Caso B: carpeta nueva. Instala, sin herencia, con Administradores de dueno, y solo SYSTEM y
 #         Administradores con control total; Usuarios sin ningun permiso de escritura.
 # Caso C: en lugar de la carpeta hay un enlace (junction) a otra carpeta. Tiene que negarse.
+# Caso D: un vigilante en paralelo (un runspace) lee en bucle el dueno y la ACL de la carpeta
+#         mientras install.ps1 la crea y la prepara. Nunca debe verla existir heredando
+#         permisos, con un dueno que no sea Administradores ni con permisos de mas: otra cuenta
+#         que la abriera en ese momento podria quedarse con un handle (WRITE_DAC) que ni icacls
+#         ni Get-Acl ven. La carpeta tiene que nacer ya con sus permisos.
 # Solo ASCII: PowerShell 5.1 lee los .ps1 sin BOM como ANSI.
 
 $ErrorActionPreference = 'Continue'
@@ -36,10 +41,9 @@ function Write-Check([string]$name, [bool]$ok, [string]$detail = '') {
     }
 }
 
-# Problemas de permisos de una carpeta o archivo instalado. Lista vacia = correcto.
-function Get-AclProblems([string]$path) {
+# Problemas de un descriptor de seguridad (dueno y permisos). Lista vacia = correcto.
+function Get-SecurityProblems([System.Security.AccessControl.FileSystemSecurity]$acl) {
     $problems = @()
-    $acl = Get-Acl -LiteralPath $path
     $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
     if ($owner -ne $SidAdmins) { $problems += ('dueno ' + $owner) }
     $full = @{}
@@ -60,6 +64,46 @@ function Get-AclProblems([string]$path) {
     }
     if (-not $full[$SidSystem]) { $problems += 'SYSTEM sin control total' }
     if (-not $full[$SidAdmins]) { $problems += 'Administradores sin control total' }
+    return , $problems
+}
+
+# Problemas de permisos de una carpeta o archivo instalado. Lista vacia = correcto.
+function Get-AclProblems([string]$path) {
+    return , (Get-SecurityProblems (Get-Acl -LiteralPath $path))
+}
+
+# Vigilante del caso D, para un runspace aparte: mientras $state.Stop sea falso, lee en bucle
+# el dueno y la ACL de $path y guarda en $state.States cada estado distinto (en SDDL, en el
+# orden en que aparecen) y en $state.Seen cuantas veces la ha visto existir.
+$Watcher = {
+    param([string]$path, $state)
+    $sections = [System.Security.AccessControl.AccessControlSections]'Owner, Access'
+    $last = ''
+    $state.Started = $true
+    while (-not $state.Stop) {
+        if (-not [System.IO.Directory]::Exists($path)) { continue }
+        try {
+            $sddl = [System.IO.Directory]::GetAccessControl($path, $sections).GetSecurityDescriptorSddlForm($sections)
+        } catch {
+            $sddl = 'ERROR ' + $_.Exception.Message
+        }
+        $state.Seen++
+        if ($sddl -ne $last -and $state.States.Count -lt 50) {
+            [void]$state.States.Add($sddl)
+            $last = $sddl
+        }
+    }
+}
+
+# Problemas de un estado que ha visto el vigilante: que no se pudiera leer, que herede
+# permisos o que su dueno o sus permisos no sean los de la instalacion.
+function Get-StateProblems([string]$sddl) {
+    if ($sddl.StartsWith('ERROR ')) { return , @('no se pudo leer: ' + $sddl) }
+    $sec = New-Object System.Security.AccessControl.DirectorySecurity
+    $sec.SetSecurityDescriptorSddlForm($sddl)
+    $problems = @()
+    if (-not $sec.AreAccessRulesProtected) { $problems += 'hereda permisos' }
+    $problems += Get-SecurityProblems $sec
     return , $problems
 }
 
@@ -163,6 +207,44 @@ try {
     Write-Check 'C: codigo de salida distinto de 0' ($codeC -ne 0) ('codigo ' + $codeC)
     Write-Check 'C: ninguna linea INSTALADO en el log' (-not (Test-Installed $logC))
     Write-Check 'C: ningun runner.ps1 copiado en el destino del enlace' (-not (Test-Path -LiteralPath (Join-Path $targetC 'runner.ps1')))
+
+    # --- Caso D: un vigilante en paralelo mientras se crea la carpeta ------------------
+    Write-Output '--- Caso D: vigilante en paralelo mientras install.ps1 crea la carpeta'
+    $dirD = Join-Path $work 'D\ClaudeAdmin'
+    $logD = Join-Path $work 'D.log'
+    New-Item -ItemType Directory -Path (Join-Path $work 'D') -ErrorAction Stop | Out-Null
+    $state = [hashtable]::Synchronized(@{
+            Started = $false; Stop = $false; Seen = 0
+            States = New-Object System.Collections.ArrayList
+        })
+    $watchRs = [runspacefactory]::CreateRunspace()
+    $watchRs.Open()
+    $watchPs = [powershell]::Create()
+    $watchPs.Runspace = $watchRs
+    [void]$watchPs.AddScript($Watcher).AddArgument($dirD).AddArgument($state)
+    $watchHandle = $watchPs.BeginInvoke()
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not $state.Started -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 10 }
+    Write-Check 'D: el vigilante esta en marcha antes de instalar' $state.Started
+    try {
+        $codeD = Invoke-Install $dirD $logD
+    } finally {
+        $state.Stop = $true
+        [void]$watchPs.EndInvoke($watchHandle)
+        $watchPs.Dispose()
+        $watchRs.Close()
+    }
+    Write-Check 'D: codigo de salida 0' ($codeD -eq 0) ('codigo ' + $codeD)
+    Write-Check 'D: linea INSTALADO en el log' (Test-Installed $logD)
+    Write-Host ('      | lecturas con la carpeta existente: ' + $state.Seen + '; estados distintos: ' + $state.States.Count)
+    foreach ($s in $state.States) { Write-Host ('      | ' + $s) }
+    Write-Check 'D: el vigilante ha visto la carpeta' ($state.Seen -gt 0) 'ninguna lectura con la carpeta existente'
+    $bad = @()
+    foreach ($s in $state.States) {
+        $p = Get-StateProblems $s
+        if ($p.Count -ne 0) { $bad += ($s + ' -> ' + ($p -join ', ')) }
+    }
+    Write-Check 'D: nunca la ha visto heredando permisos, con otro dueno ni con permisos de mas' ($bad.Count -eq 0) ($bad -join ' | ')
 } catch {
     Write-Check 'el test se ha ejecutado entero' $false ($_ | Out-String).Trim()
 } finally {
