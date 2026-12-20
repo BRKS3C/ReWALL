@@ -13,6 +13,11 @@
 //!   con `WTD_CHOICE_CATALOG`. El firmante es el del catálogo (`Microsoft Windows`).
 //! - El firmante es el nombre simple del certificado que firma (`CertGetNameStringW`).
 //!
+//! - **Desde el handle**: el archivo ya está abierto sin seguir enlaces (`files.rs`), y
+//!   `WinVerifyTrust` y `CryptCATAdminCalcHashFromFileHandle2` lo leen de ese handle (`hFile`,
+//!   `hMemberFile`), sin volver a abrir la ruta. La ruta se les pasa solo para nombrarlo; un test
+//!   lo comprueba dándoles una que no existe.
+//!
 //! Los archivos de más de [`MAX_SIGNED_FILE`] no se comprueban: hay que leerlos enteros para
 //! calcular su resumen.
 
@@ -20,8 +25,8 @@ use std::fmt::Write as _;
 
 use rewall_model::{Signature, SignatureSource};
 use windows::Win32::Foundation::{
-    GENERIC_READ, HANDLE, HWND, INVALID_HANDLE_VALUE, TRUST_E_NOSIGNATURE,
-    TRUST_E_PROVIDER_UNKNOWN, TRUST_E_SUBJECT_FORM_UNKNOWN,
+    HANDLE, HWND, INVALID_HANDLE_VALUE, TRUST_E_NOSIGNATURE, TRUST_E_PROVIDER_UNKNOWN,
+    TRUST_E_SUBJECT_FORM_UNKNOWN,
 };
 use windows::Win32::Security::Cryptography::Catalog::{
     CATALOG_INFO, CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
@@ -38,13 +43,11 @@ use windows::Win32::Security::WinTrust::{
     WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTD_UICONTEXT_EXECUTE,
     WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
 };
-use windows::Win32::Storage::FileSystem::{
-    FILE_BEGIN, FILE_FLAGS_AND_ATTRIBUTES, GetFileSizeEx, SetFilePointerEx,
-};
+use windows::Win32::Storage::FileSystem::{FILE_BEGIN, GetFileSizeEx, SetFilePointerEx};
 use windows::core::{HRESULT, PCWSTR};
 
-use crate::files::{LocalPath, OwnedHandle};
-use crate::{clean_text, win32_message};
+use crate::clean_text;
+use crate::files::OwnedHandle;
 
 /// Tamaño máximo de un archivo cuya firma se comprueba (512 MiB).
 pub(crate) const MAX_SIGNED_FILE: i64 = 512 << 20;
@@ -219,11 +222,21 @@ fn struct_size<T>() -> u32 {
     u32::try_from(std::mem::size_of::<T>()).unwrap_or(u32::MAX)
 }
 
-/// La firma incrustada en el archivo.
-fn embedded(local: &LocalPath, file: &OwnedHandle) -> Outcome {
+/// Vuelve al principio del archivo: el handle es compartido y otra lectura pudo moverlo.
+fn rewind(file: &OwnedHandle) -> Result<(), String> {
+    // SAFETY: el handle es válido mientras viva `file`; sin posición de salida.
+    unsafe { SetFilePointerEx(file.raw(), 0, None, FILE_BEGIN) }
+        .map_err(|e| hresult_message(e.code()))
+}
+
+/// La firma incrustada en el archivo. `name` solo lo nombra: se lee de `file`.
+fn embedded(name: PCWSTR, file: &OwnedHandle) -> Outcome {
+    if let Err(reason) = rewind(file) {
+        return Outcome::Error(reason);
+    }
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: struct_size::<WINTRUST_FILE_INFO>(),
-        pcwszFilePath: local.as_pcwstr(),
+        pcwszFilePath: name,
         hFile: file.raw(),
         pgKnownSubject: std::ptr::null_mut(),
     };
@@ -264,7 +277,8 @@ fn member_tag(hash: &[u8]) -> String {
 }
 
 /// La firma de catálogo: `Ok(None)` si el archivo no está en ningún catálogo del sistema.
-fn catalog(local: &LocalPath, file: &OwnedHandle) -> Result<Option<Outcome>, String> {
+/// `name` solo lo nombra: se lee de `file`.
+fn catalog(name: PCWSTR, file: &OwnedHandle) -> Result<Option<Outcome>, String> {
     // SHA-256 primero; si no está, SHA-1 (`PCWSTR::null()`), que usan los catálogos antiguos.
     for algorithm in [BCRYPT_SHA256_ALGORITHM, PCWSTR::null()] {
         let mut handle = 0isize;
@@ -283,9 +297,7 @@ fn catalog(local: &LocalPath, file: &OwnedHandle) -> Result<Option<Outcome>, Str
         let admin = CatAdmin(handle);
 
         // El resumen se calcula desde el principio del archivo.
-        // SAFETY: el handle es válido mientras viva `file`.
-        unsafe { SetFilePointerEx(file.raw(), 0, None, FILE_BEGIN) }
-            .map_err(|e| hresult_message(e.code()))?;
+        rewind(file)?;
         let mut hash = [0u8; MAX_HASH];
         let mut hash_len = MAX_HASH as u32;
         // SAFETY: el contexto y el handle son válidos; `hash` es nuestro y mide `hash_len`
@@ -330,7 +342,7 @@ fn catalog(local: &LocalPath, file: &OwnedHandle) -> Result<Option<Outcome>, Str
             dwCatalogVersion: 0,
             pcwszCatalogFilePath: PCWSTR(catalog_info.wszCatalogFile.as_ptr()),
             pcwszMemberTag: PCWSTR(tag.as_ptr()),
-            pcwszMemberFilePath: local.as_pcwstr(),
+            pcwszMemberFilePath: name,
             hMemberFile: file.raw(),
             pbCalculatedFileHash: hash.as_mut_ptr(),
             cbCalculatedFileHash: hash_len,
@@ -349,16 +361,9 @@ fn catalog(local: &LocalPath, file: &OwnedHandle) -> Result<Option<Outcome>, Str
     Ok(None)
 }
 
-/// La firma de un archivo de una unidad local: incrustada y, si no tiene, de catálogo.
-pub(crate) fn signature(local: &LocalPath) -> Signature {
-    let file = match local.open(GENERIC_READ.0, FILE_FLAGS_AND_ATTRIBUTES(0)) {
-        Ok(file) => file,
-        Err(code) => {
-            return Signature::Unknown {
-                reason: win32_message(code),
-            };
-        }
-    };
+/// La firma de un archivo ya abierto (para leer) sin seguir enlaces: incrustada y, si no
+/// tiene, de catálogo. `name` es su ruta, solo para nombrarlo: no se vuelve a abrir.
+pub(crate) fn signature(name: PCWSTR, file: &OwnedHandle) -> Signature {
     let mut size = 0i64;
     // SAFETY: el handle es válido mientras viva `file`; `size` es nuestro.
     if let Err(e) = unsafe { GetFileSizeEx(file.raw(), &mut size) } {
@@ -374,10 +379,10 @@ pub(crate) fn signature(local: &LocalPath) -> Signature {
             ),
         };
     }
-    match embedded(local, &file) {
+    match embedded(name, file) {
         Outcome::Signed { signer, result } => signed(signer, SignatureSource::Embedded, result),
         Outcome::Error(reason) => Signature::Unknown { reason },
-        Outcome::NoSignature => match catalog(local, &file) {
+        Outcome::NoSignature => match catalog(name, file) {
             Ok(Some(Outcome::Signed { signer, result })) => {
                 signed(signer, SignatureSource::Catalog, result)
             }
@@ -410,7 +415,9 @@ fn signed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::{LocalPath, Pin, Want};
     use windows::Win32::Foundation::{CERT_E_UNTRUSTEDROOT, E_ACCESSDENIED, TRUST_E_BAD_DIGEST};
+    use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
 
     #[test]
     fn los_codigos_de_win_verify_trust() {
@@ -438,5 +445,46 @@ mod tests {
     #[test]
     fn el_mensaje_de_un_hresult_lleva_su_numero() {
         assert!(hresult_message(TRUST_E_NOSIGNATURE).ends_with("(0x800B0100)"));
+    }
+
+    /// Abre un archivo de Windows sin seguir enlaces, como lo hace `program_identity`.
+    fn open_windows_file(relative: &str) -> crate::files::OpenedPath {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let path = std::path::PathBuf::from(windows).join(relative);
+        let local = LocalPath::new(&path, "test").expect("ruta local");
+        local
+            .open_no_follow(FILE_GENERIC_READ, Want::File, Pin::Share)
+            .expect("se abre sin seguir enlaces")
+    }
+
+    /// Una ruta que no existe, terminada en cero: si WinVerifyTrust la abriera, fallaría.
+    fn missing_name() -> Vec<u16> {
+        crate::wide(r"C:\ReWALL-no-existe\no-existe.exe").unwrap()
+    }
+
+    #[test]
+    fn la_firma_de_catalogo_se_lee_del_handle_y_no_de_la_ruta() {
+        let file = open_windows_file(r"System32\cmd.exe");
+        let name = missing_name();
+        match signature(PCWSTR(name.as_ptr()), file.file()) {
+            Signature::Valid {
+                signer: Some(signer),
+                source: SignatureSource::Catalog,
+            } => assert!(signer.contains("Microsoft"), "{signer}"),
+            other => panic!("cmd.exe tiene firma de catálogo de Microsoft: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn la_firma_incrustada_se_lee_del_handle_y_no_de_la_ruta() {
+        let file = open_windows_file(r"System32\curl.exe");
+        let name = missing_name();
+        match signature(PCWSTR(name.as_ptr()), file.file()) {
+            Signature::Valid {
+                signer: Some(signer),
+                source: SignatureSource::Embedded,
+            } => assert!(signer.contains("Microsoft"), "{signer}"),
+            other => panic!("curl.exe lleva firma de Microsoft dentro: {other:?}"),
+        }
     }
 }

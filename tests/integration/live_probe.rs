@@ -534,3 +534,42 @@ fn un_programa_llamado_com1_exe_es_el_archivo_y_no_el_puerto_serie() {
     );
     assert_eq!(LiveProbe.file_exists(&path), Ok(true));
 }
+
+#[test]
+fn un_programa_comprimido_con_wof_se_lee() {
+    // `compact /exe` comprime con WOF, como hace Windows con sus archivos en CompactOS: es un
+    // punto de reanálisis que WOF esconde, y tiene que leerse como cualquier otro archivo.
+    let tree = LinkTree::new("wof");
+    let path = tree.root.join(r"destino\Programa.EXE");
+    let status = std::process::Command::new("compact")
+        .arg("/c")
+        .arg("/exe:xpress4k")
+        .arg(&path)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("se ejecuta compact");
+    assert!(status.success(), "compact /exe no pide privilegios");
+    let identity = LiveProbe
+        .program_identity(&path)
+        .expect("se lee la identidad")
+        .expect("existe");
+    let version = identity.version.expect("es una copia de cmd.exe");
+    assert!(
+        version
+            .version
+            .as_deref()
+            .is_some_and(|v| v.starts_with("10.0.")),
+        "{version:?}"
+    );
+    assert!(
+        matches!(
+            identity.signature,
+            Signature::Valid {
+                source: SignatureSource::Catalog,
+                ..
+            }
+        ),
+        "{:?}",
+        identity.signature
+    );
+}

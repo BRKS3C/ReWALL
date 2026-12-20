@@ -6,6 +6,10 @@
 //!   proceso, abriendo el archivo. Por eso el archivo tiene que existir.
 //! - Abre la ruta, así que solo se le pasan rutas de unidades locales ([`LocalPath`]): con una
 //!   de red, el equipo se conectaría a ese servidor.
+//! - Y la abre siguiendo enlaces. Por eso antes se abre la ruta entera sin seguirlos
+//!   ([`LocalPath::open_no_follow`]): si pasa por uno, no se sabe. Esos handles siguen abiertos
+//!   durante la llamada sin compartir el borrado ([`Pin::Hold`]), así que nadie puede cambiar
+//!   una carpeta de la ruta por un enlace mientras tanto.
 //! - El resultado (`FWP_BYTE_BLOB`, UTF-16 terminado en cero) lo reserva WFP y se libera con
 //!   `FwpmFreeMemory0` al soltar [`AppIdBlob`].
 
@@ -16,8 +20,9 @@ use windows::Win32::Foundation::WIN32_ERROR;
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_BYTE_BLOB, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
 };
+use windows::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
 
-use crate::files::LocalPath;
+use crate::files::{LocalPath, Pin, Want, probe_error};
 use crate::{MAX_NT_PATH, short, win32_message};
 
 /// El `FWP_BYTE_BLOB` que devuelve `FwpmGetAppIdFromFileName0`; se libera al soltarlo.
@@ -77,11 +82,16 @@ pub(crate) fn dos_to_nt_path(path: &Path) -> Result<String, ProbeError> {
         what: what.clone(),
         reason,
     };
+    // La ruta, sin enlaces y fija mientras `held` siga abierto.
+    let held = local
+        .open_no_follow(FILE_READ_ATTRIBUTES, Want::Any, Pin::Hold)
+        .map_err(|error| probe_error(what.clone(), error))?;
     let mut raw: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
     // SAFETY: la ruta termina en cero y vive durante la llamada; `raw` es nuestro y WFP deja en
     // él un blob suyo, que pasa enseguida a `AppIdBlob` para liberarlo.
     let code = unsafe { FwpmGetAppIdFromFileName0(local.as_pcwstr(), &mut raw) };
     let blob = AppIdBlob(raw);
+    drop(held);
     if code != 0 {
         return Err(fail(win32_message(WIN32_ERROR(code))));
     }

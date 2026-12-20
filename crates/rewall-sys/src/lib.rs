@@ -19,6 +19,7 @@ mod files;
 mod identity;
 mod live;
 mod paths;
+mod pe;
 mod registry;
 mod services;
 mod signature;

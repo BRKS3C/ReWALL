@@ -1,32 +1,58 @@
-//! ¿Existe un archivo o una carpeta? Solo en unidades locales.
+//! Rutas de unidades locales, abiertas **sin seguir enlaces**.
 //!
 //! Las rutas llegan de fuera (condiciones de filtros ajenos, el `appId` de un evento) y pueden
 //! ser de red. Consultar una haría que el equipo se conectara a ese servidor y se autenticara
 //! con su cuenta (desde el servicio, la del equipo: retransmisión NTLM, `PLANS.md`, "Riesgos").
-//! Por eso solo se aceptan rutas `X:\…` de una letra de unidad que **no** sea de red
-//! (`GetDriveTypeW`, que mira la letra sin abrir nada); con cualquier otra (UNC `\\servidor\…`,
-//! `\\?\…`, `\\.\…`, relativas, unidades de red o que no existen) se responde `ProbeError` sin
-//! consultarla.
+//! Por eso:
 //!
-//! Límite conocido: un enlace simbólico de una unidad local que apunte a una ruta de red se
-//! seguiría (Windows evalúa los enlaces local → remoto por defecto). Las rutas que se consultan
-//! son de `Program Files` o de filtros de WFP, que solo puede crear un administrador.
+//! 1. Solo se aceptan rutas `X:\…` de una letra de unidad que **no** sea de red
+//!    ([`LocalPath::new`], con `GetDriveTypeW`, que mira la letra sin abrir nada); con cualquier
+//!    otra (UNC `\\servidor\…`, `\\?\…`, `\\.\…`, relativas, unidades de red o que no existen)
+//!    se responde `ProbeError` sin consultarla.
+//! 2. La ruta se abre **elemento a elemento**, cada uno relativo al handle del anterior
+//!    (`NtCreateFile` con `RootDirectory`), empezando por la raíz `X:\`, y con
+//!    `FILE_OPEN_REPARSE_POINT`, que abre el propio elemento aunque sea un enlace
+//!    ([`LocalPath::open_no_follow`]). Si un elemento es un punto de reanálisis (enlace
+//!    simbólico, *junction*, punto de montaje, archivo de la nube…) o no está entero en el disco,
+//!    no se sigue y la respuesta es "no se sabe". Basta un enlace en una carpeta de la ruta que
+//!    controle el usuario para llevar a `\\atacante\recurso` (con el Modo de desarrollador, sin
+//!    administrador): por eso no vale `FILE_FLAG_OPEN_REPARSE_POINT` en `CreateFileW`, que solo
+//!    no sigue el último elemento.
+//! 3. Todo se lee desde el handle abierto así (existencia, mayúsculas reales, versión y firma), y
+//!    nada vuelve a abrir la ruta. La única excepción es `FwpmGetAppIdFromFileName0`
+//!    (`appid.rs`), que solo acepta una ruta: antes se abre así la ruta entera y se mantiene
+//!    abierta sin compartir el borrado ([`Pin::Hold`]), para que nadie cambie una carpeta por un
+//!    enlace mientras tanto.
+//!
+//! De paso, como los nombres se abren tal cual dentro de su carpeta, `COM1.exe` es el archivo y
+//! no el puerto serie, y `..` o `:` (flujos de datos alternativos) no se aceptan.
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use rewall_model::ProbeError;
+use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
+use windows::Wdk::Storage::FileSystem::{
+    FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
+    NTCREATEFILE_CREATE_OPTIONS, NtCreateFile,
+};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GetLastError, HANDLE, WIN32_ERROR,
+    CloseHandle, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
+    STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND,
+    STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAGS_AND_ATTRIBUTES, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
-    GetFileAttributesW, GetFinalPathNameByHandleW, INVALID_FILE_ATTRIBUTES, OPEN_EXISTING,
-    VOLUME_NAME_DOS,
+    CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_NAME_NORMALIZED,
+    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_TRAVERSE, FileAttributeTagInfo, GETFINALPATHNAMEBYHANDLE_FLAGS,
+    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
+    SYNCHRONIZE, VOLUME_NAME_DOS,
 };
-use windows::core::PCWSTR;
+use windows::Win32::System::IO::IO_STATUS_BLOCK;
+use windows::core::{PCWSTR, PWSTR};
 
 use crate::{MAX_NT_PATH, short, win32_message};
 
@@ -41,6 +67,15 @@ const DRIVE_RAMDISK: u32 = 6;
 
 /// Sin `\\?\`, la API de archivos no admite rutas de `MAX_PATH` (260) caracteres o más.
 pub(crate) const MAX_PATH: usize = 260;
+
+/// Bit de las etiquetas de punto de reanálisis que llevan a otro nombre
+/// (`IsReparseTagNameSurrogate`): enlaces simbólicos, *junctions* y puntos de montaje.
+const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+
+/// Las etiquetas de los archivos de la nube (`IO_REPARSE_TAG_CLOUD`, `_CLOUD_1`…`_CLOUD_F`):
+/// `0x9000_001A` con cualquier valor en los bits 12 a 15.
+const REPARSE_TAG_CLOUD_MASK: u32 = 0xFFFF_0FFF;
+const REPARSE_TAG_CLOUD: u32 = 0x9000_001A;
 
 /// La raíz (`C:\` y un cero) de una ruta `X:\…` o `X:/…`; `None` si no es de una letra de
 /// unidad.
@@ -58,9 +93,93 @@ fn drive_root(path: &[u16]) -> Option<[u16; 4]> {
     }
 }
 
+/// Por qué no se pudo abrir una ruta sin seguir enlaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenError {
+    /// No existe: falta un elemento, o uno de en medio no es una carpeta.
+    NotFound,
+    /// Un elemento es un enlace (simbólico, *junction* o punto de montaje): no se sigue.
+    Link,
+    /// Un elemento es un archivo o una carpeta de la nube, o no está entero en el disco: no se
+    /// abre lo de detrás, para no descargarlo.
+    Offline,
+    /// Un elemento es otro tipo de punto de reanálisis (con su etiqueta): no se sigue.
+    Reparse(u32),
+    /// El último elemento es una carpeta y se pedía un archivo.
+    IsDirectory,
+    /// Un elemento no es un nombre que se pueda abrir tal cual: `.`, `..` o con `:`.
+    BadName,
+    /// Otro error de Windows (acceso denegado, unidad sin disco…).
+    Win32(WIN32_ERROR),
+}
+
+impl OpenError {
+    /// El motivo, para un [`ProbeError`].
+    pub(crate) fn reason(self) -> String {
+        match self {
+            Self::NotFound => "no existe".into(),
+            Self::Link => "la ruta pasa por un enlace (simbólico o junction) y ReWALL no sigue \
+                           enlaces: podría llevar a la red"
+                .into(),
+            Self::Offline => "la ruta pasa por un archivo o una carpeta de la nube, o que no está \
+                              entero en el disco, y ReWALL no lo descarga"
+                .into(),
+            Self::Reparse(tag) => format!(
+                "la ruta pasa por un punto de reanálisis (etiqueta 0x{tag:08X}) y ReWALL no lo sigue"
+            ),
+            Self::IsDirectory => "es una carpeta, no un programa".into(),
+            Self::BadName => {
+                "la ruta lleva un elemento que no es un nombre de archivo (., .. o :)".into()
+            }
+            Self::Win32(code) => win32_message(code),
+        }
+    }
+}
+
+/// Qué se espera del último elemento.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Want {
+    /// Un archivo o una carpeta.
+    Any,
+    /// Un archivo: una carpeta da [`OpenError::IsDirectory`].
+    File,
+}
+
+/// Cómo se comparten los elementos abiertos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pin {
+    /// Del todo: otros programas pueden leerlos, escribirlos, renombrarlos y borrarlos.
+    Share,
+    /// Sin compartir el borrado: mientras sigan abiertos, nadie puede renombrar ni borrar ningún
+    /// elemento de la ruta (ni cambiarlo por un enlace). Para cuando hay que pasar la ruta a una
+    /// API que la vuelve a abrir.
+    Hold,
+}
+
+impl Pin {
+    fn share_mode(self) -> FILE_SHARE_MODE {
+        match self {
+            Self::Share => FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            Self::Hold => FILE_SHARE_READ | FILE_SHARE_WRITE,
+        }
+    }
+
+    /// Acceso de más para que el modo de compartir cuente. Windows solo lo comprueba en los
+    /// handles con acceso a los datos (leer, escribir, ejecutar o borrar): uno que solo lee los
+    /// atributos no impide nada. Con [`Pin::Hold`], las carpetas se abren además para
+    /// atravesarlas (`FILE_TRAVERSE`) y el último elemento para leerlo (`FILE_READ_DATA`).
+    fn extra_access(self, directory: bool) -> FILE_ACCESS_RIGHTS {
+        match (self, directory) {
+            (Self::Share, _) => FILE_ACCESS_RIGHTS(0),
+            (Self::Hold, true) => FILE_TRAVERSE,
+            (Self::Hold, false) => FILE_READ_DATA,
+        }
+    }
+}
+
 /// Una ruta normal de una unidad local, ya comprobada: `X:\…` de una letra que no es de red,
-/// sin ceros dentro y de menos de [`MAX_PATH`] caracteres. Es lo único que este crate abre o
-/// pasa a la API de archivos (contrato de `SystemProbe`: nunca se toca la red).
+/// sin ceros dentro y de menos de [`MAX_PATH`] caracteres. Es lo único que este crate abre
+/// (contrato de `SystemProbe`: nunca se toca la red).
 pub(crate) struct LocalPath {
     /// La ruta en UTF-16, terminada en cero.
     wide: Vec<u16>,
@@ -103,52 +222,250 @@ impl LocalPath {
         Ok(Self { wide })
     }
 
-    /// La ruta para la API de Windows. Vale mientras viva `self`.
+    /// La ruta para la API de Windows, solo para nombrarla (la firma la pide junto al handle).
+    /// Vale mientras viva `self`.
     pub(crate) fn as_pcwstr(&self) -> PCWSTR {
         PCWSTR(self.wide.as_ptr())
     }
 
-    /// Los atributos del archivo o la carpeta; `None` si no existe.
-    pub(crate) fn attributes(&self) -> Result<Option<u32>, WIN32_ERROR> {
-        // SAFETY: `wide` termina en cero, no lleva otro cero y vive durante la llamada.
-        let attributes = unsafe { GetFileAttributesW(self.as_pcwstr()) };
-        if attributes != INVALID_FILE_ATTRIBUTES {
-            return Ok(Some(attributes));
+    /// Los elementos detrás de la raíz `X:\`, sin los vacíos (`\\` o una barra al final).
+    /// [`OpenError::BadName`] si alguno es `.` o `..` (Win32 los resolvería como texto) o lleva
+    /// `:` (sería un flujo de datos alternativo).
+    fn components(&self) -> Result<Vec<&[u16]>, OpenError> {
+        let path = self
+            .wide
+            .get(3..self.wide.len().saturating_sub(1))
+            .unwrap_or(&[]);
+        let is_separator = |c: &u16| *c == u16::from(b'\\') || *c == u16::from(b'/');
+        let mut components = Vec::new();
+        for name in path.split(is_separator).filter(|name| !name.is_empty()) {
+            let dots = name.iter().all(|&c| c == u16::from(b'.'));
+            if (dots && name.len() <= 2) || name.contains(&u16::from(b':')) {
+                return Err(OpenError::BadName);
+            }
+            components.push(name);
         }
-        // SAFETY: sin parámetros; lee el error de la llamada anterior, del mismo hilo.
-        let code = unsafe { GetLastError() };
-        if code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND {
-            Ok(None)
-        } else {
-            Err(code)
-        }
+        Ok(components)
     }
 
-    /// Abre el archivo o la carpeta con el acceso pedido, compartiéndolo del todo (un
-    /// ejecutable en marcha está abierto por Windows). Con `FILE_FLAG_BACKUP_SEMANTICS`, para
-    /// poder abrir también carpetas, y con los `extra_flags` que se pidan.
-    pub(crate) fn open(
+    /// El nombre del último elemento (`Programa.EXE`), si lo hay.
+    pub(crate) fn file_name(&self) -> Option<Vec<u16>> {
+        self.components().ok()?.last().map(|name| name.to_vec())
+    }
+
+    /// Abre la ruta sin seguir enlaces (ver la cabecera del módulo): la raíz con `CreateFileW` y
+    /// cada elemento relativo al anterior. `access` es lo que se pide para el último elemento;
+    /// las carpetas de en medio se abren para leer sus atributos (y, con [`Pin::Hold`], para
+    /// atravesarlas).
+    pub(crate) fn open_no_follow(
         &self,
-        access: u32,
-        extra_flags: FILE_FLAGS_AND_ATTRIBUTES,
-    ) -> Result<OwnedHandle, WIN32_ERROR> {
-        // SAFETY: la ruta termina en cero y vive durante la llamada; sin atributos de seguridad
-        // ni plantilla. El handle que devuelve pasa a `OwnedHandle`, que lo cierra.
-        let handle = unsafe {
-            CreateFileW(
-                self.as_pcwstr(),
-                access,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                None,
-                OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS | extra_flags,
-                None,
-            )
-        };
-        match handle {
-            Ok(handle) => Ok(OwnedHandle(handle)),
-            Err(e) => Err(WIN32_ERROR::from_error(&e).unwrap_or(WIN32_ERROR(0))),
+        access: FILE_ACCESS_RIGHTS,
+        want: Want,
+        pin: Pin,
+    ) -> Result<OpenedPath, OpenError> {
+        let components = self.components()?;
+        let root = open_root(&self.wide[..3], pin)?;
+        check_attributes(&root)?;
+        if components.is_empty() {
+            return match want {
+                Want::File => Err(OpenError::IsDirectory),
+                Want::Any => Ok(OpenedPath {
+                    dirs: Vec::new(),
+                    file: root,
+                }),
+            };
         }
+        let mut opened = open_in(&root, &components, access, want, pin)?;
+        opened.dirs.insert(0, root);
+        Ok(opened)
+    }
+}
+
+/// La raíz `X:\` de una unidad local, para abrir lo demás relativo a ella. Con
+/// `FILE_FLAG_OPEN_REPARSE_POINT`, por si la raíz fuera un punto de reanálisis.
+fn open_root(root: &[u16], pin: Pin) -> Result<OwnedHandle, OpenError> {
+    let mut wide = root.to_vec();
+    wide.push(0);
+    // SAFETY: `wide` es `X:\` terminado en cero y vive durante la llamada; sin atributos de
+    // seguridad ni plantilla. El handle que devuelve pasa a `OwnedHandle`, que lo cierra.
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0,
+            pin.share_mode(),
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    };
+    match handle {
+        Ok(handle) => Ok(OwnedHandle(handle)),
+        Err(e) => Err(OpenError::Win32(
+            WIN32_ERROR::from_error(&e).unwrap_or(WIN32_ERROR(0)),
+        )),
+    }
+}
+
+/// Abre `names` dentro de la carpeta `folder`, sin seguir enlaces: cada elemento relativo al
+/// anterior. Las carpetas de en medio pasan a [`OpenedPath::dirs`] (sin `folder`).
+pub(crate) fn open_in(
+    folder: &OwnedHandle,
+    names: &[&[u16]],
+    access: FILE_ACCESS_RIGHTS,
+    want: Want,
+    pin: Pin,
+) -> Result<OpenedPath, OpenError> {
+    let Some((last, middle)) = names.split_last() else {
+        return Err(OpenError::BadName);
+    };
+    let mut dirs: Vec<OwnedHandle> = Vec::with_capacity(middle.len());
+    for name in middle {
+        let parent = dirs.last().unwrap_or(folder);
+        let dir = open_child(
+            parent,
+            name,
+            FILE_READ_ATTRIBUTES | pin.extra_access(true),
+            FILE_DIRECTORY_FILE,
+            pin,
+        )?;
+        check_attributes(&dir)?;
+        dirs.push(dir);
+    }
+    let parent = dirs.last().unwrap_or(folder);
+    // Sin FILE_NON_DIRECTORY_FILE: primero se mira si es un enlace y después si es una carpeta.
+    let file = open_child(
+        parent,
+        last,
+        access | FILE_READ_ATTRIBUTES | pin.extra_access(false),
+        NTCREATEFILE_CREATE_OPTIONS(0),
+        pin,
+    )?;
+    let attributes = check_attributes(&file)?;
+    if want == Want::File && attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+        return Err(OpenError::IsDirectory);
+    }
+    Ok(OpenedPath { dirs, file })
+}
+
+/// Abre el elemento `name` de la carpeta `parent`, sin seguir un enlace aunque lo sea
+/// (`FILE_OPEN_REPARSE_POINT`) y sin distinguir mayúsculas, como Win32.
+fn open_child(
+    parent: &OwnedHandle,
+    name: &[u16],
+    access: FILE_ACCESS_RIGHTS,
+    options: NTCREATEFILE_CREATE_OPTIONS,
+    pin: Pin,
+) -> Result<OwnedHandle, OpenError> {
+    // Un elemento de una ruta de menos de MAX_PATH caracteres siempre cabe en un UNICODE_STRING.
+    let bytes = u16::try_from(name.len() * 2).map_err(|_| OpenError::BadName)?;
+    let object_name = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        // NtCreateFile no escribe en el nombre: el `*mut` es solo el tipo del campo.
+        Buffer: PWSTR(name.as_ptr().cast_mut()),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: u32::try_from(std::mem::size_of::<OBJECT_ATTRIBUTES>()).unwrap_or(u32::MAX),
+        RootDirectory: parent.raw(),
+        ObjectName: &object_name,
+        Attributes: OBJ_CASE_INSENSITIVE,
+        ..OBJECT_ATTRIBUTES::default()
+    };
+    let mut handle = HANDLE::default();
+    let mut io_status = IO_STATUS_BLOCK::default();
+    // SAFETY: `handle` e `io_status` son nuestros; `attributes` apunta a `object_name`, que apunta
+    // a `name` con su longitud en bytes, y todo vive durante la llamada; `parent` es una carpeta
+    // abierta. Sin tamaño inicial ni atributos extendidos. Si falla, Windows no deja ningún
+    // handle; si no, pasa enseguida a `OwnedHandle`, que lo cierra.
+    let status = unsafe {
+        NtCreateFile(
+            &mut handle,
+            access | SYNCHRONIZE,
+            &attributes,
+            &mut io_status,
+            None,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            pin.share_mode(),
+            FILE_OPEN,
+            options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            None,
+            0,
+        )
+    };
+    if status.is_ok() && !handle.is_invalid() {
+        return Ok(OwnedHandle(handle));
+    }
+    Err(open_status(status))
+}
+
+/// Lo que significa el `NTSTATUS` de un `NtCreateFile` que falló.
+fn open_status(status: NTSTATUS) -> OpenError {
+    match status {
+        STATUS_OBJECT_NAME_NOT_FOUND | STATUS_OBJECT_PATH_NOT_FOUND | STATUS_NOT_A_DIRECTORY => {
+            OpenError::NotFound
+        }
+        STATUS_FILE_IS_A_DIRECTORY => OpenError::IsDirectory,
+        // SAFETY: sin punteros; convierte un número en otro.
+        other => OpenError::Win32(WIN32_ERROR(unsafe { RtlNtStatusToDosError(other) })),
+    }
+}
+
+/// Los atributos de un elemento recién abierto, si se puede seguir con él: ni punto de
+/// reanálisis ni fuera del disco ([`reparse_policy`]).
+fn check_attributes(handle: &OwnedHandle) -> Result<u32, OpenError> {
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // SAFETY: el handle es válido mientras viva `handle`; `info` es nuestra y se pasa su tamaño.
+    unsafe {
+        GetFileInformationByHandleEx(
+            handle.raw(),
+            FileAttributeTagInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            u32::try_from(std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>()).unwrap_or(0),
+        )
+    }
+    .map_err(|e| OpenError::Win32(WIN32_ERROR::from_error(&e).unwrap_or(WIN32_ERROR(0))))?;
+    reparse_policy(info.FileAttributes, info.ReparseTag)?;
+    Ok(info.FileAttributes)
+}
+
+/// Se sigue con un elemento solo si no es un punto de reanálisis y está entero en el disco.
+fn reparse_policy(attributes: u32, tag: u32) -> Result<(), OpenError> {
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Err(if tag & REPARSE_TAG_NAME_SURROGATE != 0 {
+            OpenError::Link
+        } else if tag & REPARSE_TAG_CLOUD_MASK == REPARSE_TAG_CLOUD {
+            OpenError::Offline
+        } else {
+            OpenError::Reparse(tag)
+        });
+    }
+    let offline = FILE_ATTRIBUTE_OFFLINE.0
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
+    if attributes & offline != 0 {
+        return Err(OpenError::Offline);
+    }
+    Ok(())
+}
+
+/// Una ruta abierta sin seguir enlaces: sus carpetas, de la raíz a la del último elemento, y el
+/// último elemento. Mientras viva, sus handles siguen abiertos (con [`Pin::Hold`], la ruta no
+/// puede cambiar).
+pub(crate) struct OpenedPath {
+    dirs: Vec<OwnedHandle>,
+    file: OwnedHandle,
+}
+
+impl OpenedPath {
+    /// El último elemento.
+    pub(crate) fn file(&self) -> &OwnedHandle {
+        &self.file
+    }
+
+    /// La carpeta del último elemento; `None` si el último elemento es la raíz.
+    pub(crate) fn folder(&self) -> Option<&OwnedHandle> {
+        self.dirs.last()
     }
 }
 
@@ -163,39 +480,46 @@ impl OwnedHandle {
 
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
-        // SAFETY: el handle es válido (lo dio CreateFileW) y solo se cierra aquí, una vez.
+        // SAFETY: el handle es válido (lo dio CreateFileW o NtCreateFile) y solo se cierra aquí,
+        // una vez.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
 
-/// ¿Existe este archivo o esta carpeta? Solo rutas de unidades locales.
+/// Un `ProbeError` con el motivo de un [`OpenError`].
+pub(crate) fn probe_error(what: String, error: OpenError) -> ProbeError {
+    ProbeError {
+        what,
+        reason: error.reason(),
+    }
+}
+
+/// ¿Existe este archivo o esta carpeta? Solo rutas de unidades locales, abiertas sin seguir
+/// enlaces: si la ruta pasa por uno, no se sabe.
 pub(crate) fn file_exists(path: &Path) -> Result<bool, ProbeError> {
     let what = format!("si existe {}", short(&path.to_string_lossy()));
     let local = LocalPath::new(path, &what)?;
-    match local.attributes() {
-        Ok(found) => Ok(found.is_some()),
-        // Acceso denegado, unidad sin disco…: no se sabe.
-        Err(code) => Err(ProbeError {
-            what,
-            reason: win32_message(code),
-        }),
+    match local.open_no_follow(FILE_READ_ATTRIBUTES, Want::Any, Pin::Share) {
+        Ok(_) => Ok(true),
+        Err(OpenError::NotFound) => Ok(false),
+        // Un enlace, acceso denegado, unidad sin disco…: no se sabe.
+        Err(error) => Err(probe_error(what, error)),
     }
 }
 
 /// La misma ruta con sus mayúsculas reales (WFP la da en minúsculas), si es de una unidad local
-/// y existe. `None` si no se puede saber: ruta de red, no existe, acceso denegado o una ruta
-/// final distinta de la pedida (por un enlace o un nombre corto `PROGRA~1`), porque entonces no
-/// serían las mayúsculas de la misma ruta.
+/// y existe. `None` si no se puede saber: ruta de red, no existe, acceso denegado, pasa por un
+/// enlace o la ruta final es distinta de la pedida (un nombre corto `PROGRA~1`), porque entonces
+/// no serían las mayúsculas de la misma ruta.
 ///
-/// Se abre la ruta solo para leer sus atributos y se pide su nombre normalizado
-/// (`GetFinalPathNameByHandleW`). Con `FILE_FLAG_OPEN_REPARSE_POINT` no se sigue un enlace en el
-/// último elemento: se queda con el nombre del propio enlace.
+/// Se abre sin seguir enlaces, solo para leer sus atributos, y se pide su nombre normalizado
+/// (`GetFinalPathNameByHandleW`) al handle.
 pub(crate) fn real_case(path: &Path) -> Option<PathBuf> {
     let local = LocalPath::new(path, "").ok()?;
-    let handle = local
-        .open(FILE_READ_ATTRIBUTES.0, FILE_FLAG_OPEN_REPARSE_POINT)
+    let opened = local
+        .open_no_follow(FILE_READ_ATTRIBUTES, Want::Any, Pin::Share)
         .ok()?;
-    let final_path = final_path_name(&handle)?;
+    let final_path = final_path_name(opened.file())?;
     let final_path = strip_verbatim(&final_path)?;
     same_ignoring_case(final_path, &path.to_string_lossy()).then(|| PathBuf::from(final_path))
 }
@@ -373,5 +697,123 @@ pub(crate) mod tests {
             r"C:\Documents and Settings\a"
         ));
         assert!(!same_ignoring_case(r"C:\PROGRA~1", r"C:\Program Files"));
+    }
+
+    #[test]
+    fn los_puntos_de_reanalisis_no_se_siguen() {
+        let reparse = FILE_ATTRIBUTE_REPARSE_POINT.0;
+        assert_eq!(reparse_policy(0x20, 0), Ok(()));
+        // Enlace simbólico, junction o punto de montaje: llevan a otro nombre.
+        for tag in [0xA000_000C, 0xA000_0003, 0xA000_001D] {
+            assert_eq!(
+                reparse_policy(reparse, tag),
+                Err(OpenError::Link),
+                "{tag:08X}"
+            );
+        }
+        // Archivos de la nube (OneDrive y otros proveedores): no se descargan.
+        for tag in [0x9000_001A, 0x9000_101A, 0x9000_F01A] {
+            assert_eq!(
+                reparse_policy(reparse, tag),
+                Err(OpenError::Offline),
+                "{tag:08X}"
+            );
+        }
+        // Cualquier otro punto de reanálisis que se vea tampoco se sigue.
+        assert_eq!(
+            reparse_policy(reparse, 0x8000_001B),
+            Err(OpenError::Reparse(0x8000_001B))
+        );
+        // Sin estar entero en el disco, aunque no sea un punto de reanálisis.
+        for offline in [
+            FILE_ATTRIBUTE_OFFLINE.0,
+            FILE_ATTRIBUTE_RECALL_ON_OPEN.0,
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0,
+        ] {
+            assert_eq!(reparse_policy(offline, 0), Err(OpenError::Offline));
+        }
+        assert!(OpenError::Link.reason().contains("enlace"));
+    }
+
+    fn local(path: &str) -> LocalPath {
+        LocalPath::new(Path::new(path), "test").expect("ruta local")
+    }
+
+    #[test]
+    fn los_elementos_que_no_son_nombres_no_se_abren() {
+        for path in [
+            r"C:\Windows\..\Windows\System32",
+            r"C:\Windows\.\System32",
+            r"C:\Windows\System32\cmd.exe:flujo",
+        ] {
+            assert_eq!(
+                local(path)
+                    .open_no_follow(FILE_READ_ATTRIBUTES, Want::Any, Pin::Share)
+                    .err(),
+                Some(OpenError::BadName),
+                "{path}"
+            );
+        }
+        // Las barras repetidas o al final no son elementos; `...` sí es un nombre.
+        let names = |path: &str| -> Vec<String> {
+            local(path)
+                .components()
+                .unwrap()
+                .into_iter()
+                .map(String::from_utf16_lossy)
+                .collect()
+        };
+        assert_eq!(names(r"C:\\Windows//System32\"), ["Windows", "System32"]);
+        assert_eq!(names(r"C:\a\...\b"), ["a", "...", "b"]);
+        assert!(names(r"C:\").is_empty());
+        assert_eq!(
+            local(r"C:\Windows\System32\cmd.exe").file_name(),
+            Some("cmd.exe".encode_utf16().collect())
+        );
+    }
+
+    #[test]
+    fn la_raiz_existe_pero_no_es_un_programa() {
+        let root = local(r"C:\");
+        assert!(
+            root.open_no_follow(FILE_READ_ATTRIBUTES, Want::Any, Pin::Share)
+                .is_ok()
+        );
+        assert_eq!(
+            root.open_no_follow(FILE_READ_ATTRIBUTES, Want::File, Pin::Share)
+                .err(),
+            Some(OpenError::IsDirectory)
+        );
+        assert_eq!(file_exists(Path::new(r"C:\")), Ok(true));
+    }
+
+    #[test]
+    fn una_carpeta_no_es_un_archivo_y_un_archivo_no_es_una_carpeta() {
+        let tree = TempTree::new("tipos");
+        let dir = tree.file.parent().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            local(&dir)
+                .open_no_follow(FILE_READ_ATTRIBUTES, Want::File, Pin::Share)
+                .err(),
+            Some(OpenError::IsDirectory)
+        );
+        // Un archivo en medio de la ruta: no existe lo de detrás.
+        let inside = format!(r"{}\x.exe", tree.file.display());
+        assert_eq!(file_exists(Path::new(&inside)), Ok(false));
+    }
+
+    #[test]
+    fn con_hold_la_ruta_no_se_puede_renombrar_mientras_esta_abierta() {
+        let tree = TempTree::new("hold");
+        let dir = tree.file.parent().unwrap().to_path_buf();
+        let held = local(&tree.file.to_string_lossy())
+            .open_no_follow(FILE_READ_ATTRIBUTES, Want::Any, Pin::Hold)
+            .expect("se abre");
+        // Ni la carpeta ni el archivo se pueden renombrar (ni cambiar por un enlace).
+        assert!(std::fs::rename(&dir, dir.with_file_name("otra")).is_err());
+        assert!(std::fs::rename(&tree.file, dir.join("otro.exe")).is_err());
+        drop(held);
+        // Sin la ruta abierta, sí.
+        assert!(std::fs::rename(&tree.file, dir.join("otro.exe")).is_ok());
     }
 }
