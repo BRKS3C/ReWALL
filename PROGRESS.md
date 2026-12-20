@@ -6,28 +6,18 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 10b hecho en la rama `feat/program-identity` (subida, **sin
-  fusionar**). Toda ruta se abre elemento a elemento sin seguir enlaces y todo se lee de ese
-  handle (versión con un lector propio, firma, ruta NT y mayúsculas reales). La revisión de
-  seguridad con `security-audit` no deja hallazgos abiertos. `scripts/check.ps1` en verde en la
-  rama, con 286 tests. Informe: `tests/reports/2026-12-20-feat-program-identity.md` (en la
-  rama).
-- **Falta para fusionar** (prompt 10b2): la aprobación del usuario para los dos titulares que
-  el prompt 10 cambió en `tests/integration/diag_amwall.rs` (detalle en el prompt 10b2 y en el
-  informe). El 10b se hizo con el usuario ausente, que pidió no preguntar.
-- **Modelo de amenazas**: `THREAT-MODEL.md` en la raíz (prompt 10a), **borrador sin revisar
-  por el usuario**. Pendiente de su revisión:
-  - Los `Wanted` W1–W8 y la `Validation` V1–V5 llevan `(assumed)`: confirmar, corregir o
-    quitar, y quitar los `(assumed)` que confirme.
-  - `Not wanted` está vacío: qué hallazgos no le interesan, con el motivo. Candidato: el
-    riesgo ya documentado de que un programa del usuario use el ejecutor de administrador
-    (`scripts/claude-admin/README.md`, "Riesgo").
-  - Los invariantes I23–I27 de S2, que añadió el prompt 10b en la rama (los sugirió la
-    revisión de seguridad).
-  - Controles que faltan (no tienen invariante): ningún lint impide `unwrap()` o `expect()`
-    fuera de los tests (la regla "sin pánicos" es solo una convención; se podrían activar
-    `clippy::unwrap_used` y `expect_used`); el servicio, el named pipe, la verificación del
-    cliente, la escritura en WFP y la copia previa aún no tienen código.
+- **Último hito**: prompt 10b2. `feat/program-identity` (prompts 10 y 10b) **fusionada en
+  `main`** y borrada: el diagnóstico dice qué programa es (nombre legible, editor, versión y
+  firma) y toda ruta se abre sin seguir enlaces. El usuario aprobó los dos titulares cambiados.
+  `scripts/check.ps1` en verde en `main`, con 286 tests. Informe:
+  `tests/reports/2026-12-20-feat-program-identity.md`.
+- **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
+  W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
+  administrador. Queda sin revisar: los controles que faltan (no tienen invariante): ningún
+  lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
+  convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
+  pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no tienen
+  código.
 - **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
@@ -36,16 +26,31 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - más de 8 programas propios.
 
   Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
-- **Copia del ejecutor de administrador**: fusionada en `main` (prompt 10c).
+- **Copia del ejecutor de administrador**: fusionada en `main`.
   `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
   `C:\ProgramData\ClaudeAdmin` ya existe; el instalado no se usa para nada.
 - **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
   con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Su
   primera revisión sacó un hallazgo medio en `install.ps1` que se arregla en el prompt 10c.
-- **Siguiente paso**: `prompts/10b2-aprobar-y-fusionar.md` (con el usuario delante); después,
-  el 10c.
+- **Siguiente paso**: `prompts/10c-carpeta-atomica-ejecutor.md`.
 
 ## Historial
+
+### 2026-12-20 — Prompt 10b2: aprobación y fusión de `feat/program-identity`
+
+- **Hecho**:
+  - El usuario **aprobó** los dos titulares que cambió el prompt 10 en
+    `tests/integration/diag_amwall.rs` (`The curl executable (curl.exe) tiene internet.` y
+    `Java(TM) Platform SE binary (java.exe) no puede recibir conexiones.`). Anotado en el
+    informe, con veredicto **Se fusiona**.
+  - `main` traído a la rama, `scripts/check.ps1` en verde (286 tests), fusión `--no-ff` en
+    `main` (`feat(sys,diag): fusionar feat/program-identity (prompts 10 y 10b)`),
+    `scripts/check.ps1` en verde en `main` y rama borrada en local y en GitHub.
+  - `THREAT-MODEL.md`: el usuario confirmó W1–W8, V1–V5 e I23–I27 (fuera los `(assumed)`) y
+    pasó a `Not wanted` (N1) que un programa con su cuenta use el ejecutor de administrador
+    (riesgo aceptado; no se publica). `plan-units.cjs`: ningún `paths:` sin archivos.
+- **Tests**: `scripts/check.ps1` en verde en `main`: fmt, clippy y 286 tests.
+- **Siguiente paso**: `prompts/10c-carpeta-atomica-ejecutor.md`.
 
 ### 2026-12-20 — Prompt 10b: rutas sin enlaces (sin fusionar)
 
