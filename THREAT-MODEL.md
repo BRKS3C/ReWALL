@@ -183,8 +183,26 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     misma suma MUI. Enforced: `crates/rewall-sys/src/identity.rs` `trusted_translation`.
   - I27 Los textos de un archivo (versión, firmante) se limpian antes de mostrarlos. Enforced:
     `crates/rewall-sys/src/lib.rs` `clean_text`.
+  - I28 La lectura de WFP en vivo no cambia nada: sesión normal (no dinámica) y transacción de
+    solo lectura; el motor, los handles de enumeración, la transacción y la memoria de WFP se
+    liberan con `Drop`. Enforced: `crates/rewall-sys/src/wfp/mod.rs` `Engine::open`,
+    `Engine::snapshot`, `EnumHandle`, `ReadTransaction`, `FwpMemory`. (assumed; prompt 11,
+    pendiente de que lo revise el usuario)
+  - I29 Lo que se copia de WFP (objetos, condiciones, textos y blobs) se cobra de un presupuesto
+    de `MAX_SNAPSHOT_BYTES` (256 MiB) por lectura antes de copiarlo; si se agota, la lectura
+    falla con `WfpError::TooLarge`. Enforced: `crates/rewall-sys/src/wfp/convert.rs` `Budget`,
+    `crates/rewall-sys/src/wfp/mod.rs` `Engine::enumerate`. (assumed; prompt 11, pendiente de
+    que lo revise el usuario)
+  - I30 El descriptor de seguridad de una condición se valida contra el tamaño de su blob
+    (`RtlValidRelativeSecurityDescriptor`) antes de convertirlo a SDDL. Enforced:
+    `crates/rewall-sys/src/wfp/convert.rs` `security_descriptor_text`. (assumed; prompt 11,
+    pendiente de que lo revise el usuario)
 - sinks: toda apertura de un archivo (`CreateFileW`, `NtCreateFile`), la lectura de su versión
-  y su firma (`ReadFile`, `WinVerifyTrust`), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`.
+  y su firma (`ReadFile`, `WinVerifyTrust`), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`;
+  la API de WFP, solo para leer (`Fwpm…Enum0`, `FwpmFilterGetById0`), y la conversión de SID y
+  descriptores a texto. Los nombres que da la API pueden traer caracteres de control (ESC) que
+  una copia XML de netsh no trae: hay que limpiarlos antes de mostrarlos (pendiente del
+  prompt 13; `render.rs` los interpola tal cual). (assumed; prompt 11)
 
 ### S3 Motor de diagnóstico
 - paths: `crates/rewall-diag/src/**`
