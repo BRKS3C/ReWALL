@@ -6,14 +6,17 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 10b2. `feat/program-identity` (prompts 10 y 10b) **fusionada en
-  `main`** y borrada: el diagnóstico dice qué programa es (nombre legible, editor, versión y
-  firma) y toda ruta se abre sin seguir enlaces. El usuario aprobó los dos titulares cambiados.
-  `scripts/check.ps1` en verde en `main`, con 286 tests. Informe:
-  `tests/reports/2026-12-20-feat-program-identity.md`.
+- **Último hito**: prompt 10c. `fix/admin-install-atomic` **fusionada en `main`** y borrada:
+  `install.ps1` crea `C:\ProgramData\ClaudeAdmin` de forma atómica y con sus permisos desde el
+  primer momento (`CreateDirectoryW` con el descriptor protegido). Cierra el hallazgo medio de
+  `security-audit`. Informe: `tests/reports/2026-12-20-fix-admin-install-atomic.md`. Antes,
+  prompt 10b2: `feat/program-identity` fusionada (identidad del programa y rutas sin enlaces).
+  `scripts/check.ps1` en verde en `main`, con 286 tests.
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
   W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
-  administrador. Queda sin revisar: los controles que faltan (no tienen invariante): ningún
+  administrador. **Pendiente de que lo revise**: I21 (`(assumed)`), que ahora dice que lo hace
+  cumplir `CreateDirectoryW` y no `Test-Path` (lo propuso el *diff review* del prompt 10c).
+  Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
   pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no tienen
@@ -28,13 +31,35 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
 - **Copia del ejecutor de administrador**: fusionada en `main`.
   `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
-  `C:\ProgramData\ClaudeAdmin` ya existe; el instalado no se usa para nada.
+  `C:\ProgramData\ClaudeAdmin` ya existe y la crea de forma atómica; el instalado no se usa
+  para nada.
 - **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
-  con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Su
-  primera revisión sacó un hallazgo medio en `install.ps1` que se arregla en el prompt 10c.
-- **Siguiente paso**: `prompts/10c-carpeta-atomica-ejecutor.md`.
+  con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). El
+  hallazgo medio de su primera revisión (`install.ps1`) está arreglado (prompt 10c).
+- **Siguiente paso**: `prompts/11-wfp-en-vivo.md`.
 
 ## Historial
+
+### 2026-12-20 — Prompt 10c: carpeta atómica del ejecutor de administrador
+
+- **Hecho**:
+  - Rama `fix/admin-install-atomic`. Primero el test: caso D de
+    `tests\admin\claude-admin-install.ps1`, un vigilante en un *runspace* que lee en bucle el
+    dueño y la ACL de la carpeta mientras `install.ps1` la crea y guarda cada estado distinto.
+    Con el `install.ps1` de entonces falló 3 de 3: entre `New-Item` y `icacls` la carpeta
+    heredaba los permisos de la de arriba.
+  - Arreglo: `CreateDirectoryW` por P/Invoke (`Add-Type`) con el descriptor
+    `O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)`; falla con 183 (o con
+    cualquier error) y no instala. Fuera `Test-Path` y el primer `icacls`. Casos A, B, C y D en
+    verde, 3 de 3.
+  - *Diff review* con `security-audit`: `gate` 0, ningún hallazgo. Propuso actualizar I21 de
+    `THREAT-MODEL.md`: aplicado y marcado `(assumed)`.
+  - Informe, `SKILLS.md` ("Ejecutar como administrador sin aviso de UAC") y fusión `--no-ff` en
+    `main`; rama borrada en local y en GitHub. No se tocó `C:\ProgramData\ClaudeAdmin` ni la
+    tarea.
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 286 tests) y el test de
+  administrador, en verde.
+- **Siguiente paso**: `prompts/11-wfp-en-vivo.md`.
 
 ### 2026-12-20 — Prompt 10b2: aprobación y fusión de `feat/program-identity`
 
