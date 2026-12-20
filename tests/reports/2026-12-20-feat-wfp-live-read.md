@@ -109,7 +109,7 @@ Ningún fixture ni golden se ha cambiado.
    revisión sin hallazgos.
 4. Para el prompt 13, de la revisión: los nombres de la API pueden traer caracteres de control
    (ESC) y `render.rs` los interpola tal cual. Hoy no llegan a ninguna consola (nadie llama a
-   `wfp::snapshot` fuera de los tests); queda como tarea en `prompts/13-cli-rewall.md` y en
+   `wfp::snapshot` fuera de los tests); queda como tarea del prompt 13 (hecha allí: `display_text`) y en
    `THREAT-MODEL.md` (I28-I30 nuevos, `(assumed)`, pendientes de que los revise el usuario).
 
 ## Veredicto

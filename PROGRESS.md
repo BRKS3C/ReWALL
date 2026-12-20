@@ -129,7 +129,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     `main`; rama borrada en local y en GitHub.
 - **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 331 tests); 8 tests de
   administrador en verde y 0 restos del proveedor de los tests.
-- **Siguiente paso**: `prompts/13-cli-rewall.md`.
+- **Siguiente paso**: el prompt 13 (CLI `rewall`), hecho después.
 
 ### 2026-12-20 — Prompt 11: WFP en vivo y primeros tests de administrador
 
