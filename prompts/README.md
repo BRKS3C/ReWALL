@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`10b2-aprobar-y-fusionar.md`](10b2-aprobar-y-fusionar.md).
+**Siguiente**: [`10c-carpeta-atomica-ejecutor.md`](10c-carpeta-atomica-ejecutor.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 10b2 | [Aprobar los dos titulares y fusionar `feat/program-identity`](10b2-aprobar-y-fusionar.md) | pendiente; necesita al usuario |
 | 10c | [Ejecutor de administrador: crear su carpeta de forma atómica](10c-carpeta-atomica-ejecutor.md) | pendiente |
 | 11 | [Leer el estado de WFP en vivo y primeros tests de administrador](11-wfp-en-vivo.md) | pendiente |
 | 12 | [Eventos de red: registro, suscripción y recogida](12-eventos-de-red.md) | pendiente |
