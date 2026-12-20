@@ -1,0 +1,133 @@
+//! Enlaces simbólicos a la red: `LiveProbe` no los sigue (pendiente del prompt 10b).
+//!
+//! El `appId` de un evento es la ruta del proceso, y la carpeta donde está la puede controlar el
+//! usuario. Si ReWALL siguiera un enlace simbólico a `\\atacante\recurso`, Windows intentaría
+//! autenticarse ante ese equipo por SMB. Sin el Modo de desarrollador solo un administrador crea
+//! enlaces simbólicos (los *junctions* sin privilegios se prueban en `integration/live_probe.rs`).
+//!
+//! El destino es `\\192.0.2.1\recurso` (TEST-NET-1, RFC 5737: nadie responde). Si alguna
+//! consulta siguiera el enlace, SMB tardaría muchos segundos en rendirse: por eso cada una tiene
+//! que responder en menos de 1 s, además de decir "no se sabe" por el enlace.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rewall_model::{ProbeError, SystemProbe};
+use rewall_sys::LiveProbe;
+
+use crate::{TempDir, require_admin};
+
+const SHARE: &str = r"\\192.0.2.1\recurso";
+
+/// Lo más que puede tardar una consulta: seguir el enlace por SMB tardaría mucho más.
+const LIMIT: Duration = Duration::from_secs(1);
+
+/// Una carpeta de `%TEMP%` con `Red` (enlace simbólico de carpeta a [`SHARE`]) y `x.exe`
+/// (enlace simbólico de archivo a `SHARE\x.exe`). Crearlos no toca la red. Al soltarla se
+/// borran los dos enlaces (no lo que señalan) y la carpeta.
+struct NetworkLinks {
+    dir: TempDir,
+    dir_link: PathBuf,
+    file_link: PathBuf,
+}
+
+impl NetworkLinks {
+    fn new(tag: &str) -> Self {
+        let dir = TempDir::new(tag);
+        let dir_link = dir.path().join("Red");
+        let file_link = dir.path().join("x.exe");
+        std::os::windows::fs::symlink_dir(SHARE, &dir_link)
+            .expect("como administrador se crea un enlace simbólico de carpeta");
+        std::os::windows::fs::symlink_file(format!(r"{SHARE}\x.exe"), &file_link)
+            .expect("como administrador se crea un enlace simbólico de archivo");
+        Self {
+            dir,
+            dir_link,
+            file_link,
+        }
+    }
+}
+
+impl Drop for NetworkLinks {
+    fn drop(&mut self) {
+        // `remove_dir` y `remove_file` borran el enlace, sin seguirlo. Después, al soltarse el
+        // campo `dir`, `TempDir` borra la carpeta.
+        let _ = std::fs::remove_dir(&self.dir_link);
+        let _ = std::fs::remove_file(&self.file_link);
+    }
+}
+
+/// Hace una consulta y falla si tarda [`LIMIT`] o más.
+fn timed<R>(what: &str, path: &Path, query: impl FnOnce() -> R) -> R {
+    let start = Instant::now();
+    let result = query();
+    let elapsed = start.elapsed();
+    println!("{what}(enlace a la red): {elapsed:?}");
+    assert!(
+        elapsed < LIMIT,
+        "{what}({}) tardó {elapsed:?}: parece que siguió el enlace hasta la red",
+        path.display()
+    );
+    result
+}
+
+/// "No se sabe", y el motivo habla del enlace.
+fn assert_unknown_by_link(what: &str, path: &Path, error: &ProbeError) {
+    assert!(
+        error.reason.contains("enlace"),
+        "{what}({}): el motivo no habla del enlace: {error}",
+        path.display()
+    );
+}
+
+/// Las tres consultas que abren una ruta, sobre una que pasa por un enlace a la red.
+fn assert_not_followed(path: &Path) {
+    let error = timed("program_identity", path, || {
+        LiveProbe.program_identity(path)
+    })
+    .expect_err("el enlace no se sigue: no se sabe");
+    assert_unknown_by_link("program_identity", path, &error);
+
+    let error = timed("file_exists", path, || LiveProbe.file_exists(path))
+        .expect_err("el enlace no se sigue: no se sabe");
+    assert_unknown_by_link("file_exists", path, &error);
+
+    let error = timed("dos_to_nt_path", path, || LiveProbe.dos_to_nt_path(path))
+        .expect_err("el enlace no se sigue: no se sabe");
+    assert_unknown_by_link("dos_to_nt_path", path, &error);
+}
+
+#[test]
+fn un_enlace_simbolico_de_carpeta_a_la_red_en_medio_de_la_ruta_no_se_sigue() {
+    require_admin();
+    let links = NetworkLinks::new("enlace-carpeta");
+    assert_not_followed(&links.dir_link.join("x.exe"));
+    // Y el propio enlace como último elemento.
+    assert_not_followed(&links.dir_link);
+}
+
+#[test]
+fn un_enlace_simbolico_de_archivo_a_la_red_al_final_de_la_ruta_no_se_sigue() {
+    require_admin();
+    let links = NetworkLinks::new("enlace-archivo");
+    assert_not_followed(&links.file_link);
+}
+
+#[test]
+fn los_enlaces_a_la_red_se_borran_al_acabar() {
+    require_admin();
+    let links = NetworkLinks::new("enlace-borrado");
+    let root = links.dir.path().to_owned();
+    assert!(
+        std::fs::symlink_metadata(&links.dir_link)
+            .expect("existe el enlace de carpeta")
+            .file_type()
+            .is_symlink()
+    );
+    drop(links);
+    assert!(
+        std::fs::symlink_metadata(&root).is_err(),
+        "la carpeta temporal se borra con sus enlaces: {}",
+        root.display()
+    );
+}

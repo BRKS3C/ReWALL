@@ -158,8 +158,8 @@ mod tests {
     }
 
     /// El `amwall default-catch-all` del fixture, tal como lo escribe netsh, pero sin
-    /// `providerKey` (el caso que `effective_provider` debe resolver) y con un flag que el
-    /// modelo no conoce (`HAS_FILTER_ORIGIN`, de Windows 11).
+    /// `providerKey` (el caso que `effective_provider` debe resolver) y con el flag
+    /// `HAS_FILTER_ORIGIN` de Windows 11 (el bit 0x1000, que el SDK llama `RESERVED0`).
     const CATCH_ALL: &str = r#"
 				<item>
 					<filterKey>{bf69460a-a97b-4bda-b915-906bb00d41a7}</filterKey>
@@ -209,6 +209,19 @@ mod tests {
         parse_state_str(xml).unwrap()
     }
 
+    /// Los nombres y descripciones se guardan tal cual, con sus espacios: Windows 11 tiene una
+    /// capa que se llama «Nivel MAC nativo de salida rápido » (con un espacio al final) y la API
+    /// de WFP la da así (test de administrador `snapshot_coincide_con_netsh_wfp_show_state`).
+    #[test]
+    fn names_keep_their_spaces() {
+        let body = "<displayData><name>Nivel MAC nativo de salida rápido </name>\
+                    <description>  con espacios  </description></displayData>";
+        let snap = parse(&sample(&filter_xml("<filterId>7</filterId>", body)));
+        let f = snap.filter_by_id(7).unwrap();
+        assert_eq!(f.name, "Nivel MAC nativo de salida rápido ");
+        assert_eq!(f.description, "  con espacios  ");
+    }
+
     #[test]
     fn reads_every_section() {
         let snap = parse(&sample(CATCH_ALL));
@@ -245,9 +258,9 @@ mod tests {
         assert!(f.description.starts_with("amwall: catch-all"));
         assert_eq!(
             f.flags.bits,
-            filter::PERSISTENT | filter::CLEAR_ACTION_RIGHT
+            filter::PERSISTENT | filter::CLEAR_ACTION_RIGHT | filter::HAS_FILTER_ORIGIN
         );
-        assert_eq!(f.flags.unknown, ["FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN"]);
+        assert!(f.flags.unknown.is_empty(), "{:?}", f.flags.unknown);
         assert_eq!(f.provider_key, None);
         assert_eq!(f.layer_key, wellknown::FWPM_LAYER_ALE_AUTH_CONNECT_V4);
         assert_eq!(f.sublayer_key, Key::parse(AMWALL_SUBLAYER));

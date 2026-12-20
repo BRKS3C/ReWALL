@@ -18,6 +18,10 @@ pub mod filter {
     pub const GAMEOS_ONLY: u32 = 0x200;
     pub const SILENT_MODE: u32 = 0x400;
     pub const IPSEC_NO_ACQUIRE_INITIATE: u32 = 0x800;
+    /// Así llama Windows 11 (26300, en `netsh wfp`) al bit que el SDK 10.0.26100 llama
+    /// `RESERVED0`. Comprobado con la API: los 186 filtros que netsh marca con él traen 0x1000.
+    pub const HAS_FILTER_ORIGIN: u32 = 0x1000;
+    /// Nombre del SDK 10.0.26100 para [`HAS_FILTER_ORIGIN`].
     pub const RESERVED0: u32 = 0x1000;
     pub const RESERVED1: u32 = 0x2000;
     pub const RESERVED2: u32 = 0x4000;
@@ -39,8 +43,10 @@ pub mod sublayer {
 pub struct FlagTable {
     /// Prefijo de los nombres completos: `FWPM_FILTER_FLAG_`.
     pub prefix: &'static str,
-    /// Bit y nombre corto (sin el prefijo).
+    /// Bit y nombre corto (sin el prefijo). Es el nombre que se muestra.
     pub entries: &'static [(u32, &'static str)],
+    /// Otros nombres de un bit de `entries`, que se aceptan al leer pero no se muestran.
+    pub aliases: &'static [(u32, &'static str)],
 }
 
 pub const FILTER_FLAGS: FlagTable = FlagTable {
@@ -67,10 +73,11 @@ pub const FILTER_FLAGS: FlagTable = FlagTable {
             filter::IPSEC_NO_ACQUIRE_INITIATE,
             "IPSEC_NO_ACQUIRE_INITIATE",
         ),
-        (filter::RESERVED0, "RESERVED0"),
+        (filter::HAS_FILTER_ORIGIN, "HAS_FILTER_ORIGIN"),
         (filter::RESERVED1, "RESERVED1"),
         (filter::RESERVED2, "RESERVED2"),
     ],
+    aliases: &[(filter::RESERVED0, "RESERVED0")],
 };
 
 pub const PROVIDER_FLAGS: FlagTable = FlagTable {
@@ -79,27 +86,32 @@ pub const PROVIDER_FLAGS: FlagTable = FlagTable {
         (provider::PERSISTENT, "PERSISTENT"),
         (provider::DISABLED, "DISABLED"),
     ],
+    aliases: &[],
 };
 
 pub const SUBLAYER_FLAGS: FlagTable = FlagTable {
     prefix: "FWPM_SUBLAYER_FLAG_",
     entries: &[(sublayer::PERSISTENT, "PERSISTENT")],
+    aliases: &[],
 };
 
 impl FlagTable {
-    /// Bit de un nombre completo (`FWPM_FILTER_FLAG_PERSISTENT`) o corto (`PERSISTENT`).
+    /// Bit de un nombre completo (`FWPM_FILTER_FLAG_PERSISTENT`) o corto (`PERSISTENT`), sea
+    /// el que se muestra o uno de sus otros nombres.
     pub fn bit(&self, name: &str) -> Option<u32> {
         let short = name.strip_prefix(self.prefix).unwrap_or(name);
         self.entries
             .iter()
+            .chain(self.aliases)
             .find(|(_, n)| *n == short)
             .map(|(bit, _)| *bit)
     }
 }
 
 /// Flags de un objeto. La API da un número; `netsh wfp` da nombres, y alguno puede no estar
-/// en la tabla (en Windows 11 26300 aparece `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`, que el SDK
-/// 26100 no trae). Esos se guardan tal cual en `unknown`: nunca hacen fallar.
+/// en la tabla (un Windows más nuevo puede nombrar un bit que el SDK no trae, como pasó con
+/// `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN` hasta comprobar con la API que es 0x1000). Esos se
+/// guardan tal cual en `unknown`: nunca hacen fallar.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Flags {
     pub bits: u32,
@@ -177,7 +189,7 @@ mod tests {
         let d = |bits| Flags::new(bits).describe(&FILTER_FLAGS);
         assert_eq!(d(0x9), "PERSISTENT|CLEAR_ACTION_RIGHT");
         assert_eq!(d(0), "-");
-        assert_eq!(d(0x1004), "HAS_PROVIDER_CONTEXT|RESERVED0");
+        assert_eq!(d(0x1004), "HAS_PROVIDER_CONTEXT|HAS_FILTER_ORIGIN");
         assert_eq!(d(0x8001), "PERSISTENT|0x8000");
         assert_eq!(
             Flags::new(0x11).describe(&PROVIDER_FLAGS),
@@ -191,18 +203,39 @@ mod tests {
             [
                 "FWPM_FILTER_FLAG_PERSISTENT",
                 "CLEAR_ACTION_RIGHT",
-                "FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN",
+                "FWPM_FILTER_FLAG_INVENTADO",
             ],
             &FILTER_FLAGS,
         );
         assert_eq!(flags.bits, filter::PERSISTENT | filter::CLEAR_ACTION_RIGHT);
-        assert_eq!(flags.unknown, ["FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN"]);
+        assert_eq!(flags.unknown, ["FWPM_FILTER_FLAG_INVENTADO"]);
         assert!(flags.contains(filter::CLEAR_ACTION_RIGHT));
         assert!(!flags.contains(filter::DISABLED));
         assert_eq!(
             flags.describe(&FILTER_FLAGS),
-            "PERSISTENT|CLEAR_ACTION_RIGHT|HAS_FILTER_ORIGIN"
+            "PERSISTENT|CLEAR_ACTION_RIGHT|INVENTADO"
         );
         assert_eq!(SUBLAYER_FLAGS.bit("FWPM_SUBLAYER_FLAG_PERSISTENT"), Some(1));
+    }
+
+    /// netsh de Windows 11 escribe `HAS_FILTER_ORIGIN` y la API da 0x1000 en los mismos
+    /// filtros (test de administrador `snapshot_coincide_con_netsh_wfp_show_state`): con los dos
+    /// nombres, netsh y la API dan las mismas flags.
+    #[test]
+    fn has_filter_origin_es_el_bit_0x1000_que_el_sdk_llama_reserved0() {
+        for name in [
+            "FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN",
+            "HAS_FILTER_ORIGIN",
+            "FWPM_FILTER_FLAG_RESERVED0",
+        ] {
+            let flags = Flags::from_names([name, "FWPM_FILTER_FLAG_PERSISTENT"], &FILTER_FLAGS);
+            assert_eq!(flags, Flags::new(0x1001), "{name}");
+        }
+        assert_eq!(filter::HAS_FILTER_ORIGIN, filter::RESERVED0);
+        // Se muestra con el nombre de Windows, no con el del SDK.
+        assert_eq!(
+            Flags::new(0x1001).describe(&FILTER_FLAGS),
+            "PERSISTENT|HAS_FILTER_ORIGIN"
+        );
     }
 }

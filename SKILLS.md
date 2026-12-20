@@ -409,9 +409,11 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     WOF los esconde: se ven y se leen como archivos normales (test con `compact`).
   - En Windows 11, `COM1.exe` ya no se abre como el puerto serie ni por ruta normal; con la
     apertura relativa tampoco en Windows 10 (test con un `COM1.exe` creado con `\\?\`).
-  - El Modo de desarrollador no está activo en este PC: el test con un enlace simbólico a
-    `\\192.0.2.1\recurso` va en los tests de administrador (prompt 11). Los *junctions*
-    (`mklink /J`) no piden privilegios y prueban lo mismo con una carpeta local.
+  - El Modo de desarrollador no está activo en este PC: el test con enlaces simbólicos a
+    `\\192.0.2.1\recurso` (de carpeta, en medio de la ruta, y de archivo, al final) está en
+    los tests de administrador (`tests/admin/enlace_a_la_red.rs`, prompt 11): las tres
+    consultas dicen "no se sabe" por el enlace en unos 150-270 µs, sin tocar la red. Los
+    *junctions* (`mklink /J`) no piden privilegios y prueban lo mismo con una carpeta local.
 - **Comprobado**: 2026-12-19 (prompts 09, 09b y 10) y 2026-12-20 (prompt 10b), con
   `tests/integration/live_probe.rs` sin administrador. En este PC, `C:` es
   `\Device\HarddiskVolume2`, y amwall sale "NO instalado" por su propio «Allow amwall.exe»: ni
@@ -541,9 +543,14 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     `ALE_AUTH_CONNECT_V4`).
   - Claves: el nombre de `fwpmu.h` si netsh lo conoce (`FWPM_SUBLAYER_MPSSVC_WF`) o el GUID
     entre llaves. Un `<providerKey/>` o `<serviceName/>` vacío significa "no tiene".
-  - Flags como nombres (`<item>FWPM_FILTER_FLAG_PERSISTENT</item>`). Los que no conoce el SDK
-    salen por su nombre (`FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`, 186 filtros), y los bits que
-    netsh no sabe nombrar, en hexadecimal de 8 cifras (`00000020`, visto en callouts).
+  - Flags como nombres (`<item>FWPM_FILTER_FLAG_PERSISTENT</item>`). Windows 11 26300 escribe
+    `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN` (186 filtros), que el SDK 26100 llama `RESERVED0`:
+    es el bit 0x1000 (comprobado con la API en el prompt 11), y el modelo acepta los dos
+    nombres (`FlagTable::aliases`). Los bits que netsh no sabe nombrar salen en hexadecimal
+    de 8 cifras (`00000020`, visto en callouts).
+  - Nombres y descripciones tal cual, en una línea: se leen **sin recortar**, porque alguno
+    lleva espacios a los lados y la API los da igual (en Windows 11, la capa «Nivel MAC nativo
+    de salida rápido », con un espacio al final).
   - Pesos: `<weight>` con `<type>` (`FWP_EMPTY`, `FWP_UINT8` o `FWP_UINT64`) y el valor en
     un elemento con el nombre del tipo (`<uint8>8</uint8>`); `<effectiveWeight>` siempre
     `FWP_UINT64`, en decimal. El peso de una subcapa, en cambio, es un número suelto.
@@ -609,6 +616,51 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - En la edición 2024 de Rust, dentro de una `unsafe fn` también hace falta un bloque
     `unsafe { }` para cada operación insegura.
 
+### Leer WFP en vivo (`rewall_sys::wfp`)
+- **Cuándo**: para sacar de la API el mismo `WfpSnapshot` que da `rewall-netsh` de una copia
+  de `netsh wfp show state`, o un filtro por su `filterId`. Exige administrador.
+- **Cómo**: `rewall_sys::wfp::snapshot()` (abre el motor y lo lee todo) o
+  `Engine::open()?` y después `snapshot()`, `providers()`, `sublayers()`, `layers()`,
+  `filters()` o `filter_by_id(id)` (`Ok(None)` con `FWP_E_FILTER_NOT_FOUND`).
+  `wfp::is_elevated()` dice si el token del proceso está elevado. Para medir:
+  `cargo build --release -p rewall-sys --example wfp_snapshot` y lanzar
+  `target\release\examples\wfp_snapshot.exe 30` con la tarea de administrador (solo escribe
+  recuentos y tiempos).
+- **Cómo está hecho** (`crates/rewall-sys/src/wfp/`):
+  - `FwpmEngineOpen0` con `PCWSTR::null()`, `RPC_C_AUTHN_WINNT` y sin sesión: normal, no
+    dinámica, porque no crea nada. Sin administrador abrir funciona y enumerar da acceso
+    denegado (5).
+  - La foto se lee en una **transacción de solo lectura** (`FwpmTransactionBegin0` con
+    `FWPM_TXN_READ_ONLY`, cerrada con `FwpmTransactionAbort0` en `Drop`): proveedores,
+    subcapas, capas y filtros son coherentes entre sí.
+  - Cada enumeración, con su `EnumApi` (`create`, `next`, `destroy`): las funciones `Enum0` y
+    `DestroyEnumHandle0` del crate `windows` sirven tal cual como `unsafe fn`; `Create…` lleva
+    una clausura (la plantilla es un `Option<*const …>`). Páginas de 256; cada array se
+    libera con `FwpmFreeMemory0` (`FwpMemory`) al acabar su vuelta.
+  - Las uniones (`FWP_VALUE0`, `FWP_CONDITION_VALUE0`) se leen por su `type`, con una macro
+    para los miembros comunes. SID con `IsValidSid` y `ConvertSidToStringSidW`; descriptor
+    de seguridad con `RtlValidRelativeSecurityDescriptor(sd, tamaño del blob, 0)` (feature
+    `Wdk_System_SystemServices`) antes de `ConvertSecurityDescriptorToStringSecurityDescriptorW`
+    con propietario, grupo, DACL y SACL: da el mismo SDDL que netsh. Las dos cadenas se
+    liberan con `LocalFree` (`LocalString`).
+  - **Presupuesto** (revisión de seguridad del prompt 11): cada objeto, condición, texto y
+    blob se cobra de `MAX_SNAPSHOT_BYTES` (256 MiB por lectura, como `MAX_STATE_BYTES` de
+    netsh) **antes** de copiarlo; si se agota, `WfpError::TooLarge`. Los datos los escriben
+    otros productos (P3) y no pueden inflar sin tope la memoria.
+- **Ojo**:
+  - `Engine` no es `Send` (lleva un `HANDLE`): para la suscripción del prompt 12, cada hilo
+    abre su motor o se envuelve con cuidado.
+  - Los nombres que da la API pueden llevar caracteres de control (ESC), que un XML de netsh
+    no puede traer: hay que limpiarlos antes de imprimirlos (prompt 13).
+  - netsh y la API coinciden en todo (claves, `filterId`, nombres, pesos, flags, acción,
+    capa, subcapa, proveedor y **todos los valores de las condiciones**) una vez que el modelo
+    conoce `HAS_FILTER_ORIGIN` y netsh deja de recortar los nombres: test de administrador
+    `snapshot_coincide_con_netsh_wfp_show_state`.
+- **Rendimiento** (Ryzen 5 5600, release, 30 vueltas): 14 proveedores, 20 subcapas, 99 capas y
+  622 filtros con sus condiciones en 46 ms de mediana (45,6-49,3 ms). El prototipo tardaba
+  47 ms sin capas ni condiciones.
+- **Comprobado**: 2026-12-20 (prompt 11), con los tests de administrador de `tests/admin/`.
+
 ## Claude: herramientas para trabajar mejor
 
 ### Ejecutar como administrador sin aviso de UAC
@@ -673,6 +725,37 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   de la carpeta mientras `install.ps1` la crea, vio la carpeta heredando permisos en 3 de 3
   ejecuciones con `New-Item`; con `CreateDirectoryW`, en 3 de 3 solo vio el descriptor
   protegido (más de 3000 lecturas cada vez), y A, B y C siguen en verde.
+
+### Tests de administrador de Rust (`tests/admin/`)
+- **Cuándo**: lo que lee o escribe la WFP real, crea enlaces simbólicos o necesita
+  administrador por otra razón. Política en `tests/README.md`, "Tests que necesitan
+  administrador".
+- **Cómo**:
+  - Viven en `tests/admin/` (`main.rs` y un módulo por tema), test `admin` del crate
+    `rewall-tests` con `required-features = ["admin-tests"]`: sin la feature no se compilan.
+  - Cada test empieza por `require_admin()` (`tests/admin/main.rs`), que **falla** si el
+    proceso no está elevado (`rewall_sys::wfp::is_elevated`). `TempDir` da una carpeta de
+    `%TEMP%` que se borra al soltarla.
+  - Compilarlos antes como usuario normal (así el trabajo elevado no compila nada):
+    `cargo test -p rewall-tests --features admin-tests --no-run`.
+  - Lanzarlos con la tarea:
+    `powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800`.
+    El script ejecuta `cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture`
+    (también los de integración, elevados) con la salida en `target\admin-tests.log` y busca
+    después restos del proveedor y la subcapa de los tests en `netsh wfp show filters
+    verbose=on` y `netsh wfp show state`, en una carpeta de `%TEMP%` que borra. Añade al log
+    una línea `RESTOS: …` y sale con el código de cargo, con 1 si hay restos, o con 0.
+  - Leer el resultado: `Get-Content target\admin-tests.log -Tail 40`. Los tests escriben con
+    `println!` recuentos y tiempos (nunca nombres ni rutas, salvo en los mensajes de fallo).
+  - `scripts/check.ps1` los compila y revisa con clippy (`--features admin-tests`), sin
+    ejecutarlos.
+- **Ojo**:
+  - Los de coherencia con netsh comparan dos fotos de la API (antes y después de netsh) y
+    solo toleran que cambien objetos dinámicos; uno persistente que cambie entre medias es un
+    fallo.
+  - Un fallo que tenga muchas diferencias se lee agrupado por tipo (cuántas y tres ejemplos).
+- **Comprobado**: 2026-12-20 (prompt 11): 6 tests de administrador y los 42 de integración
+  pasan elevados, en 0,5 s, con 0 restos.
 
 ### Revisión de seguridad con la skill `security-audit`
 - **Cuándo**: toda búsqueda de vulnerabilidades o auditoría (`CLAUDE.md`, "Revisión de
@@ -1021,6 +1104,10 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   (por nombre y por GUID) para buscar con `binary_search`.
 - **Ojo**: `netsh wfp` escribe los nombres de `fwpmu.h` (`FWPM_SUBLAYER_MPSSVC_WF`) en vez del
   GUID. Todos los nombres de claves del estado real del 2026-12-18 están en la tabla, pero
-  las flags no salen de ahí: Windows 11 26300 escribe `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`,
-  que el SDK 26100 no define; el modelo la guarda en `Flags::unknown`.
+  las flags no salen de ahí: Windows 11 26300 escribe `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`
+  para el bit que el SDK 26100 llama `RESERVED0` (0x1000), y la tabla de flags del modelo
+  (`flags.rs`) lo lleva a mano con los dos nombres. Un test de `rewall-sys`
+  (`los_guid_conocidos_coinciden_con_los_del_crate_windows`) compara los 316 GUID que también
+  trae el crate `windows` 0.101 (le faltan `FWPM_CONDITION_ALE_PACKAGE_FAMILY_NAME` y
+  `FWPM_CONDITION_RPC_OPNUM`), y otros, las flags, las acciones y las comparaciones.
 - **Comprobado**: 2026-12-18 (prompt 04), SDK 10.0.26100.0.

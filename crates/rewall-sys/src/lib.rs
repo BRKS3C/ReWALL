@@ -3,8 +3,9 @@
 //! De momento tiene [`LiveProbe`], el [`SystemProbe`](rewall_model::SystemProbe) real: servicios,
 //! si existe un archivo, "Programas instalados", las carpetas de programas y las rutas NT a
 //! rutas normales (prompt 09); las mayúsculas reales de esas rutas, la conversión normal → NT y
-//! la identidad de un programa: versión y firma (prompt 10). Llegarán la lectura de WFP (11) y los
-//! eventos de red (12). Reglas (`CLAUDE.md`, "Convenciones"):
+//! la identidad de un programa: versión y firma (prompt 10). Y [`wfp`]: el estado de WFP en vivo,
+//! de solo lectura (prompt 11). Llegarán los eventos de red (12). Reglas (`CLAUDE.md`,
+//! "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -12,7 +13,7 @@
 //! - **Nunca se toca la red** (contrato de `SystemProbe`): una ruta que no es de una unidad
 //!   local no se consulta.
 //!
-//! Ninguna consulta de este crate necesita administrador.
+//! Ninguna consulta de [`LiveProbe`] necesita administrador; leer WFP ([`wfp`]) sí.
 
 mod appid;
 mod files;
@@ -24,6 +25,7 @@ mod registry;
 mod services;
 mod signature;
 mod version;
+pub mod wfp;
 
 pub use live::LiveProbe;
 

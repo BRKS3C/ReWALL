@@ -67,32 +67,35 @@ podrían interferir entre sí.
 
 Claude Code no se ejecuta elevado y el usuario no quiere aceptar avisos de UAC. Claude los
 lanza con la tarea de administrador (`SKILLS.md`, "Ejecutar como administrador sin aviso de
-UAC"), mediante un script de `tests/admin/` (solo ASCII), por ejemplo
-`tests/admin/run-admin-tests.ps1`:
+UAC") mediante `tests/admin/run-admin-tests.ps1` (solo ASCII). Ese script ejecuta
+`cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture` con la
+salida en `target\admin-tests.log` y después hace la comprobación de restos (ver "Los tests
+que crean filtros usan sesiones WFP dinámicas"), cuyo resultado añade al final del log
+(`RESTOS: …`). Sale con el código de cargo si algún test falla, con 1 si quedan restos o no se
+pudieron comprobar y con 0 si todo va bien.
+
+Se compila antes como usuario normal, se lanza desde una consola normal y después se lee el
+log:
 
 ```powershell
-# Raiz del repositorio: dos niveles por encima de tests\admin
-Set-Location (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
-cmd /c "cargo test -p rewall-tests --features admin-tests -- --test-threads=1 > target\admin-tests.log 2>&1"
-exit $LASTEXITCODE
-```
-
-Se lanza desde una consola normal y después se lee el log:
-
-```powershell
+cargo test -p rewall-tests --features admin-tests --no-run
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 Get-Content target\admin-tests.log -Tail 40
 ```
+
+`scripts/check.ps1` también los compila y los revisa con clippy (`--features admin-tests`),
+pero no los ejecuta.
 
 El primer script de `admin/` es `claude-admin-install.ps1` (2026-12-20): prueba el
 `install.ps1` de la copia del ejecutor (`scripts/claude-admin/`) en una carpeta de `%TEMP%`,
 imprime OK o FALLA por cada comprobación y sale con 0 o 1. Se lanza igual, con
 `-Script tests\admin\claude-admin-install.ps1 -TimeoutSec 300`, y no deja restos.
 
-La tarea está comprobada; los tests de administrador de Rust **todavía no** (aún no hay
-código).
-Cuando funcione, se pasa a `SKILLS.md` con los ajustes que hagan falta. El nombre del crate
-(`rewall-tests`) es provisional y se fija en el plan.
+Los tests de administrador de Rust están comprobados desde el 2026-12-20 (prompt 11):
+`admin/wfp_en_vivo.rs` (la WFP real leída con `rewall_sys::wfp`, sola y frente a `netsh wfp
+show state`) y `admin/enlace_a_la_red.rs` (enlaces simbólicos a `\\192.0.2.1\recurso` que
+`LiveProbe` no sigue). Ninguno crea objetos en WFP. La receta, con lo que hay que saber, está
+en `SKILLS.md`, "Tests de administrador de Rust (`tests/admin/`)".
 
 ## Los tests que crean filtros usan sesiones WFP dinámicas
 
