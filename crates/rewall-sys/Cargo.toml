@@ -7,6 +7,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Apoyo a los tests de administrador (wfp::test_support): una sesion WFP dinamica con el
+# proveedor, la subcapa y un filtro de bloqueo de los tests. Nunca entra en ReWALL: solo la
+# activa la feature `admin-tests` de rewall-tests.
+test-support = []
+
 [dependencies]
 rewall-model.workspace = true
 

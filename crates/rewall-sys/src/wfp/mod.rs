@@ -1,22 +1,32 @@
-//! Estado de WFP en vivo (`fwpuclnt.dll`): proveedores, subcapas, capas y filtros con todas sus
-//! condiciones, convertidos al modelo. Es el mismo [`WfpSnapshot`] que saca `rewall-netsh` de
-//! una copia de `netsh wfp show state`, pero leído de la API en el momento.
+//! WFP en vivo (`fwpuclnt.dll`): el estado (proveedores, subcapas, capas y filtros con todas sus
+//! condiciones, convertidos al modelo) y los eventos de red. El estado es el mismo
+//! [`WfpSnapshot`] que saca `rewall-netsh` de una copia de `netsh wfp show state`, pero leído de
+//! la API en el momento.
 //!
 //! - **Solo lectura**: la sesión con el motor es normal (no dinámica) y no añade, cambia ni
-//!   borra nada.
+//!   borra nada. La única excepción es [`test_support`] (feature `test-support`, solo para los
+//!   tests de administrador), que crea objetos en una sesión dinámica.
 //! - Leer exige administrador (o ser uno de los servicios con permiso): sin él, abrir el motor
 //!   funciona, pero enumerar devuelve acceso denegado ([`WfpError::is_access_denied`]).
 //! - Los handles y la memoria de WFP se liberan con `Drop`: el motor (`FwpmEngineClose0`), los
 //!   handles de enumeración (`Fwpm…DestroyEnumHandle0`), la transacción de lectura
-//!   (`FwpmTransactionAbort0`) y todo lo que reserva WFP (`FwpmFreeMemory0`).
+//!   (`FwpmTransactionAbort0`), la suscripción a eventos (`FwpmNetEventUnsubscribe0`) y todo lo
+//!   que reserva WFP (`FwpmFreeMemory0`).
 //! - [`Engine::snapshot`] lo lee todo dentro de una transacción de solo lectura: la foto es
 //!   coherente aunque otro programa cambie WFP mientras tanto.
-//! - Lo que se copia tiene un tope, [`MAX_SNAPSHOT_BYTES`] por lectura: los datos los escriben
-//!   otros productos y no pueden inflar sin límite la memoria del lector.
+//! - Eventos de red: el estado de su recogida ([`Engine::event_collection_status`]), el
+//!   registro ([`Engine::net_events`]) y la suscripción en tiempo real ([`subscribe`]).
+//! - Lo que se copia tiene un tope, [`MAX_SNAPSHOT_BYTES`] por lectura y [`MAX_EVENT_BYTES`]
+//!   por evento recibido: los datos los escriben otros productos y no pueden inflar sin límite
+//!   la memoria del lector.
 //! - Ningún puntero de WFP sale de este módulo: hacia fuera solo hay tipos de `rewall-model`.
 
 mod convert;
+mod events;
 mod token;
+
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 #[cfg(test)]
 mod tests;
@@ -28,10 +38,11 @@ use std::ptr::null_mut;
 use convert::{Budget, OverBudget};
 use rewall_model::{Filter, LayerInfo, Provider, SnapshotParts, SubLayer, WfpSnapshot};
 use windows::Win32::Foundation::{
-    E_ACCESSDENIED, ERROR_ACCESS_DENIED, FWP_E_FILTER_NOT_FOUND, HANDLE, WIN32_ERROR,
+    E_ACCESSDENIED, ERROR_ACCESS_DENIED, FWP_E_FILTER_NOT_FOUND, FWP_E_NET_EVENTS_DISABLED, HANDLE,
+    WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FWPM_FILTER0, FWPM_LAYER0, FWPM_PROVIDER0, FWPM_SUBLAYER0, FWPM_TXN_READ_ONLY,
+    FWPM_FILTER0, FWPM_LAYER0, FWPM_PROVIDER0, FWPM_SESSION0, FWPM_SUBLAYER0, FWPM_TXN_READ_ONLY,
     FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterCreateEnumHandle0, FwpmFilterDestroyEnumHandle0,
     FwpmFilterEnum0, FwpmFilterGetById0, FwpmFreeMemory0, FwpmLayerCreateEnumHandle0,
     FwpmLayerDestroyEnumHandle0, FwpmLayerEnum0, FwpmProviderCreateEnumHandle0,
@@ -42,6 +53,7 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
 use windows::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 use windows::core::{HRESULT, PCWSTR};
 
+pub use events::{DEFAULT_CHANNEL_CAPACITY, MAX_EVENT_BYTES, NetEventSubscription, subscribe};
 pub use token::is_elevated;
 
 /// Lo más que se copia de WFP en una lectura ([`Engine::snapshot`], una enumeración o
@@ -71,6 +83,12 @@ impl WfpError {
         matches!(self, Self::Api { code, .. }
             if *code == ERROR_ACCESS_DENIED.0 || *code == E_ACCESSDENIED.0 as u32)
     }
+
+    /// `true` si falló porque la recogida de eventos de red está apagada
+    /// (`FWP_E_NET_EVENTS_DISABLED`, `FWPM_ENGINE_COLLECT_NET_EVENTS` a 0).
+    pub fn is_net_events_disabled(&self) -> bool {
+        matches!(self, Self::Api { code, .. } if *code == FWP_E_NET_EVENTS_DISABLED.0 as u32)
+    }
 }
 
 impl fmt::Display for WfpError {
@@ -88,6 +106,9 @@ impl fmt::Display for WfpError {
         write!(f, "{call} devolvió 0x{code:08X}")?;
         if self.is_access_denied() {
             return f.write_str(" (acceso denegado: leer WFP exige ser administrador)");
+        }
+        if self.is_net_events_disabled() {
+            return f.write_str(" (la recogida de eventos de red de WFP está apagada)");
         }
         // Los errores de Win32 son números pequeños; los demás ya son un HRESULT.
         let hresult = match u16::try_from(code) {
@@ -237,11 +258,24 @@ impl Engine {
     /// Abre una sesión normal (no dinámica) con el motor local. Funciona sin administrador;
     /// lo que lo exige es leer.
     pub fn open() -> Result<Self, WfpError> {
+        Self::open_with(None)
+    }
+
+    /// Abre una sesión con el motor local; sin `session`, una normal.
+    fn open_with(session: Option<&FWPM_SESSION0>) -> Result<Self, WfpError> {
         let mut handle = HANDLE::default();
-        // SAFETY: `serverName` tiene que ser nulo (motor local); sin credenciales ni sesión
-        // (las del hilo y una sesión normal). `handle` es una salida válida.
-        let code =
-            unsafe { FwpmEngineOpen0(PCWSTR::null(), RPC_C_AUTHN_WINNT, None, None, &mut handle) };
+        // SAFETY: `serverName` tiene que ser nulo (motor local); sin credenciales (las del
+        // hilo). `session` es nula o una sesión válida durante la llamada (WFP la copia), y
+        // `handle` es una salida válida.
+        let code = unsafe {
+            FwpmEngineOpen0(
+                PCWSTR::null(),
+                RPC_C_AUTHN_WINNT,
+                None,
+                session.map(std::ptr::from_ref),
+                &mut handle,
+            )
+        };
         check("FwpmEngineOpen0", code)?;
         Ok(Self { handle })
     }

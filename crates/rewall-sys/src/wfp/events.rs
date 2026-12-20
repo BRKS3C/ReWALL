@@ -1,0 +1,295 @@
+//! Eventos de red de WFP: el estado de su recogida, el registro circular y la suscripción en
+//! tiempo real (`SKILLS.md`, "Eventos de red").
+//!
+//! - [`Engine::event_collection_status`] lee `FWPM_ENGINE_COLLECT_NET_EVENTS` y las palabras
+//!   clave con `FwpmEngineGetOption0`. **No cambia nada.**
+//! - [`Engine::net_events`] lee el registro (`FwpmNetEventEnum5`, por páginas): una foto del
+//!   momento, de unos 100 a 150 eventos, que se vacía al reiniciar.
+//! - [`Engine::subscribe`] y [`subscribe`] se suscriben con `FwpmNetEventSubscribe4`. El
+//!   *callback* convierte cada evento al modelo y lo manda por un canal acotado, sin
+//!   bloquearse nunca; lo que no cabe se cuenta en [`NetEventSubscription::lost`]. Soltar la
+//!   suscripción llama a `FwpmNetEventUnsubscribe0`.
+//!
+//! Todo exige administrador (o ser uno de los servicios con permiso).
+
+use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+
+use rewall_model::{EventCollectionStatus, NetEvent};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
+    FWP_UINT32, FWP_VALUE0, FWPM_ENGINE_COLLECT_NET_EVENTS,
+    FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS, FWPM_ENGINE_OPTION, FWPM_NET_EVENT_SUBSCRIPTION0,
+    FWPM_NET_EVENT5, FwpmEngineGetOption0, FwpmNetEventCreateEnumHandle0,
+    FwpmNetEventDestroyEnumHandle0, FwpmNetEventEnum5, FwpmNetEventSubscribe4,
+    FwpmNetEventUnsubscribe0,
+};
+
+use super::convert::{self, Budget};
+use super::{Engine, EnumApi, FwpMemory, WfpError, check, full_budget};
+
+/// Lo más que se copia de un evento que llega por la suscripción: 256 KiB. Un `appId` es una
+/// ruta (32 767 caracteres como mucho, unos 96 KiB en UTF-8) y los SID son pequeños; un evento
+/// que pase de aquí no se manda y cuenta en [`NetEventSubscription::lost`].
+pub const MAX_EVENT_BYTES: usize = 256 * 1024;
+
+/// Eventos que caben en el canal de [`subscribe`] por defecto si nadie los recoge. El registro
+/// de WFP guarda de 100 a 150; esto da margen para ráfagas.
+pub const DEFAULT_CHANNEL_CAPACITY: usize = 4096;
+
+// SAFETY (la clausura `create`): `Engine::enumerate`, el único que la llama, pasa el handle de
+// un motor abierto y una salida válida; sin plantilla se piden todos los eventos.
+const NET_EVENTS: EnumApi<FWPM_NET_EVENT5> = EnumApi {
+    create_call: "FwpmNetEventCreateEnumHandle0",
+    next_call: "FwpmNetEventEnum5",
+    create: |engine, handle| unsafe { FwpmNetEventCreateEnumHandle0(engine, None, handle) },
+    next: FwpmNetEventEnum5,
+    destroy: FwpmNetEventDestroyEnumHandle0,
+};
+
+impl Engine {
+    /// Una opción del motor de tipo `FWP_UINT32`; `None` si WFP da otro tipo.
+    fn option_u32(&self, option: FWPM_ENGINE_OPTION) -> Result<Option<u32>, WfpError> {
+        let mut value: *mut FWP_VALUE0 = null_mut();
+        // SAFETY: motor abierto y una salida válida; lo que reserva WFP lo libera `_memory`.
+        let code = unsafe { FwpmEngineGetOption0(self.handle, option, &mut value) };
+        let _memory = FwpMemory(value.cast());
+        check("FwpmEngineGetOption0", code)?;
+        // SAFETY: WFP devolvió un valor (o nulo) que vive hasta que se libere `_memory`. Se lee
+        // el miembro de la unión que indica `type`.
+        Ok(unsafe { value.as_ref() }
+            .filter(|v| v.r#type == FWP_UINT32)
+            .map(|v| unsafe { v.Anonymous.uint32 }))
+    }
+
+    /// Si WFP está recogiendo eventos de red y con qué palabras clave (requisito R09). Solo
+    /// lee: ReWALL no cambia las palabras clave (decisión de `PLANS.md`).
+    pub fn event_collection_status(&self) -> Result<EventCollectionStatus, WfpError> {
+        Ok(EventCollectionStatus {
+            collect_net_events: self.option_u32(FWPM_ENGINE_COLLECT_NET_EVENTS)?,
+            keywords: self.option_u32(FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS)?,
+        })
+    }
+
+    /// Los eventos del registro circular de WFP, en el orden en que los da. Con la recogida
+    /// apagada falla con `FWP_E_NET_EVENTS_DISABLED` ([`WfpError::is_net_events_disabled`]).
+    pub fn net_events(&self) -> Result<Vec<NetEvent>, WfpError> {
+        self.enumerate(&NET_EVENTS, convert::net_event, &mut full_budget())
+    }
+
+    /// Se suscribe a los eventos de red nuevos con este motor, que pasa a ser de la
+    /// suscripción. Los eventos llegan por [`NetEventSubscription::receiver`]; en el canal
+    /// caben `capacity` (al menos 1) sin recoger.
+    pub fn subscribe(self, capacity: usize) -> Result<NetEventSubscription, WfpError> {
+        let (sender, receiver) = sync_channel(capacity.max(1));
+        let context = Box::into_raw(Box::new(Context {
+            sender,
+            lost: AtomicU64::new(0),
+        }));
+        // Sin plantilla (todos los eventos), sin flags y sin clave de sesión.
+        let template = FWPM_NET_EVENT_SUBSCRIPTION0::default();
+        let mut handle = HANDLE::default();
+        // SAFETY: motor abierto, plantilla y salida válidas. El contexto es un `Box<Context>`
+        // que vive hasta que `FwpmNetEventUnsubscribe0` devuelve éxito en `Drop` (ver allí).
+        let code = unsafe {
+            FwpmNetEventSubscribe4(
+                self.handle,
+                &template,
+                Some(on_net_event),
+                Some(context.cast_const().cast::<c_void>()),
+                &mut handle,
+            )
+        };
+        if let Err(error) = check("FwpmNetEventSubscribe4", code) {
+            // SAFETY: la suscripción no se creó, así que WFP no tiene el contexto y nunca
+            // llamará al *callback* con él: se recupera el `Box` y se libera una vez.
+            drop(unsafe { Box::from_raw(context) });
+            return Err(error);
+        }
+        Ok(NetEventSubscription {
+            engine: self,
+            handle,
+            context,
+            receiver,
+        })
+    }
+}
+
+/// Abre el motor y se suscribe a los eventos de red ([`Engine::subscribe`]) con un canal de
+/// [`DEFAULT_CHANNEL_CAPACITY`]. Exige administrador.
+pub fn subscribe() -> Result<NetEventSubscription, WfpError> {
+    Engine::open()?.subscribe(DEFAULT_CHANNEL_CAPACITY)
+}
+
+/// Lo que comparte el *callback* con la suscripción. No tiene cerrojos: el *callback* nunca
+/// espera, y `FwpmNetEventUnsubscribe0` (que espera al *callback* en curso) no puede quedarse
+/// bloqueado por ellos.
+struct Context {
+    sender: SyncSender<NetEvent>,
+    /// Eventos que no llegaron al canal: lleno, demasiado grandes o un pánico al convertir.
+    lost: AtomicU64,
+}
+
+/// Una suscripción activa a los eventos de red. Al soltarla se cancela
+/// (`FwpmNetEventUnsubscribe0`), se libera su contexto y se cierra su motor.
+pub struct NetEventSubscription {
+    engine: Engine,
+    handle: HANDLE,
+    /// El `Box<Context>` que recibe el *callback*: es de la suscripción y se libera en `Drop`.
+    context: *mut Context,
+    receiver: Receiver<NetEvent>,
+}
+
+impl NetEventSubscription {
+    /// Por aquí llegan los eventos, ya convertidos, en el orden en que los da WFP.
+    pub fn receiver(&self) -> &Receiver<NetEvent> {
+        &self.receiver
+    }
+
+    /// Eventos que se perdieron hasta ahora: el canal estaba lleno, pasaban de
+    /// [`MAX_EVENT_BYTES`] o su conversión falló.
+    pub fn lost(&self) -> u64 {
+        // SAFETY: el contexto vive mientras viva la suscripción (solo se libera en `Drop`).
+        unsafe { &*self.context }.lost.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for NetEventSubscription {
+    fn drop(&mut self) {
+        // SAFETY: el handle lo devolvió `FwpmNetEventSubscribe4` con este motor, que sigue
+        // abierto (el campo `engine` se suelta después de este cuerpo). Aquí no se tiene ningún
+        // cerrojo, así que esperar al *callback* en curso no puede bloquearse.
+        let code = unsafe { FwpmNetEventUnsubscribe0(self.engine.handle, self.handle) };
+        if code == 0 {
+            // SAFETY: según la documentación de `FwpmNetEventUnsubscribe0`, si el *callback* se
+            // está ejecutando, la función no vuelve hasta que acabe, y tras cancelar la
+            // suscripción no hay más llamadas. Nadie más usa el contexto: el `Box` se recupera
+            // y se libera una sola vez.
+            drop(unsafe { Box::from_raw(self.context) });
+        }
+        // Si falló, el contexto se deja sin liberar a propósito: WFP aún podría llamar al
+        // *callback* con él. Es una fuga pequeña y acotada a cambio de no usar memoria ya
+        // liberada; cerrar el motor cancela la suscripción igualmente.
+    }
+}
+
+/// El *callback* de `FwpmNetEventSubscribe4`. Se ejecuta en un hilo de WFP: convierte el
+/// evento y lo manda sin esperar. Ningún pánico sale de aquí (cruzaría la frontera de FFI y
+/// abortaría el proceso): si la conversión entra en pánico, el evento se cuenta como perdido.
+///
+/// # Safety
+/// `context` es el `Box<Context>` que pasó [`Engine::subscribe`], vivo mientras dure la
+/// suscripción; `event` es nulo o un evento válido durante la llamada (contrato de WFP).
+unsafe extern "system" fn on_net_event(context: *mut c_void, event: *const FWPM_NET_EVENT5) {
+    // SAFETY: lo garantiza quien llama (ver arriba); solo se lee a través de `&`.
+    let Some(context) = (unsafe { context.cast_const().cast::<Context>().as_ref() }) else {
+        return;
+    };
+    deliver(context, || {
+        // SAFETY: lo garantiza quien llama: `event` es nulo o vale durante esta llamada, y la
+        // conversión copia lo que necesita.
+        let event = unsafe { event.as_ref() }?;
+        unsafe { convert::net_event(event, &mut Budget::new(MAX_EVENT_BYTES)) }.ok()
+    });
+}
+
+/// Convierte un evento con `convert` y lo manda por el canal sin esperar. Un pánico de
+/// `convert` se queda aquí. Si el evento no llega al canal (nulo, demasiado grande, pánico o
+/// canal lleno), cuenta en `lost`.
+fn deliver(context: &Context, convert: impl FnOnce() -> Option<NetEvent>) {
+    let delivered = match catch_unwind(AssertUnwindSafe(convert)) {
+        Ok(Some(event)) => match context.sender.try_send(event) {
+            // Si ya nadie escucha, la suscripción se está cerrando: no se pierde nada que
+            // importe.
+            Ok(()) | Err(TrySendError::Disconnected(_)) => true,
+            Err(TrySendError::Full(_)) => false,
+        },
+        Ok(None) | Err(_) => false,
+    };
+    if !delivered {
+        context.lost.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ptr::null;
+
+    use rewall_model::{NetEventKind, UtcTime};
+
+    use super::*;
+
+    fn context(capacity: usize) -> (Context, Receiver<NetEvent>) {
+        let (sender, receiver) = sync_channel(capacity);
+        let context = Context {
+            sender,
+            lost: AtomicU64::new(0),
+        };
+        (context, receiver)
+    }
+
+    fn event(seconds: i64) -> NetEvent {
+        NetEvent {
+            time: UtcTime::from_unix_seconds(seconds),
+            kind: NetEventKind::Other(1),
+            ip_protocol: None,
+            local_addr: None,
+            remote_addr: None,
+            local_port: None,
+            remote_port: None,
+            app_id: None,
+            user_sid: None,
+            package_sid: None,
+        }
+    }
+
+    /// El *callback* nunca espera: con el canal lleno, el evento se cuenta como perdido y los
+    /// que ya estaban siguen ahí, en orden.
+    #[test]
+    fn con_el_canal_lleno_el_evento_se_pierde_y_se_cuenta() {
+        let (context, receiver) = context(2);
+        for seconds in 1..=3 {
+            deliver(&context, || Some(event(seconds)));
+        }
+        assert_eq!(context.lost.load(Ordering::Relaxed), 1);
+        let got: Vec<_> = receiver.try_iter().map(|e| e.time.unix_seconds()).collect();
+        assert_eq!(got, [1, 2]);
+    }
+
+    /// Un pánico al convertir no sale del *callback* (abortaría el proceso al cruzar la
+    /// frontera de FFI): el evento se cuenta como perdido y los siguientes llegan.
+    #[test]
+    fn un_panico_al_convertir_no_sale_del_callback() {
+        let (context, receiver) = context(4);
+        deliver(&context, || panic!("conversión rota a propósito"));
+        deliver(&context, || None);
+        deliver(&context, || Some(event(7)));
+        assert_eq!(context.lost.load(Ordering::Relaxed), 2);
+        assert_eq!(receiver.try_recv().map(|e| e.time.unix_seconds()), Ok(7));
+    }
+
+    /// Si ya nadie escucha (la suscripción se está cerrando), no es una pérdida.
+    #[test]
+    fn sin_receptor_no_cuenta_como_perdido() {
+        let (context, receiver) = context(1);
+        drop(receiver);
+        deliver(&context, || Some(event(1)));
+        assert_eq!(context.lost.load(Ordering::Relaxed), 0);
+    }
+
+    /// El *callback* de verdad, con un contexto o un evento nulos: no hace nada raro.
+    #[test]
+    fn el_callback_aguanta_punteros_nulos() {
+        let (context, receiver) = context(1);
+        let pointer = std::ptr::from_ref(&context).cast_mut().cast::<c_void>();
+        // SAFETY: contexto nulo: el *callback* vuelve sin leer nada.
+        unsafe { on_net_event(null_mut(), null()) };
+        // SAFETY: un `Context` vivo y un evento nulo, que se cuenta como perdido.
+        unsafe { on_net_event(pointer, null()) };
+        assert_eq!(context.lost.load(Ordering::Relaxed), 1);
+        assert!(receiver.try_recv().is_err());
+    }
+}

@@ -10,22 +10,28 @@
 //! inflar sin tope la memoria del lector.
 
 use std::ffi::c_void;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use rewall_model::{
-    ActionType, Condition, ConditionValue, Filter, FilterAction, Flags, Guid, Key, LayerInfo,
-    MatchType, Provider, RequestedWeight, SubLayer,
+    ActionType, Condition, ConditionValue, Direction, Filter, FilterAction, Flags, Guid, Key,
+    LayerInfo, MatchType, NetEvent, NetEventKind, Provider, RequestedWeight, SubLayer, UtcTime,
 };
 use windows::Wdk::System::SystemServices::RtlValidRelativeSecurityDescriptor;
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_BYTE_ARRAY6_TYPE, FWP_BYTE_ARRAY16_TYPE, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE,
     FWP_CONDITION_VALUE0, FWP_DATA_TYPE, FWP_DOUBLE, FWP_EMPTY, FWP_FLOAT, FWP_INT8, FWP_INT16,
-    FWP_INT32, FWP_INT64, FWP_MATCH_TYPE, FWP_RANGE_TYPE, FWP_SECURITY_DESCRIPTOR_TYPE, FWP_SID,
-    FWP_TOKEN_ACCESS_INFORMATION_TYPE, FWP_TOKEN_INFORMATION_TYPE, FWP_UINT8, FWP_UINT16,
-    FWP_UINT32, FWP_UINT64, FWP_UNICODE_STRING_TYPE, FWP_V4_ADDR_MASK, FWP_V6_ADDR_MASK,
-    FWP_VALUE0, FWPM_ACTION0, FWPM_FILTER_CONDITION0, FWPM_FILTER0, FWPM_LAYER0, FWPM_PROVIDER0,
-    FWPM_SUBLAYER0,
+    FWP_INT32, FWP_INT64, FWP_IP_VERSION, FWP_IP_VERSION_V4, FWP_IP_VERSION_V6, FWP_MATCH_TYPE,
+    FWP_RANGE_TYPE, FWP_SECURITY_DESCRIPTOR_TYPE, FWP_SID, FWP_TOKEN_ACCESS_INFORMATION_TYPE,
+    FWP_TOKEN_INFORMATION_TYPE, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_UINT64,
+    FWP_UNICODE_STRING_TYPE, FWP_V4_ADDR_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0, FWPM_ACTION0,
+    FWPM_FILTER_CONDITION0, FWPM_FILTER0, FWPM_LAYER0, FWPM_NET_EVENT_FLAG_APP_ID_SET,
+    FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET, FWPM_NET_EVENT_FLAG_IP_VERSION_SET,
+    FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET, FWPM_NET_EVENT_FLAG_LOCAL_PORT_SET,
+    FWPM_NET_EVENT_FLAG_PACKAGE_ID_SET, FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET,
+    FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET, FWPM_NET_EVENT_FLAG_USER_ID_SET,
+    FWPM_NET_EVENT_TYPE_CAPABILITY_DROP, FWPM_NET_EVENT_TYPE_CLASSIFY_DROP, FWPM_NET_EVENT5,
+    FWPM_PROVIDER0, FWPM_SUBLAYER0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW, SDDL_REVISION_1,
@@ -482,5 +488,145 @@ pub(super) unsafe fn filter(f: &FWPM_FILTER0, budget: &mut Budget) -> Converted<
         effective_weight: unsafe { effective_weight(&f.effectiveWeight) },
         action: action(&f.action),
         conditions,
+    })
+}
+
+/// El texto UTF-16LE de un *blob* (el `appId` de un evento): hasta el primer cero, con los
+/// UTF-16 mal formados cambiados por `�`. `None` si no tiene datos o queda vacío. Si el blob
+/// tiene un número impar de bytes, el último no cuenta.
+///
+/// # Safety
+/// Como en [`blob_bytes`].
+unsafe fn blob_utf16(b: &FWP_BYTE_BLOB, budget: &mut Budget) -> Converted<Option<String>> {
+    // SAFETY: lo garantiza quien llama.
+    let bytes = unsafe { blob_bytes(b) };
+    // En UTF-8, cada unidad UTF-16 (2 bytes) ocupa como mucho 3 bytes.
+    budget.take((bytes.len() / 2).saturating_mul(3))?;
+    // Se lee byte a byte: los datos del blob no tienen por qué estar alineados a 2.
+    let (pairs, _odd) = bytes.as_chunks::<2>();
+    let units = pairs
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .take_while(|&unit| unit != 0);
+    let text: String = char::decode_utf16(units)
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// Una dirección de la cabecera de un evento, según su versión de IP: `v4` es el `UINT32` en
+/// orden de host y `v6`, los 16 bytes en orden de red. Solo se llama a la que toca.
+fn address(
+    version: Option<FWP_IP_VERSION>,
+    v4: impl FnOnce() -> u32,
+    v6: impl FnOnce() -> [u8; 16],
+) -> Option<IpAddr> {
+    match version? {
+        FWP_IP_VERSION_V4 => Some(IpAddr::V4(Ipv4Addr::from(v4()))),
+        FWP_IP_VERSION_V6 => Some(IpAddr::V6(Ipv6Addr::from(v6()))),
+        _ => None,
+    }
+}
+
+/// Un evento de red (`FWPM_NET_EVENT5`). De la cabecera solo se copian los campos que marcan
+/// sus flags (`FWPM_NET_EVENT_FLAG_*`); los demás quedan en `None`. Una dirección necesita
+/// además `IP_VERSION_SET` y una versión v4 o v6 (documentación de `FWPM_NET_EVENT_HEADER3`).
+/// Un tipo de evento que el modelo no distingue, o un descarte sin sus datos, queda en
+/// [`NetEventKind::Other`] con su número.
+///
+/// # Safety
+/// `e` viene de WFP (`FwpmNetEventEnum5` o el *callback* de `FwpmNetEventSubscribe4`) y sigue
+/// viva: sus punteros son válidos o nulos, los *blobs* tienen los bytes que dicen y el miembro
+/// de la unión que indica `type` apunta a datos de ese tipo.
+pub(super) unsafe fn net_event(e: &FWPM_NET_EVENT5, budget: &mut Budget) -> Converted<NetEvent> {
+    budget.take_items::<NetEvent>(1)?;
+    let h = &e.header;
+    let has = |bit: u32| h.flags & bit != 0;
+    let version = has(FWPM_NET_EVENT_FLAG_IP_VERSION_SET).then_some(h.ipVersion);
+    let local_addr = if has(FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET) {
+        address(
+            version,
+            // SAFETY (los dos): se lee el miembro de la unión que dice `ipVersion`; los dos son
+            // datos simples (un `u32` y 16 bytes).
+            || unsafe { h.Anonymous1.localAddrV4 },
+            || unsafe { h.Anonymous1.localAddrV6.byteArray16 },
+        )
+    } else {
+        None
+    };
+    let remote_addr = if has(FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET) {
+        address(
+            version,
+            // SAFETY (los dos): igual que arriba.
+            || unsafe { h.Anonymous2.remoteAddrV4 },
+            || unsafe { h.Anonymous2.remoteAddrV6.byteArray16 },
+        )
+    } else {
+        None
+    };
+    let app_id = if has(FWPM_NET_EVENT_FLAG_APP_ID_SET) {
+        // SAFETY: lo garantiza quien llama.
+        unsafe { blob_utf16(&h.appId, budget) }?
+    } else {
+        None
+    };
+    let user_sid = if has(FWPM_NET_EVENT_FLAG_USER_ID_SET) {
+        // SAFETY: lo garantiza quien llama: con la flag, `userId` es nulo o un SID de WFP.
+        unsafe { sid_text(h.userId, budget) }?
+    } else {
+        None
+    };
+    let package_sid = if has(FWPM_NET_EVENT_FLAG_PACKAGE_ID_SET) {
+        // SAFETY: igual que `userId`.
+        unsafe { sid_text(h.packageSid, budget) }?
+    } else {
+        None
+    };
+    // El número de tipo, para el modelo: los valores de `FWPM_NET_EVENT_TYPE` son pequeños y
+    // positivos; uno negativo se guarda con sus mismos bits.
+    let raw_type = e.r#type.0 as u32;
+    let kind = match e.r#type {
+        FWPM_NET_EVENT_TYPE_CLASSIFY_DROP => {
+            // SAFETY: con este tipo, el miembro válido de la unión es `classifyDrop`, nulo o un
+            // puntero vivo (lo garantiza quien llama).
+            match unsafe { e.Anonymous.classifyDrop.as_ref() } {
+                Some(d) => NetEventKind::ClassifyDrop {
+                    filter_id: d.filterId,
+                    layer_id: d.layerId,
+                    direction: Direction::from_raw(d.msFwpDirection),
+                    is_loopback: d.isLoopback.as_bool(),
+                    reauth_reason: d.reauthReason,
+                    original_profile: d.originalProfile,
+                    current_profile: d.currentProfile,
+                },
+                None => NetEventKind::Other(raw_type),
+            }
+        }
+        FWPM_NET_EVENT_TYPE_CAPABILITY_DROP => {
+            // SAFETY: igual que arriba, con `capabilityDrop`.
+            match unsafe { e.Anonymous.capabilityDrop.as_ref() } {
+                Some(d) => NetEventKind::CapabilityDrop {
+                    capability: d.networkCapabilityId.0 as u32,
+                    filter_id: d.filterId,
+                    is_loopback: d.isLoopback.as_bool(),
+                },
+                None => NetEventKind::Other(raw_type),
+            }
+        }
+        _ => NetEventKind::Other(raw_type),
+    };
+    let filetime =
+        (u64::from(h.timeStamp.dwHighDateTime) << 32) | u64::from(h.timeStamp.dwLowDateTime);
+    Ok(NetEvent {
+        time: UtcTime::from_filetime(filetime),
+        kind,
+        ip_protocol: has(FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET).then_some(h.ipProtocol),
+        local_addr,
+        remote_addr,
+        local_port: has(FWPM_NET_EVENT_FLAG_LOCAL_PORT_SET).then_some(h.localPort),
+        remote_port: has(FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET).then_some(h.remotePort),
+        app_id,
+        user_sid,
+        package_sid,
     })
 }
