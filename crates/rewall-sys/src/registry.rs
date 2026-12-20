@@ -1,4 +1,5 @@
-//! Lectura del registro: "Programas instalados" y las carpetas de programas.
+//! Lectura del registro: "Programas instalados", las carpetas de programas y "App Paths" (dónde
+//! está el programa que abre `Win+R` con un nombre como `chrome.exe`).
 //!
 //! Solo lee, con `KEY_READ` y `KEY_QUERY_VALUE`, que los usuarios tienen en esas claves: no
 //! necesita administrador. El registro lo escribe cualquier instalador, así que se lee con
@@ -38,6 +39,7 @@ const MAX_KEY_NAME: usize = 255;
 
 const UNINSTALL_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const CURRENT_VERSION_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion";
+const APP_PATHS_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
 
 /// Una clave abierta, cerrada al soltarla.
 struct RegKey(HKEY);
@@ -240,4 +242,151 @@ pub(crate) fn program_files(folder: KnownFolder) -> Result<Option<PathBuf>, Prob
         .map_err(fail)?
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from))
+}
+
+/// Las rutas que registra "App Paths" para un ejecutable (`chrome.exe`): el valor por defecto de
+/// `App Paths\<ejecutable>`, del usuario y de la máquina (64 y 32 bits), sin repetir, con las
+/// comillas quitadas y las variables (`%ProgramFiles%`) expandidas. Vacío si el nombre no es un
+/// nombre de archivo simple (con `\` o `/` se leería otra clave) o si no hay nada.
+pub(crate) fn app_paths(exe_name: &str) -> Vec<PathBuf> {
+    if !is_plain_file_name(exe_name) {
+        return Vec::new();
+    }
+    let path = format!(r"{APP_PATHS_KEY}\{exe_name}");
+    let views = [
+        (HKEY_CURRENT_USER, REG_SAM_FLAGS::default()),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+    ];
+    let mut found: Vec<PathBuf> = Vec::new();
+    for (root, view) in views {
+        let Ok(Some(key)) = RegKey::open(root, &path, KEY_QUERY_VALUE | view) else {
+            continue;
+        };
+        let Some(value) = key.string_or_none("") else {
+            continue;
+        };
+        let value = expand_env(value.trim().trim_matches('"'));
+        if value.is_empty() {
+            continue;
+        }
+        let candidate = PathBuf::from(value);
+        let lower = candidate.to_string_lossy().to_lowercase();
+        if !found
+            .iter()
+            .any(|p| p.to_string_lossy().to_lowercase() == lower)
+        {
+            found.push(candidate);
+        }
+    }
+    found
+}
+
+/// `true` si es un nombre de archivo sin carpetas: ni `\`, ni `/`, ni `..`, ni ceros, y de como
+/// mucho [`MAX_KEY_NAME`] caracteres.
+fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_KEY_NAME
+        && name != "."
+        && name != ".."
+        && !name.contains(['\\', '/', '\0'])
+}
+
+/// Expande las variables `%NOMBRE%` con las del proceso. Una variable que no existe, o un `%`
+/// suelto, se deja como está (igual que hace Windows).
+fn expand_env(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 => {
+                let name = &after[..end];
+                match std::env::var(name) {
+                    Ok(value) => out.push_str(&value),
+                    Err(_) => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn solo_nombres_de_archivo_simples() {
+        assert!(is_plain_file_name("chrome.exe"));
+        assert!(is_plain_file_name("Mi programa.exe"));
+        for bad in ["", ".", "..", r"..\Run", "a/b.exe", r"x\y.exe", "a\0b.exe"] {
+            assert!(!is_plain_file_name(bad), "{bad:?}");
+        }
+        assert!(!is_plain_file_name(&"x".repeat(MAX_KEY_NAME + 1)));
+        assert!(app_paths(r"..\..\Run").is_empty());
+    }
+
+    #[test]
+    fn expande_variables_y_deja_las_que_no_existen() {
+        let root = std::env::var("SystemRoot").expect("SystemRoot existe");
+        assert_eq!(
+            expand_env(r"%SystemRoot%\System32\curl.exe"),
+            format!(r"{root}\System32\curl.exe")
+        );
+        assert_eq!(
+            expand_env("%REWALL_NO_EXISTE_ESTA_VARIABLE%\\x"),
+            "%REWALL_NO_EXISTE_ESTA_VARIABLE%\\x"
+        );
+        assert_eq!(expand_env("100% seguro"), "100% seguro");
+        assert_eq!(expand_env("%%"), "%%");
+        assert_eq!(expand_env("sin variables"), "sin variables");
+    }
+
+    /// Borra la clave de prueba de `HKCU` al soltarla, aunque el test falle.
+    struct TestKey(String);
+
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            let _ = Command::new("reg").args(["delete", &self.0, "/f"]).output();
+        }
+    }
+
+    #[test]
+    fn lee_app_paths_del_usuario_con_comillas_y_variables() {
+        let exe = format!("rewall-prueba-{}.exe", std::process::id());
+        let key = TestKey(format!(r"HKCU\{APP_PATHS_KEY}\{exe}"));
+        let added = Command::new("reg")
+            .args([
+                "add",
+                &key.0,
+                "/ve",
+                "/t",
+                "REG_EXPAND_SZ",
+                "/d",
+                r#""%SystemRoot%\System32\curl.exe""#,
+                "/f",
+            ])
+            .output()
+            .expect("se ejecuta reg.exe");
+        assert!(added.status.success(), "{added:?}");
+        let root = std::env::var("SystemRoot").expect("SystemRoot existe");
+        assert_eq!(
+            app_paths(&exe),
+            vec![PathBuf::from(format!(r"{root}\System32\curl.exe"))]
+        );
+        assert!(app_paths("rewall-no-existe-este-programa.exe").is_empty());
+    }
 }

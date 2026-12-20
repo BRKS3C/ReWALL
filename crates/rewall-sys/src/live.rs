@@ -22,6 +22,13 @@ impl LiveProbe {
     pub fn dos_to_nt_path(&self, path: &Path) -> Result<String, ProbeError> {
         appid::dos_to_nt_path(path)
     }
+
+    /// Las rutas que registra "App Paths" para un ejecutable (`chrome.exe`), del usuario y de
+    /// la máquina: lo que abre `Win+R` con ese nombre aunque no esté en el `PATH`. No comprueba
+    /// que existan. Vacío si el nombre lleva carpetas o no hay nada. No necesita administrador.
+    pub fn app_paths(&self, exe_name: &str) -> Vec<PathBuf> {
+        registry::app_paths(exe_name)
+    }
 }
 
 impl SystemProbe for LiveProbe {
