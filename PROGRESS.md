@@ -6,19 +6,25 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 11. `feat/wfp-live-read` **fusionada en `main`** y borrada:
-  `rewall_sys::wfp` lee de la API de WFP el mismo `WfpSnapshot` que `rewall-netsh` (622
-  filtros con todas sus condiciones en 46 ms, coherente con `netsh wfp show state` en todo) y
-  hay tests de administrador de Rust (`tests/admin/`, con `run-admin-tests.ps1`). Informe:
-  `tests/reports/2026-12-20-feat-wfp-live-read.md`. `scripts/check.ps1` en verde en `main`,
-  con 301 tests, y los 6 de administrador en verde, sin restos.
+- **Último hito**: prompt 12. `feat/wfp-events` **fusionada en `main`** y borrada:
+  `rewall_sys::wfp` lee el estado de la recogida de eventos (R09, sin cambiar nada), el
+  registro de WFP y se suscribe a los descartes en tiempo real (llegan en ~1 s);
+  `rewall_diag::classify_event` y `DropGroups` separan el ruido de lo que importa y agrupan
+  los repetidos (R08). Los tests de administrador provocan un descarte real con una sesión
+  WFP dinámica (`wfp::test_support`). Informe: `tests/reports/2026-12-20-feat-wfp-events.md`.
+  `scripts/check.ps1` en verde en `main`, con 331 tests, y los 8 de administrador en verde,
+  sin restos.
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
   W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
   administrador. **Pendiente de que lo revise**: I21 (`(assumed)`), que ahora dice que lo hace
   cumplir `CreateDirectoryW` y no `Test-Path` (lo propuso el *diff review* del prompt 10c), e
   I28–I30 y la nota de los *sinks* de S2 (`(assumed)`, del prompt 11): lectura de WFP de solo
   lectura, presupuesto de 256 MiB por lectura, descriptores validados contra su blob, y que los
-  nombres de la API pueden traer caracteres de control que hay que limpiar (prompt 13).
+  nombres de la API pueden traer caracteres de control que hay que limpiar (prompt 13). Y, del
+  prompt 12 (`(assumed)`): la excepción de `test_support` en I28, I31 (el *callback* de la
+  suscripción nunca espera ni deja salir un pánico, y la cola tiene tope de eventos y de
+  bytes), I32 (solo los campos que marcan las flags del evento) e I33 (la tabla de descartes
+  agrupados: el ruido sin destino y, llena, sale lo visto hace más tiempo, primero el ruido).
   Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
@@ -38,11 +44,50 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   para nada.
 - **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
   con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). El
-  hallazgo medio de su primera revisión (`install.ps1`) está arreglado (prompt 10c), y el bajo
-  del prompt 11 (copia sin límite de lo que da WFP), también.
-- **Siguiente paso**: `prompts/12-eventos-de-red.md`.
+  hallazgo medio de su primera revisión (`install.ps1`) está arreglado (prompt 10c), el bajo
+  del prompt 11 (copia sin límite de lo que da WFP), también, y los dos bajos del prompt 12
+  (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
+  también.
+- **Siguiente paso**: `prompts/13-cli-rewall.md`.
 
 ## Historial
+
+### 2026-12-20 — Prompt 12: eventos de red (registro, suscripción y recogida)
+
+- **Hecho**:
+  - Rama `feat/wfp-events`. `rewall-model`: `EventCollectionStatus` y los bits de las palabras
+    clave. `rewall_sys::wfp`: `Engine::event_collection_status` (`FwpmEngineGetOption0`, solo
+    lee), `Engine::net_events` (`FwpmNetEventEnum5` por páginas) y la suscripción
+    (`FwpmNetEventSubscribe4`, `NetEventSubscription` con `recv_timeout`, `try_recv` y `lost`):
+    el *callback* convierte y manda por un canal acotado sin esperar, `catch_unwind` evita que
+    un pánico cruce la frontera de FFI y `Drop` libera el contexto solo cuando
+    `FwpmNetEventUnsubscribe0` vuelve (espera al *callback* en curso, según Microsoft).
+    Conversión de `FWPM_NET_EVENT5`: FILETIME UTC, IPv4 en orden de host, IPv6, puertos,
+    `appId` UTF-16LE, SID a texto y solo lo que marcan las flags (una dirección pide también
+    `IP_VERSION_SET`).
+  - Feature `test-support` (la activa `admin-tests`): `TestBlockSession`, sesión dinámica con
+    el proveedor y la subcapa de los tests y un bloqueo duro de TCP a `192.0.2.1:9` en
+    `ALE_AUTH_CONNECT_V4`.
+  - `rewall-diag`: `classify_event` (R08; importa lo que trae `appId` en las cuatro capas de
+    conexión; ruido con su motivo: no es un descarte, *port scan*, descubrimiento de la red
+    local que entra, sin programa, otra capa; ante la duda, importa) y `DropGroups` (programa,
+    filtro y destino; el ruido, sin destino). Decisión en `PLANS.md`.
+  - Tests de administrador (`tests/admin/eventos_de_red.rs`): se leen la recogida (activa,
+    palabras clave `0x23`) y el registro (~120 eventos en 7-8 ms, casi todo *port scan* del
+    Firewall de Windows); el descarte provocado da 10013, llega por la suscripción en ~1 s
+    (1,015, 1,008 y 1,014 s) y está en el registro 6 ms después; `filter_by_id` lo resuelve en
+    la subcapa de los tests, y al cerrar la sesión no queda nada.
+  - *Diff review* con `security-audit`: dos hallazgos bajos, arreglados con su test primero:
+    la cola de la suscripción no tenía tope de bytes (ahora 16 MiB) y un escaneo de puertos
+    llenaba la tabla de grupos y escondía lo que importa (ahora el ruido se agrupa sin destino
+    y, con la tabla llena, sale lo visto hace más tiempo, primero el ruido). Cambia el test
+    `los_grupos_tienen_un_tope`, del mismo prompt, **con la aprobación del usuario**. Segunda
+    revisión sin hallazgos; dejó I31–I33 en `THREAT-MODEL.md` (`(assumed)`).
+  - Recetas en `SKILLS.md` ("Eventos de red" y "Eventos de red en vivo"). Fusión `--no-ff` en
+    `main`; rama borrada en local y en GitHub.
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 331 tests); 8 tests de
+  administrador en verde y 0 restos del proveedor de los tests.
+- **Siguiente paso**: `prompts/13-cli-rewall.md`.
 
 ### 2026-12-20 — Prompt 11: WFP en vivo y primeros tests de administrador
 
