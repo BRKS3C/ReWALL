@@ -2,7 +2,9 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `fix/admin-install-atomic` (prompt 10c)
-- **Commit probado**: `26ff132` (el siguiente, `fa168f8`, solo cambia `THREAT-MODEL.md`)
+- **Commit probado**: `0b8de73` (el siguiente, `7161150`, solo cambia `THREAT-MODEL.md`).
+  Son los SHA de después de borrar el prompt 10c del historial (antes, `26ff132` y
+  `fa168f8`).
 - **Qué cambia**: `scripts/claude-admin/install.ps1` crea `C:\ProgramData\ClaudeAdmin` con
   `CreateDirectoryW` y el descriptor de seguridad protegido desde el primer momento, en una
   sola operación atómica. Cierra el hallazgo medio de la revisión con `security-audit` del
@@ -64,7 +66,7 @@ Ningún test existente se ha cambiado: A, B y C esperan lo mismo que antes.
   `%TEMP%` del usuario que instala: otra cuenta (P1) no llega; un programa del propio usuario
   (P2) sí, pero ya controla `-SourceDir` antes de instalar, así que no gana nada nuevo.
 - **Modelo de amenazas**: la revisión propuso que I21 diga que lo hace cumplir
-  `CreateDirectoryW` y no `Test-Path`. Aplicado en `fa168f8`, marcado `(assumed)` hasta que lo
+  `CreateDirectoryW` y no `Test-Path`. Aplicado en `7161150`, marcado `(assumed)` hasta que lo
   revise el usuario. `plan-units.cjs`: `unmatched_paths` vacío.
 - `rewall remove-all` y lo imprescindible (loopback, DHCP, DNS): no aplica, no toca ReWALL.
 

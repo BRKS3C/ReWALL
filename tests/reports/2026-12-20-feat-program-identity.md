@@ -2,10 +2,11 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `feat/program-identity` (prompts 10 y 10b)
-- **Commit probado**: `f7beb8b` (la rama con `main` dentro, justo antes de fusionar) y
-  `fff1ba6` (la fusión en `main`), con `scripts/check.ps1` en verde en los dos (prompt 10b2).
-  Son los SHA de después de borrar el prompt 10b2 del historial. El `ad483fe` que citaba el
-  prompt 10b ya no existe: ese commit se rehízo antes de subir la rama.
+- **Commit probado**: `c558cbb` (la rama con `main` dentro, justo antes de fusionar) y
+  `9d4d9da` (la fusión en `main`), con `scripts/check.ps1` en verde en los dos (prompt 10b2).
+  Son los SHA de después de borrar el prompt 10c del historial (antes, `f7beb8b` y
+  `fff1ba6`). El `ad483fe` que citaba el prompt 10b ya no existe: ese commit se rehízo antes
+  de subir la rama.
 - **Qué cambia**: el diagnóstico dice qué programa es (R03): nombre legible, editor, versión y
   firma (incrustada o de catálogo), con la ruta en sus mayúsculas reales. Desde el prompt 10b,
   toda ruta se abre elemento a elemento **sin seguir enlaces** y todo se lee de ese handle, sin
