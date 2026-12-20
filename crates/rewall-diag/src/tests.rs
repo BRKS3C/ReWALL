@@ -23,6 +23,8 @@ use crate::owner::MAX_OWN_PROGRAMS;
 mod dueno;
 /// La identidad del programa del prompt 10: nombre legible, editor y firma.
 mod identidad;
+/// Lo que se imprime (prompt 13): textos limpios, detalles y `rewall status`.
+mod salida;
 use crate::{
     Action, BlockStrength, Case, Diagnosis, Evidence, InstallState, OwnerCategory, Query,
     RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,

@@ -360,6 +360,12 @@ fn orphan_text(report: &StatusReport, p: &ProviderStatus) -> String {
         } else {
             " persistentes"
         });
+    } else if p.persistent_filters > 0 {
+        let _ = write!(
+            text,
+            " ({})",
+            plural(p.persistent_filters, "1 persistente", "{} persistentes")
+        );
     }
     let own: Vec<&SubLayerStatus> = report
         .sublayers

@@ -1,0 +1,607 @@
+//! La CLI `rewall` (prompt 13) sobre el caso real: el fixture del 2026-12-18 con amwall
+//! instalado, con `--state` y el PC falso de `diag_amwall` (amwall desinstalado; `java.exe` y
+//! `curl.exe` en su sitio). Lo que esperan sale del prompt 13 y de `PLANS.md` ("CLI (fase 1)",
+//! "Salida" y R07–R10), no del código:
+//!
+//! - `why java.exe` y `why curl.exe`: golden de texto (`tests/golden/cli/`).
+//! - `status`: golden; amwall huérfano con 472 filtros y su subcapa `0xFFFE` por encima de las
+//!   de Windows.
+//! - `--json` se lee de vuelta; un programa ambiguo pide la ruta (código 5) y uno que no existe
+//!   da el código 4; sin administrador ni `--state`, el código 3.
+//! - `why --last` y `why --watch` con eventos falsos: el ruido aparte y Ctrl+C cancela la
+//!   suscripción.
+
+use std::cell::{Cell, RefCell};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use rewall_cli::{EventSource, Next, System, SystemError, exit, run};
+use rewall_diag::{Case, Diagnosis, StatusReport, Verdict};
+use rewall_model::{
+    Direction, EventCollectionStatus, NetEvent, SystemProbe, WfpSnapshot, wellknown,
+};
+
+use crate::diag_amwall::{AfterUninstall, FIXTURE, JAVA_NT, SNAP, event};
+use crate::golden::assert_golden;
+
+/// El fixture, relativo a la carpeta `tests/` (donde `cargo test` ejecuta los tests): así la
+/// orden que sale en el texto no lleva la ruta de este PC.
+const STATE: &str = "fixtures/wfp/2026-12-18-amwall/state.xml";
+
+/// El PC falso: el de `diag_amwall`, con un `PATH` en el que están `curl.exe` de Windows y
+/// `java.exe`, sin "App Paths" y, si `elevated`, con WFP (el estado del fixture), los eventos
+/// del registro `events` y una suscripción que da `watch` y después "pulsa" Ctrl+C.
+#[derive(Default)]
+struct FakeSystem {
+    elevated: bool,
+    events: Vec<NetEvent>,
+    watch: RefCell<Vec<NetEvent>>,
+    collecting: Option<bool>,
+    interrupted: Rc<Cell<bool>>,
+    unsubscribed: Rc<Cell<bool>>,
+}
+
+impl FakeSystem {
+    fn admin() -> Self {
+        Self {
+            elevated: true,
+            collecting: Some(true),
+            ..Self::default()
+        }
+    }
+}
+
+/// La suscripción falsa: da sus eventos y, cuando se acaban, "pulsa" Ctrl+C.
+struct FakeEvents {
+    queue: Vec<NetEvent>,
+    interrupted: Rc<Cell<bool>>,
+    unsubscribed: Rc<Cell<bool>>,
+}
+
+impl EventSource for FakeEvents {
+    fn next(&mut self, _timeout: Duration) -> Next {
+        if self.queue.is_empty() {
+            self.interrupted.set(true);
+            Next::Timeout
+        } else {
+            Next::Event(Box::new(self.queue.remove(0)))
+        }
+    }
+
+    fn lost(&self) -> u64 {
+        0
+    }
+}
+
+impl Drop for FakeEvents {
+    fn drop(&mut self) {
+        self.unsubscribed.set(true);
+    }
+}
+
+impl System for FakeSystem {
+    fn probe(&self) -> &dyn SystemProbe {
+        &AfterUninstall
+    }
+
+    fn is_elevated(&self) -> bool {
+        self.elevated
+    }
+
+    fn env_var(&self, name: &str) -> Option<OsString> {
+        (name == "PATH").then(|| {
+            OsString::from(r"C:\Windows\System32;C:\Windows;C:\Program Files\Java\jdk-21\bin")
+        })
+    }
+
+    fn current_dir(&self) -> Option<PathBuf> {
+        Some(PathBuf::from(r"C:\Users\usuario"))
+    }
+
+    fn app_paths(&self, _exe_name: &str) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// `C:` es `\device\harddiskvolume2`, como en el fixture; solo si el archivo existe.
+    fn dos_to_nt_path(&self, path: &Path) -> Option<String> {
+        if !AfterUninstall.file_exists(path).ok()? {
+            return None;
+        }
+        let text = path.to_string_lossy().to_lowercase();
+        text.strip_prefix(r"c:\")
+            .map(|rest| format!(r"\device\harddiskvolume2\{rest}"))
+    }
+
+    fn snapshot(&self) -> Result<WfpSnapshot, SystemError> {
+        if self.elevated {
+            Ok(SNAP.clone())
+        } else {
+            Err(SystemError::AccessDenied)
+        }
+    }
+
+    fn event_collection(&self) -> Result<EventCollectionStatus, SystemError> {
+        Ok(EventCollectionStatus {
+            collect_net_events: self.collecting.map(u32::from),
+            keywords: Some(0),
+        })
+    }
+
+    fn net_events(&self) -> Result<Vec<NetEvent>, SystemError> {
+        if self.elevated {
+            Ok(self.events.clone())
+        } else {
+            Err(SystemError::AccessDenied)
+        }
+    }
+
+    fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
+        Ok(Box::new(FakeEvents {
+            queue: self.watch.take(),
+            interrupted: Rc::clone(&self.interrupted),
+            unsubscribed: Rc::clone(&self.unsubscribed),
+        }))
+    }
+
+    fn watch_interrupt(&self) -> bool {
+        true
+    }
+
+    fn interrupted(&self) -> bool {
+        self.interrupted.get()
+    }
+}
+
+/// Lo que da una ejecución: el código de salida y las dos salidas.
+struct Outcome {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+fn rewall(sys: &dyn System, args: &[&str]) -> Outcome {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run(args.iter().map(OsString::from), &mut out, &mut err, sys);
+    Outcome {
+        code,
+        out: String::from_utf8(out).expect("la salida es UTF-8"),
+        err: String::from_utf8(err).expect("los errores son UTF-8"),
+    }
+}
+
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn el_fixture_se_lee_desde_la_ruta_relativa() {
+    assert!(
+        Path::new(STATE).exists(),
+        "cargo test ejecuta en tests/: {FIXTURE}"
+    );
+}
+
+#[test]
+fn why_java_con_state_explica_el_resto_de_amwall() {
+    let r = rewall(
+        &FakeSystem::default(),
+        &["why", "java.exe", "--state", STATE],
+    );
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert!(r.err.is_empty(), "{}", r.err);
+    let text = flat(&r.out);
+    assert!(text.contains("(java.exe) no tiene internet"), "{}", r.out);
+    assert!(text.contains("«amwall default-catch-all»"), "{}", r.out);
+    assert!(text.contains("que NO está instalado"), "{}", r.out);
+    assert!(
+        text.contains(&format!(
+            "Ver los detalles: rewall why java.exe --state {STATE} --details"
+        )),
+        "{}",
+        r.out
+    );
+    assert!(text.contains("se ha comprobado en este PC"), "{}", r.out);
+    assert_golden("cli/why-java.txt", &r.out);
+}
+
+#[test]
+fn why_curl_con_state_tiene_paso_por_su_permiso_de_amwall() {
+    let r = rewall(
+        &FakeSystem::default(),
+        &["why", "curl.exe", "--state", STATE],
+    );
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let text = flat(&r.out);
+    assert!(text.contains("tiene internet"), "{}", r.out);
+    assert!(text.contains("«Allow curl.exe»"), "{}", r.out);
+    // El del PATH es el de Windows; el de Git, que también está en las reglas, se cita.
+    assert!(text.contains(r"C:\Windows\System32\curl.exe"), "{}", r.out);
+    assert!(text.contains(r"git\ucrt64\bin\curl.exe"), "{}", r.out);
+    assert_golden("cli/why-curl.txt", &r.out);
+}
+
+#[test]
+fn why_java_json_se_lee_de_vuelta() {
+    let r = rewall(
+        &FakeSystem::default(),
+        &["why", "java", "--json", "--state", STATE],
+    );
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let d: Diagnosis = serde_json::from_str(&r.out).expect("el JSON se lee");
+    assert_eq!(d.verdict, Verdict::Blocked);
+    assert_eq!(d.case, Some(Case::Orphan));
+    assert_eq!(d.program.nt_path.as_deref(), Some(JAVA_NT));
+    assert_eq!(d.filter.as_ref().map(|f| f.filter_id), Some(90255));
+}
+
+#[test]
+fn why_con_destino_y_protocolo() {
+    let r = rewall(
+        &FakeSystem::default(),
+        &[
+            "why",
+            "java",
+            "--to",
+            "192.0.2.1:53",
+            "--udp",
+            "--json",
+            "--state",
+            STATE,
+        ],
+    );
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let d: Diagnosis = serde_json::from_str(&r.out).expect("el JSON se lee");
+    let q = d.query.expect("consulta");
+    assert_eq!(q.ip_protocol, Some(17));
+    assert_eq!(q.remote_addr, Some("192.0.2.1".parse().unwrap()));
+    assert_eq!(q.remote_port, Some(53));
+}
+
+#[test]
+fn status_con_state_destaca_a_amwall_huerfano() {
+    let r = rewall(&FakeSystem::default(), &["status", "--state", STATE]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let text = flat(&r.out);
+    assert!(text.contains("Hay 1 proveedor huérfano"), "{}", r.out);
+    assert!(
+        text.contains(
+            "amwall (cortafuegos): 472 filtros (456 persistentes) en la subcapa «amwall \
+             sublayer», de peso 0xFFFE, por encima de todas las de Windows"
+        ),
+        "{}",
+        r.out
+    );
+    assert!(text.contains("NO está instalado"), "{}", r.out);
+    // La subcapa de amwall: la primera fila de la tabla, marcada como huérfana.
+    let header = r
+        .out
+        .lines()
+        .position(|l| l.trim_start().starts_with("Peso"))
+        .expect("cabecera de la tabla de subcapas");
+    let first_row = r.out.lines().nth(header + 1).expect("primera fila");
+    assert!(
+        first_row.trim_start().starts_with("! 0xFFFE"),
+        "{first_row}"
+    );
+    assert!(first_row.contains("472"), "{first_row}");
+    assert!(first_row.contains("amwall sublayer"), "{first_row}");
+    assert!(first_row.contains("amwall: NO instalado"), "{first_row}");
+    assert_golden("cli/status.txt", &r.out);
+}
+
+#[test]
+fn status_json_se_lee_de_vuelta() {
+    let r = rewall(
+        &FakeSystem::default(),
+        &["status", "--json", "--state", STATE],
+    );
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let report: StatusReport = serde_json::from_str(&r.out).expect("el JSON se lee");
+    let amwall = report
+        .providers
+        .iter()
+        .find(|p| p.name == "amwall")
+        .expect("amwall");
+    assert!(amwall.orphan);
+    assert_eq!(amwall.filters, 472);
+    assert_eq!(report.sublayers[0].weight, 0xFFFE);
+    assert!(report.sublayers[0].above_windows);
+}
+
+#[test]
+fn un_programa_ambiguo_pide_la_ruta() {
+    // Dos chrome.exe en las reglas de amwall y ninguno en el PATH ni en App Paths.
+    let r = rewall(
+        &FakeSystem::default(),
+        &["why", "chrome.exe", "--state", STATE],
+    );
+    assert_eq!(r.code, exit::AMBIGUOUS, "{}{}", r.out, r.err);
+    assert!(r.out.is_empty(), "{}", r.out);
+    assert!(
+        r.err
+            .contains("hay varios programas que se llaman chrome.exe"),
+        "{}",
+        r.err
+    );
+    assert!(
+        r.err.contains(r"google\chrome\application\chrome.exe"),
+        "{}",
+        r.err
+    );
+    assert!(r.err.contains("chromium-1148"), "{}", r.err);
+    assert!(r.err.contains("rewall why "), "{}", r.err);
+}
+
+#[test]
+fn un_programa_que_no_existe() {
+    let r = rewall(
+        &FakeSystem::default(),
+        &["why", "noexiste", "--state", STATE],
+    );
+    assert_eq!(r.code, exit::NOT_FOUND, "{}", r.err);
+    assert!(r.out.is_empty());
+    assert!(r.err.contains("noexiste.exe"), "{}", r.err);
+    let r = rewall(
+        &FakeSystem::default(),
+        &["why", r"C:\no\existe.exe", "--state", STATE],
+    );
+    assert_eq!(r.code, exit::NOT_FOUND, "{}", r.err);
+    assert!(r.err.contains("no existe en este PC"), "{}", r.err);
+}
+
+#[test]
+fn una_ruta_nt_de_la_copia_se_usa_tal_cual() {
+    let r = rewall(
+        &FakeSystem::default(),
+        &[
+            "why",
+            r"\device\harddiskvolume2\program files\git\ucrt64\bin\curl.exe",
+            "--json",
+            "--state",
+            STATE,
+        ],
+    );
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let d: Diagnosis = serde_json::from_str(&r.out).expect("el JSON se lee");
+    assert_eq!(d.verdict, Verdict::Permitted);
+}
+
+#[test]
+fn sin_administrador_ni_state_dice_como_ejecutarlo() {
+    for args in [
+        &["why", "java"][..],
+        &["status"],
+        &["why", "--last"],
+        &["why", "--watch"],
+    ] {
+        let r = rewall(&FakeSystem::default(), args);
+        assert_eq!(r.code, exit::NEEDS_ADMIN, "{args:?}");
+        assert!(r.out.is_empty(), "{args:?}");
+        assert!(r.err.contains("consola de administrador"), "{}", r.err);
+        assert!(r.err.contains("--state"), "{}", r.err);
+    }
+}
+
+#[test]
+fn uso_incorrecto_y_ayuda() {
+    let r = rewall(&FakeSystem::default(), &["why"]);
+    assert_eq!(r.code, exit::USAGE);
+    assert!(r.err.contains("falta el programa"), "{}", r.err);
+    let r = rewall(&FakeSystem::default(), &["why", "--last", "--state", STATE]);
+    assert_eq!(r.code, exit::USAGE);
+    let r = rewall(&FakeSystem::default(), &["--help"]);
+    assert_eq!(r.code, exit::OK);
+    for text in [
+        "Códigos de salida",
+        "rewall why <programa>",
+        "--state <state.xml>",
+        "Ctrl+C",
+    ] {
+        assert!(
+            r.out.contains(text),
+            "falta «{text}» en la ayuda:\n{}",
+            r.out
+        );
+    }
+}
+
+/// Un descarte de entrada sin programa: ruido.
+fn inbound_noise() -> NetEvent {
+    let mut e = event(
+        90255,
+        wellknown::FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+        Direction::Inbound,
+    );
+    e.app_id = None;
+    e
+}
+
+fn java_drop() -> NetEvent {
+    event(
+        90255,
+        wellknown::FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+        Direction::Outbound,
+    )
+}
+
+#[test]
+fn why_last_explica_lo_que_importa_y_aparta_el_ruido() {
+    let sys = FakeSystem {
+        events: vec![inbound_noise(), java_drop(), inbound_noise(), java_drop()],
+        ..FakeSystem::admin()
+    };
+    let r = rewall(&sys, &["why", "--last"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let text = flat(&r.out);
+    assert!(
+        text.contains("2 descartes que importan y 2 descartes de ruido"),
+        "{}",
+        r.out
+    );
+    assert!(text.contains("── 2 descartes, el"), "{}", r.out);
+    assert!(text.contains("«amwall default-catch-all»"), "{}", r.out);
+    assert!(text.contains("Ocultos: 2 descartes de ruido"), "{}", r.out);
+    assert!(!text.contains("Ruido, agrupado"), "{}", r.out);
+
+    let r = rewall(&sys, &["why", "--last", "--details"]);
+    assert!(flat(&r.out).contains("Ruido, agrupado"), "{}", r.out);
+    assert!(
+        flat(&r.out).contains("2 × de entrada y sin programa"),
+        "{}",
+        r.out
+    );
+
+    // Filtrado por un programa que no tiene descartes.
+    let r = rewall(&sys, &["why", "--last", "curl"]);
+    assert!(
+        flat(&r.out).contains("Ningún descarte de curl que explicar"),
+        "{}",
+        r.out
+    );
+
+    let r = rewall(&sys, &["why", "--last", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&r.out).expect("el JSON se lee");
+    assert_eq!(json["relevant"][0]["count"], 2);
+    assert_eq!(json["noise"][0]["count"], 2);
+    let d: Diagnosis =
+        serde_json::from_value(json["relevant"][0]["diagnosis"].clone()).expect("diagnóstico");
+    assert_eq!(d.case, Some(Case::Orphan));
+}
+
+#[test]
+fn why_last_con_la_recogida_apagada() {
+    struct Disabled(FakeSystem);
+    // Solo cambia lo que dice el registro.
+    impl System for Disabled {
+        fn probe(&self) -> &dyn SystemProbe {
+            self.0.probe()
+        }
+        fn is_elevated(&self) -> bool {
+            true
+        }
+        fn env_var(&self, name: &str) -> Option<OsString> {
+            self.0.env_var(name)
+        }
+        fn current_dir(&self) -> Option<PathBuf> {
+            self.0.current_dir()
+        }
+        fn app_paths(&self, exe_name: &str) -> Vec<PathBuf> {
+            self.0.app_paths(exe_name)
+        }
+        fn dos_to_nt_path(&self, path: &Path) -> Option<String> {
+            self.0.dos_to_nt_path(path)
+        }
+        fn snapshot(&self) -> Result<WfpSnapshot, SystemError> {
+            self.0.snapshot()
+        }
+        fn event_collection(&self) -> Result<EventCollectionStatus, SystemError> {
+            self.0.event_collection()
+        }
+        fn net_events(&self) -> Result<Vec<NetEvent>, SystemError> {
+            Err(SystemError::EventsDisabled)
+        }
+        fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
+            self.0.subscribe()
+        }
+        fn watch_interrupt(&self) -> bool {
+            true
+        }
+        fn interrupted(&self) -> bool {
+            self.0.interrupted()
+        }
+    }
+    let r = rewall(&Disabled(FakeSystem::admin()), &["why", "--last"]);
+    assert_eq!(r.code, exit::ERROR);
+    assert!(
+        r.err.contains("recogida de eventos está apagada"),
+        "{}",
+        r.err
+    );
+    assert!(
+        r.err.contains("netsh wfp set options netevents=on"),
+        "{}",
+        r.err
+    );
+}
+
+#[test]
+fn why_watch_explica_cada_descarte_y_ctrl_c_cancela_la_suscripcion() {
+    let sys = FakeSystem::admin();
+    sys.watch.replace(vec![
+        inbound_noise(),
+        java_drop(),
+        java_drop(),
+        java_drop(),
+        inbound_noise(),
+    ]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert!(sys.unsubscribed.get(), "la suscripción se canceló");
+    let text = flat(&r.out);
+    // El primero se explica entero; el segundo, en una línea (2 veces); el tercero, no.
+    assert_eq!(text.matches("no tiene internet").count(), 1, "{}", r.out);
+    assert!(
+        text.contains("otra vez java.exe (2 descartes en total"),
+        "{}",
+        r.out
+    );
+    assert!(!text.contains("3 descartes en total"), "{}", r.out);
+    assert!(!text.contains("Ruido"), "{}", r.out);
+    let err = flat(&r.err);
+    assert!(
+        err.contains("Vigilando los descartes. Ctrl+C para salir."),
+        "{}",
+        r.err
+    );
+    assert!(
+        err.contains("Suscripción cancelada. 3 descartes que importan y 2 descartes de ruido."),
+        "{}",
+        r.err
+    );
+
+    // Con --details, el ruido nuevo sale en una línea; filtrado por programa, solo java.
+    let sys = FakeSystem::admin();
+    sys.watch.replace(vec![inbound_noise(), java_drop()]);
+    let r = rewall(&sys, &["why", "--watch", "--details"]);
+    assert!(
+        flat(&r.out).contains("Ruido: 1 × de entrada y sin programa"),
+        "{}",
+        r.out
+    );
+    let sys = FakeSystem::admin();
+    sys.watch.replace(vec![java_drop()]);
+    let r = rewall(&sys, &["why", "--watch", "curl"]);
+    assert!(!r.out.contains("amwall"), "{}", r.out);
+    assert!(sys.unsubscribed.get());
+
+    // En JSON, un objeto por línea.
+    let sys = FakeSystem::admin();
+    sys.watch.replace(vec![java_drop(), java_drop()]);
+    let r = rewall(&sys, &["why", "--watch", "--json"]);
+    let lines: Vec<&str> = r.out.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", r.out);
+    let first: serde_json::Value = serde_json::from_str(lines[0]).expect("JSON");
+    let d: Diagnosis = serde_json::from_value(first["diagnosis"].clone()).expect("diagnóstico");
+    assert_eq!(d.case, Some(Case::Orphan));
+}
+
+#[test]
+fn status_en_vivo_dice_la_recogida_de_eventos() {
+    let r = rewall(&FakeSystem::admin(), &["status"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert!(r.out.starts_with("Estado de WFP en este PC."), "{}", r.out);
+    assert!(
+        flat(&r.out).contains("Activa: WFP registra los descartes"),
+        "{}",
+        r.out
+    );
+    let sys = FakeSystem {
+        collecting: Some(false),
+        ..FakeSystem::admin()
+    };
+    let r = rewall(&sys, &["status"]);
+    assert!(r.out.contains("APAGADA"), "{}", r.out);
+}
