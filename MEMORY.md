@@ -18,18 +18,28 @@ se borra.
   ramas de trabajo; nada se queda solo en local. Aquí y en ProDOCS. Regla en `CLAUDE.md`.
   (2026-12-18)
 - Para tareas web usa el navegador **Helium** (MCP `helium`), no Chrome. (2026-12-18)
-- Para ahorrar tokens en código grande, usar **graphify**. (2026-12-18)
+- Para ahorrar tokens, **graphify solo con el código**: sin documentos y al día con los
+  hooks de git, sin gastar tokens. Regla en `CLAUDE.md`. (2026-12-19)
 - **Un prompt que ya no sirve (terminado u obsoleto) se borra sin dejar rastro**: del PC, de
   GitHub y del historial de git, siempre, aquí y en ProDOCS. Solo lo innecesario (regla 6 de
   "Prompts por partes" en `CLAUDE.md`). (2026-12-18)
+- **Y se borra en cuanto deja de servir, sin esperar**: aunque su rama no esté fusionada o lo
+  que falte pase a otro prompt. Si quedan prompts viejos, el usuario se lía y no sabe cuál
+  toca en la siguiente sesión; `prompts/README.md` dice siempre cuál es el siguiente.
+  (2026-12-20)
 - **No quiere aceptar avisos de UAC** (quiere poder no estar delante del PC): lo que necesite
   administrador va por la tarea `\Claude\AdminRunner`, aquí y en ProDOCS. (2026-12-18)
 - **El navegador del MCP se cierra en cuanto deja de hacer falta**, para que no se quede en
   segundo plano; aquí y en ProDOCS. (2026-12-18)
 - Tiene otro proyecto Rust, **ProDOCS** (`..\ProDOCS`), con la misma organización.
   (2026-12-18)
-- **Tras cada cambio, si hace falta, pruebas de vulnerabilidades** (`cargo audit` y revisión
+- **Tras cada cambio, si hace falta, pruebas de vulnerabilidades** (dependencias y revisión
   del cambio). Regla en `CLAUDE.md`, "Revisión de seguridad de cada cambio". (2026-12-18)
+- **Todas las búsquedas de vulnerabilidades y auditorías, con la skill `security-audit`** de
+  Cloudflare (`~\.claude\skills\security-audit`), no con `/security-review` ni
+  `cargo audit`. Aquí y en ProDOCS. Aprobó de forma permanente que su comprobación de
+  dependencias envíe a OSV los nombres y versiones de los crates públicos sin preguntar.
+  (2026-12-20)
 - **La interfaz de ReWALL tiene que verse lo más moderna posible**, que no quede fea.
   Requisito R39 en `PLANS.md`. (2026-12-18)
 - **ReWALL se publicará como `.exe` para que lo use quien quiera**, no solo el usuario: todo

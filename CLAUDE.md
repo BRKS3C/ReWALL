@@ -49,6 +49,8 @@ decisiones, en `PLANS.md`.
 2. Si no, leer la sección "Estado actual" de `PROGRESS.md` (no el historial entero) y, de
    `PLANS.md` y `SKILLS.md`, solo las secciones que hagan falta para la tarea.
 3. Ejecutar `git status` y `git pull` para confirmar que la copia local coincide con GitHub.
+4. Mirar `prompts/`: si queda alguno terminado, obsoleto o sustituido, borrarlo antes de
+   seguir (regla 6 de "Prompts por partes").
 
 ## Prompts por partes (ahorro de tokens)
 
@@ -68,7 +70,10 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
 4. **Al terminar un prompt**: borrarlo (regla 6), actualizar `PROGRESS.md` anotando qué
    prompt se hizo (y `MEMORY.md` si hubo alguna preferencia o decisión duradera), hacer commit
    y push, y decir al usuario: *"Prompt NN terminado. Haz
-   `/clear` y pásame `prompts/<siguiente>.md`."*
+   `/clear` y pásame `prompts/<siguiente>.md`."* Antes de decirlo, comprobar que en
+   `prompts/` solo quedan prompts pendientes, que la tabla de `prompts/README.md` los lista en
+   el orden en que se hacen, que su línea **Siguiente** apunta al primero y que es ese mismo
+   el que se le dice al usuario.
 5. Plantilla:
    ```
    # Prompt NN — <título>
@@ -81,8 +86,20 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
 6. **Un prompt que ya no sirve se borra sin dejar rastro (del PC, de GitHub y del historial
    de git), siempre y sin preguntar** (decisión del usuario, 2026-12-18; vale igual en ReWALL
    y en ProDOCS). Ya no sirve cuando está terminado o cuando un cambio de plan lo deja
-   obsoleto o sustituido. Cómo (receta en `SKILLS.md`, "Git y GitHub"):
-   - Antes, lo que haya que conservar de él pasa a `PROGRESS.md`, `PLANS.md` o `SKILLS.md`.
+   obsoleto o sustituido. **Se borra en ese momento, sin esperar a nada** (decisión del
+   usuario, 2026-12-20: si se quedan prompts viejos, no sabe cuál toca en la siguiente
+   sesión):
+   - Un prompt hecho se borra aunque su rama aún no esté fusionada. Lo que falte va a un
+     prompt nuevo (`NNb`, `NNc`…) que se baste solo, y el viejo se borra ya, no cuando
+     termine el nuevo.
+   - Si un prompt se parte en varios o se sustituye, el original se borra al crear los
+     nuevos.
+   - En `prompts/` solo quedan prompts pendientes, y `prompts/README.md` dice cuál es el
+     siguiente.
+
+   Cómo (receta en `SKILLS.md`, "Git y GitHub"):
+   - Antes, lo que haya que conservar de él pasa a `PROGRESS.md`, `PLANS.md`, `SKILLS.md` o
+     al prompt que lo continúa.
    - `git rm prompts/NN-nombre.md`, quitar su fila de `prompts/README.md`, corregir los
      enlaces que apuntaban a él y hacer commit
      `docs(prompts): borrar prompt NN (terminado|obsoleto)`.
@@ -100,6 +117,8 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    duraderas del usuario, a `MEMORY.md`.
 3. Comprobar que todo está en GitHub (ver "Todo se sube a GitHub, cada cambio"). Nada debe
    quedarse solo en local.
+4. Comprobar `prompts/`: ningún prompt terminado, obsoleto ni sustituido, y la línea
+   **Siguiente** de `prompts/README.md` al día (reglas 4 y 6 de "Prompts por partes").
 
 ## Todo se sube a GitHub, cada cambio
 
@@ -200,15 +219,26 @@ sin la aprobación explícita del usuario.
 
 Decisión del usuario (2026-12-18): **cada vez que se cambia el proyecto, si el cambio lo pide,
 se buscan vulnerabilidades** antes de darlo por bueno. Claude decide si hace falta con esta
-guía, y el resultado va al informe de `tests/reports/` (filas "`cargo audit`" y "Revisión de
+guía, y el resultado va al informe de `tests/reports/` (filas "Dependencias" y "Revisión de
 seguridad" de la plantilla).
+
+**Todas las búsquedas de vulnerabilidades y auditorías se hacen con la skill
+`security-audit`** de Cloudflare (decisión del usuario, 2026-12-20; aquí y en ProDOCS). Está
+instalada en `~\.claude\skills\security-audit` y sustituye a `/security-review` y a
+`cargo audit`. Receta en `SKILLS.md`, "Revisión de seguridad con la skill `security-audit`".
 
 - **No hace falta** en cambios solo de documentación ni en los que no tocan código,
   dependencias ni scripts.
-- **`cargo audit`** (avisos de RustSec sobre las dependencias) siempre que cambie
-  `Cargo.lock`: dependencia nueva, actualizada o quitada. Receta en `SKILLS.md`.
-- **Revisión del cambio** (el diff de la rama, con la skill `/security-review` de Claude Code
-  y esta lista) si toca alguno de estos puntos:
+- **Dependencias**, siempre que cambie `Cargo.lock` (dependencia nueva, actualizada o
+  quitada): `deps/scan-deps.cjs --advisories --yes` de la skill. Consulta OSV, que incluye
+  los avisos de RustSec. El usuario aprobó (2026-12-20), de forma permanente, que envíe a
+  `api.osv.dev` los nombres y versiones de los crates públicos sin preguntar; los crates del
+  workspace nunca se envían.
+- **Revisión del cambio**: el modo *diff review* de la skill sobre el diff de la rama (pedir
+  *"security review of this branch against main"*). Claude construye el paquete con
+  `build-packet.cjs`, hace él mismo la revisión de solo lectura que pide el paquete y pasa
+  `gate.cjs`. Toca si el cambio afecta a alguno de estos puntos, que el revisor mira además
+  de lo que diga el paquete:
   - `unsafe` o `rewall-sys`: `// SAFETY:` correcto, tamaños y punteros de la API comprobados,
     memoria y handles liberados con `Drop`.
   - Datos que llegan de fuera: XML de netsh, eventos de WFP, mensajes del named pipe,
@@ -219,8 +249,17 @@ seguridad" de la plantilla).
   - Escribir o borrar objetos de WFP, sobre todo ajenos.
   - Scripts que se ejecutan como administrador (`\Claude\AdminRunner`, `tests\admin\`).
   - Secretos o datos personales que pudieran acabar en el repositorio.
+- **Auditoría completa** (modo *unit review*): al cerrar cada fase y antes de publicar una
+  versión, o cuando el usuario la pida. Lanza decenas de agentes: antes se enseña al usuario
+  lo que calcula `advise.cjs` (agentes, tiempo y coste) y se espera su aprobación.
+- **Modelo de amenazas**: `THREAT-MODEL.md` en la raíz, que la skill lee en cada revisión. Lo
+  escribe el usuario o un borrador que él revisa; los cambios en él los revisa el usuario.
+- **Lo que sale de la skill se queda en el PC**: paquetes, respuestas e informes van a
+  `%LOCALAPPDATA%\security-audit\ReWALL\<fecha>-<rama>\`, nunca al repositorio (pueden
+  describir fallos sin arreglar). Al informe de `tests/reports/` va el resumen.
 - **Si se encuentra algo**, es un bug: test que lo reproduzca, arreglo y nueva revisión. No se
-  fusiona hasta que esté resuelto, salvo que el usuario lo acepte de forma explícita.
+  fusiona hasta que esté resuelto, salvo que el usuario lo acepte de forma explícita. Cuenta
+  todo hallazgo de la skill, bloquee el `gate` o no (el `gate` solo bloquea desde `high`).
 - **El arreglo va en el programa**, nunca en la prueba: no se suaviza el test que reproduce
   el fallo, ni se quita un punto de esta lista, ni se rebaja un hallazgo para darlo por
   resuelto (ver "Se adapta el programa a los tests, no los tests al programa").
@@ -253,23 +292,31 @@ seguridad" de la plantilla).
 
 ## Herramientas de Claude en este proyecto
 
-- **graphify** (skill `/graphify`): **para ahorrar tokens**. Cuando el código crezca,
-  construir el grafo con `/graphify` y, si existe `graphify-out/`, consultarlo
-  (`/graphify query "…"`) antes de leer archivos a mano. Tras cambios grandes, actualizarlo
-  con `/graphify . --update`. `graphify-out/` se puede regenerar, así que no se sube.
+- **graphify**: **para ahorrar tokens** (decisión del usuario, 2026-12-19). El grafo es
+  **solo de código** (`.graphifyignore` deja fuera `*.md` y `*.txt`), y los hooks de git lo
+  mantienen al día sin gastar tokens. Antes de leer código para buscar algo, consultarlo con
+  `graphify def|callers|callees|outline <nombre>` (devuelven `archivo:línea`) o
+  `graphify query "…"`, y leer solo esas líneas. Los documentos se leen por secciones, como
+  diga el prompt. **Nunca `/graphify --update` ni documentos en el grafo**: cuesta cientos de
+  miles de tokens. Si faltan `graphify-out/` o los hooks, receta en `SKILLS.md` ("graphify").
+  `graphify-out/` no se sube.
 - **Navegador**: usar el MCP **`helium`** (navegador Helium), no Chrome, para cualquier tarea
   web: documentación de Microsoft, pruebas o capturas. **En cuanto deje de hacer falta, se
   cierra** (preferencia del usuario): el MCP no tiene herramienta para cerrarlo, así que se
   termina su proceso, solo el del perfil `.cache\chrome-devtools-mcp`. Receta en `SKILLS.md`.
 - **Administrador sin UAC**: lo que necesite administrador se lanza con la tarea
   `\Claude\AdminRunner`, nunca con `Start-Process -Verb RunAs` (ver "Entorno").
+- **Seguridad**: toda búsqueda de vulnerabilidades o auditoría, con la skill
+  **`security-audit`** (ver "Revisión de seguridad de cada cambio"), no con `/security-review`
+  ni `cargo audit`.
 
 ## Estructura del repositorio
 
 ```
 ReWALL/
 ├── CLAUDE.md  MEMORY.md  PROGRESS.md  PLANS.md  SKILLS.md
-├── .gitignore  .gitattributes
+├── THREAT-MODEL.md        Modelo de amenazas que lee la skill security-audit en cada revisión
+├── .gitignore  .gitattributes  .graphifyignore
 ├── Cargo.toml  Cargo.lock Workspace de Cargo (edición 2024); Cargo.lock sí se sube
 ├── crates/                Un crate por pieza (ver PLANS.md, "Arquitectura" → "Piezas")
 │   ├── rewall-model/      Tipos puros de WFP y el trait SystemProbe
@@ -277,7 +324,8 @@ ReWALL/
 │   ├── rewall-diag/       Motor de diagnóstico y simulador de arbitraje
 │   ├── rewall-sys/        El único crate con unsafe: API de Windows
 │   └── rewall-cli/        Binario rewall
-├── scripts/               check.ps1 (comprobaciones de la regla de oro) y generadores
+├── scripts/               check.ps1 (comprobaciones de la regla de oro), generadores y
+│                          claude-admin/ (copia del ejecutor de administrador)
 ├── prompts/               Especificación y prompts por partes (ver prompts/README.md)
 └── tests/                 Crate rewall-tests y material de pruebas (ver tests/README.md)
     ├── integration/       Tests de integración sin permisos especiales

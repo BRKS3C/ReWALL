@@ -84,7 +84,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\I
 Get-Content target\admin-tests.log -Tail 40
 ```
 
-La tarea está comprobada; los tests de administrador **todavía no** (aún no hay código).
+El primer script de `admin/` es `claude-admin-install.ps1` (2026-12-20): prueba el
+`install.ps1` de la copia del ejecutor (`scripts/claude-admin/`) en una carpeta de `%TEMP%`,
+imprime OK o FALLA por cada comprobación y sale con 0 o 1. Se lanza igual, con
+`-Script tests\admin\claude-admin-install.ps1 -TimeoutSec 300`, y no deja restos.
+
+La tarea está comprobada; los tests de administrador de Rust **todavía no** (aún no hay
+código).
 Cuando funcione, se pasa a `SKILLS.md` con los ajustes que hagan falta. El nombre del crate
 (`rewall-tests`) es provisional y se fija en el plan.
 

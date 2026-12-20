@@ -605,9 +605,96 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Desinstalar (como administrador, por ejemplo con un último trabajo):
     `Unregister-ScheduledTask -TaskPath '\Claude\' -TaskName 'AdminRunner' -Confirm:$false` y
     borrar `C:\ProgramData\ClaudeAdmin`.
+  - Hay una copia de `install.ps1`, `runner.ps1`, `Invoke-Admin.ps1` y `README.md` en
+    `scripts\claude-admin\`, para reinstalarlo en un PC nuevo (receta "Restaurar el proyecto
+    en un PC nuevo"). Si se cambia el ejecutor de `C:\ProgramData\ClaudeAdmin`, hay que
+    actualizar la copia, con su revisión de seguridad.
+  - `runner.ps1`, `Invoke-Admin.ps1` y `README.md` de la copia son idénticos byte a byte a
+    los instalados. **`install.ps1` no**: el de la copia está corregido (2026-12-20). El
+    instalado reutilizaba la carpeta si ya existía, y en `C:\ProgramData` cualquier cuenta
+    puede crearla antes y darse permisos que `icacls /grant:r` no quita. El instalado ya no
+    se usa para nada; para reinstalar, siempre el de la copia.
+  - El `install.ps1` corregido **se niega si `C:\ProgramData\ClaudeAdmin` ya existe** (o es
+    un enlace): para reinstalar, desinstalar antes (los dos pasos de arriba). Pone los
+    permisos antes de copiar, comprueba con `Get-Acl` que solo hay SYSTEM y Administradores
+    con control total y Usuarios sin escritura, y sale con 1 si algo falla.
+  - Su test, `tests\admin\claude-admin-install.ps1`, instala en `%TEMP%` con
+    `-InstallDir <carpeta> -NoTask` (no toca la instalación real ni la tarea) y se lanza con
+    `Invoke-Admin.ps1 -Script tests\admin\claude-admin-install.ps1 -TimeoutSec 300`.
 - **Comprobado**: 2026-12-18. Instalada con un único aviso de UAC. Un script de `jobs\` se
   ejecutó como administrador sin aviso; uno de fuera se rechazó; el ejecutor no se pudo
-  modificar sin elevar, y `wfp-read` leyó WFP a través de la tarea.
+  modificar sin elevar, y `wfp-read` leyó WFP a través de la tarea. 2026-12-20: el
+  `install.ps1` corregido pasa `tests\admin\claude-admin-install.ps1` (se niega con una
+  carpeta que ya existe con `Todos:(OI)(CI)F` y con un junction; con una carpeta nueva
+  instala con los permisos correctos). Antes del arreglo, ese test fallaba.
+
+### Revisión de seguridad con la skill `security-audit`
+- **Cuándo**: toda búsqueda de vulnerabilidades o auditoría (`CLAUDE.md`, "Revisión de
+  seguridad de cada cambio"). Aquí y en ProDOCS.
+- **Qué es**: la skill de Cloudflare (`github.com/cloudflare/security-audit-skill`, licencia
+  MIT), commit `ff8913c`, copiada (no enlazada) en `~\.claude\skills\security-audit`, con su
+  `LICENSE` y `VERSION-INSTALADA.txt`. Son instrucciones en Markdown y scripts de Node sin
+  dependencias (Node 18 o superior; aquí, v22). Tres modos: *diff review* (un cambio, un solo
+  revisor, que es Claude), *unit review* (auditoría completa: un agente por unidad de unos 12
+  archivos y pasadas posteriores) y la auditoría de seis fases (con sandbox; no se usa).
+- **Cómo, revisión de un cambio** (Git Bash, en la raíz del repositorio, en la rama):
+  ```bash
+  S=~/.claude/skills/security-audit
+  OUT="$LOCALAPPDATA/security-audit/ReWALL/$(date +%F)-<rama>"
+  node "$S/diff-review/build-packet.cjs" --base main --head HEAD \
+    --out "$OUT/review-packet.md" --meta "$OUT/review-meta.json"
+  ```
+  1. Salida 0: paquete listo (una línea dice cuántos archivos entran y si hay modelo de
+     amenazas). 10: nada que revisar (solo documentación, tests o lockfiles). 2: error.
+  2. Claude lee `review-packet.md` entero y hace de revisor como dice: solo leer archivos,
+     sin ejecutar nada ni lanzar subagentes. Su respuesta JSON va a `$OUT/review-output.txt`.
+  3. `node "$S/diff-review/gate.cjs" --input "$OUT/review-output.txt" --meta "$OUT/review-meta.json" --repo . --markdown "$OUT/review-comment.md" --json "$OUT/review-result.json"`.
+     Salida 0: pasa; 1: bloquea (desde `high`); 2: la revisión no se hizo (nunca es "sin
+     hallazgos"); 4: el paquete no tenía todo el cambio (es un fallo).
+  4. Al informe de `tests/reports/`: el código del `gate` y cada hallazgo, bloquee o no.
+  - Trabajo sin commit: `--head WORKTREE`.
+- **Cómo, dependencias**: `node "$S/deps/scan-deps.cjs" --repo . --out "$OUT" --advisories --yes`,
+  y leer `$OUT/deps.md`. Un aviso no es aún un hallazgo: si sale alguno, se decide si el
+  código de ReWALL llega a lo afectado; si llega, es un bug.
+- **Cómo, auditoría completa**: pedir *"security audit this codebase"*. La skill ejecuta
+  `advise.cjs --repo .`, enseña los agentes, el tiempo y sus preguntas, y espera la aprobación
+  del usuario; después sigue su `UNIT-REVIEW.md`. Los subagentes, de tipo `general-purpose`
+  con el modelo explícito, no `Explore`.
+- **Ojo**:
+  - Recomienda un contenedor o VM y arrancar el agente fuera del repositorio. Aquí se usa en
+    el PC y dentro del repositorio porque el código es nuestro; `advise.cjs` avisa de que no
+    ve un contenedor, y se sigue. Dentro del repositorio, el revisor ve `CLAUDE.md`: no lo
+    toma como instrucciones sobre qué reportar.
+  - `build-packet.cjs` lee `THREAT-MODEL.md` de la **base** del cambio (la merge-base con
+    `main`): una rama creada antes de que existiera no lo usa hasta que se fusiona `main` en
+    ella. Un cambio del modelo no cuenta en su propia revisión.
+- **Modelo de amenazas**: `THREAT-MODEL.md`, en la raíz desde el 2026-12-20 (borrador del
+  prompt 10a; lo que lleva `(assumed)` está pendiente de que lo revise el usuario, ver
+  `PROGRESS.md`). Dice los principales (P1–P5), las superficies (S1–S5, con sus `paths:`), los
+  invariantes con su archivo y símbolo, lo que interesa encontrar (`Wanted`) y la prueba que
+  hace falta (`Validation`). Los identificadores no se renumeran: lo que se quita se marca
+  `(retired)`.
+  - **Para que llegue a una rama**: `git merge main` en ella. La línea de `build-packet.cjs`
+    dice entonces que hay modelo de amenazas.
+  - **Al cambiarlo**: comprobar que cada `paths:` encaja con archivos con
+    `node "$S/unit-review/plan-units.cjs" --repo . --out "$LOCALAPPDATA/security-audit/ReWALL/$(date +%F)-plan"`
+    (no lanza agentes): `threat_model.unmatched_paths` de su `plan.json` debe salir vacío. Si
+    una revisión devuelve `threat_model_updates`, se aplican y el usuario las revisa.
+  - `OUT` siempre fuera del repositorio: con `--head WORKTREE`, un archivo nuevo dentro sería
+    parte del cambio, y los informes pueden describir fallos sin arreglar.
+  - Envía datos fuera en dos casos: `scan-deps.cjs --advisories` (nombres y versiones de los
+    crates públicos a OSV; aprobado sin preguntar) y `--outdated` o `--fetch-sources`
+    (descargas de los registros; no aprobado: preguntar antes).
+  - Actualizarla: clonar con `git clone --depth 1` en una carpeta nueva y vacía del
+    scratchpad, mirar qué ha cambiado (sobre todo red y procesos en los `.cjs`) y copiar de
+    nuevo: `rm -rf ~/.claude/skills/security-audit && cp -rL <clon>/skills/security-audit ~/.claude/skills/security-audit`,
+    más `LICENSE` y `VERSION-INSTALADA.txt`.
+- **Comprobado**: 2026-12-20. Claude Code la lista como `security-audit`. En ReWALL:
+  `advise.cjs` (9 unidades y 58 archivos; una auditoría completa serían unos 31 agentes y
+  0,7 h a esfuerzo *medium*), `scan-deps.cjs --advisories --yes` (28 crates públicos, 0
+  avisos) y un *diff review* completo del cambio del prompt 10c: paquete de 46 KB, revisión
+  en la sesión y `gate.cjs` con código 0 y un hallazgo medio, que no bloquea (la carrera de
+  `install.ps1`; se arregla en el prompt 10c).
 
 ### Cerrar el navegador del MCP de Helium
 - **Cuándo**: siempre, en cuanto se deja de usar el navegador. El usuario no quiere que se
@@ -623,6 +710,65 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   vuelve a abrir sola.
 - **Comprobado**: 2026-12-18. Se cerró, `list_pages` lo volvió a abrir y se cerró otra vez sin
   dejar procesos.
+
+### graphify: grafo solo de código, al día y sin gastar tokens
+- **Cuándo**: antes de leer código para buscar algo: dónde está un símbolo, quién lo llama,
+  qué tiene un archivo.
+- **Cómo**:
+  - Consultar desde la raíz del repositorio (devuelven `archivo:línea`; se lee solo eso):
+    ```powershell
+    graphify def <nombre>          # dónde está definido
+    graphify callers <nombre>      # quién lo llama (--depth 3 para subir más niveles)
+    graphify callees <nombre>      # a quién llama
+    graphify outline <archivo>     # símbolos de un archivo, con su línea
+    graphify query "<pregunta>"    # subgrafo para preguntas amplias
+    ```
+  - Mantenerlo al día no hace falta: los hooks de git `post-commit`, `post-checkout`,
+    `post-merge` y `post-rewrite` (en `.git\hooks`, no se suben) lo rehacen en segundo plano,
+    solo con el código y sin modelo de lenguaje. Log: `%USERPROFILE%\.cache\graphify-rebuild.log`.
+    A mano: `graphify update .` (tampoco gasta tokens). Estado: `graphify hook status`.
+  - Si falta `graphify-out/` (clon nuevo o se borró):
+    ```powershell
+    graphify extract . --code-only   # AST, sin tokens; guarda el modo en .graphify_build.json
+    graphify cluster-only .          # informe, HTML y nombres de comunidades
+    ```
+  - Si faltan los hooks, instalarlos **sin** el merge driver:
+    ```powershell
+    @'
+    from pathlib import Path
+    from graphify import hooks as h
+    d = h._user_hooks_dir(h._hooks_dir(h._git_root(Path('.'))))
+    py = h._pinned_python()
+    for name, tmpl, a, b in [
+        ('post-commit', h._HOOK_SCRIPT, h._HOOK_MARKER, h._HOOK_MARKER_END),
+        ('post-checkout', h._CHECKOUT_SCRIPT, h._CHECKOUT_MARKER, h._CHECKOUT_MARKER_END),
+        ('post-merge', h._MERGE_SCRIPT, h._MERGE_HOOK_MARKER, h._MERGE_HOOK_MARKER_END),
+        ('post-rewrite', h._REWRITE_SCRIPT, h._REWRITE_HOOK_MARKER, h._REWRITE_HOOK_MARKER_END),
+    ]:
+        body = tmpl.replace('__PINNED_PYTHON__', py).replace('__VIZ_LIMIT_EXPORT__', '')
+        print(name, h._install_hook(d, name, body, a, b))
+    '@ | & "$env:APPDATA\uv\tools\graphifyy\Scripts\python.exe" -
+    ```
+- **Ojo**:
+  - **Nada de documentos en el grafo**: no usar `/graphify --update` ni quitar `*.md` o `*.txt`
+    de `.graphifyignore`. Los documentos se extraen con subagentes: la primera vez (25
+    documentos) costó unos 547 000 tokens, y `PROGRESS.md` cambia en cada sesión.
+  - `graphify hook install` registra además un merge driver que añade una línea a
+    `.gitattributes`, inútil porque `graphify-out/` no se sube. Por eso se instalan los hooks
+    con el código de arriba, que usa funciones internas de graphify: si cambian de nombre en
+    otra versión, fallará al importar y no instalará nada.
+  - `cluster-only` nombra las comunidades con una llamada a `claude -p`, que gasta algo de
+    tokens. Los hooks no: reutilizan los nombres guardados o usan el nodo central.
+  - El grafo es el de la rama que esté en el árbol de trabajo: `post-checkout` lo rehace al
+    cambiar de rama.
+  - Sin ripgrep, `callers` avisa de que no ha podido contrastar el resultado y puede quedarse
+    corto: si importa, confirmarlo con una búsqueda de texto.
+  - Los "ciclos de importación" del informe entre `lib.rs` y sus módulos no son ciclos: es
+    `mod` más `crate::`.
+- **Comprobado**: 2026-12-19. Grafo de 1545 nodos y 3945 aristas con los 59 archivos de
+  código, sin tokens. El hook `post-checkout`, lanzado a mano, leyó solo el código y dejó el
+  grafo igual. Un `.rs` temporal salió en `graphify def` tras `graphify update .` y
+  desapareció al borrarlo.
 
 ## Entorno Windows: trampas
 
@@ -661,6 +807,58 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-18.
 
 ## Git y GitHub
+
+### Restaurar el proyecto en un PC nuevo
+- **Cuándo**: después de formatear o en otro PC.
+- **Qué hay en GitHub**: todo el proyecto. Código, documentación, fixtures anonimizados,
+  goldens, informes de tests, las ramas (`main`, `feat/program-identity` y `proto/wfp-read`)
+  y la copia del ejecutor de administrador (`scripts\claude-admin\`).
+- **Qué no está, a propósito**:
+  - `target\` y `prototypes\` (solo compilación): se rehacen con `cargo build`.
+  - `graphify-out\` y los hooks de `.git\hooks`: se rehacen con la receta "graphify".
+  - `%LOCALAPPDATA%\wfp-backup-2026-12-18`, el estado real de WFP sin anonimizar (rutas de
+    usuario, SID y nombre del equipo): nunca se sube (`CLAUDE.md`, "Datos personales"). Su
+    versión anonimizada está en `tests\fixtures\`. Para conservar el original, copiarlo
+    aparte (USB o nube personal).
+  - La configuración global de Claude Code (`~\.claude\`: `CLAUDE.md` global, las skills de
+    graphify y `security-audit` y el MCP de Helium), que no es del proyecto.
+- **Cómo**:
+  1. Instalar git, gh (`gh auth login` con la cuenta `BRKS3C`), Rust 1.100.1 (MSVC) y Visual
+     Studio 2022 Build Tools (MSVC 14.44). Detalle en el `SKILLS.md` de ProDOCS, "Rust".
+  2. Clonar: `gh repo clone BRKS3C/ReWALL C:\Users\<usuario>\Desktop\A\VM\ReWALL`. Las otras
+     ramas se crean en local con `git checkout <rama>`.
+  3. Dentro del repositorio, el email *noreply* solo para él:
+     `git config user.name BRKS3C` y
+     `git config user.email 180598496+BRKS3C@users.noreply.github.com`.
+  4. Comprobar que todo compila y pasa: `scripts\check.ps1`.
+  5. Ejecutor de administrador (un único aviso de UAC), desde una PowerShell abierta **como
+     administrador con la misma cuenta**:
+     ```powershell
+     $r = 'C:\Users\<usuario>\Desktop\A\VM'
+     powershell -NoProfile -ExecutionPolicy Bypass -File "$r\ReWALL\scripts\claude-admin\install.ps1" -SourceDir "$r\ReWALL\scripts\claude-admin" -RepoRoots "$r\ReWALL;$r\ProDOCS" -LogFile "$env:TEMP\claude-admin-install.log"
+     ```
+     El log tiene que acabar en `INSTALADO` (y el código de salida, 0). Si dice que
+     `C:\ProgramData\ClaudeAdmin` ya existe, no se instala: hay que desinstalar antes (receta
+     "Ejecutar como administrador sin aviso de UAC") y repetir. Después, probarlo con un
+     script de `jobs\` y con `tests\admin\claude-admin-install.ps1`.
+  6. graphify: instalar `uv` y `uv tool install graphifyy`, y seguir la receta "graphify".
+  7. Skill `security-audit`: instalar Node.js 18 o superior y copiarla como dice la receta
+     "Revisión de seguridad con la skill `security-audit`" ("Actualizarla").
+- **Ojo**:
+  - `install.ps1` crea la tarea a nombre de `$env:USERNAME`. Si la cuenta de Windows no es
+    administradora y el aviso de UAC pide otra cuenta, la tarea y `%LOCALAPPDATA%` serían los
+    de esa otra cuenta: hay que ejecutarlo con la cuenta de trabajo.
+  - `-RepoRoots` acepta carpetas que aún no existen: si ProDOCS se clona después, no hay que
+    reinstalar.
+  - El `install.ps1` de `scripts\claude-admin\` está corregido respecto al que instaló la
+    tarea el 2026-12-18 (que no se usa para nada): se niega si la carpeta ya existe, para que
+    otra cuenta no pueda crearla antes con sus permisos. Detalle en "Ejecutar como
+    administrador sin aviso de UAC".
+- **Comprobado**: ⚠️ sin probar en un PC nuevo. `runner.ps1`, `Invoke-Admin.ps1` y
+  `README.md` son idénticos byte a byte a los instalados (2026-12-20). El `install.ps1`
+  corregido pasa `tests\admin\claude-admin-install.ps1` en una carpeta de `%TEMP%`, sin
+  registrar la tarea (2026-12-20); la instalación completa, con la tarea, aún no se ha
+  probado con él.
 
 ### Borrar un prompt que ya no sirve sin dejar rastro en el historial
 - **Cuándo**: al terminar un prompt o cuando queda obsoleto (regla 6 de "Prompts por partes"
@@ -761,38 +959,11 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   error, pero ensucian la salida.
 - **Comprobado**: 2026-12-18 con cargo 1.100.1.
 
-### Revisar las dependencias con `cargo audit`
-- **Cuándo**: siempre que cambie `Cargo.lock` (dependencia nueva, actualizada o quitada),
-  antes de fusionar; el resultado va a la fila "`cargo audit`" del informe de
-  `tests/reports/` ("Revisión de seguridad de cada cambio" en `CLAUDE.md`). Conviene repetirlo
-  de vez en cuando en `main`: salen avisos nuevos sobre versiones que ya estaban.
-- **Cómo**: `cargo audit` en la raíz del repositorio. Descarga o actualiza la base de avisos
-  de RustSec (un repositorio git en `%USERPROFILE%\.cargo\advisory-db`), actualiza el índice
-  de crates.io y revisa `Cargo.lock`; tarda unos 5 s. Variantes:
-  - `cargo audit --deny warnings`: falla también con avisos (*unmaintained*, *unsound*,
-    *yanked*).
-  - `cargo audit --json`: resumen exacto (`vulnerabilities.count`, `warnings` y la versión
-    de la base en `database`).
-  - `cargo audit --no-fetch`: sin red, con la copia local de la base.
-  - Instalación, si falta: `cargo install cargo-audit --locked`.
-- **Ojo**:
-  - Código de salida: 1 si hay alguna vulnerabilidad; 0 si solo hay avisos (comprobado con
-    uno *unmaintained*, que sale como `warning: 1 allowed warning found`). Para que también
-    fallen, `--deny warnings`.
-  - Solo mira `Cargo.lock`: una dependencia de `[workspace.dependencies]` que nadie usa
-    (ahora `windows`) no está en el lock y no se audita hasta que un crate la use.
-  - Cada aviso trae `Crate`, `Version`, `Title`, `ID` (`RUSTSEC-…`) y `Solution` (versión
-    que lo arregla o "No fixed upgrade is available!").
-  - Si sale algo, no se arregla de paso: rama `fix/…`, `cargo update -p <crate>` (o subir la
-    versión en `Cargo.toml` si el arreglo sale de su rango), comprobaciones de la regla de
-    oro e informe. `--ignore RUSTSEC-…` solo con el visto bueno del usuario.
-  - `cargo audit --version` escribe `cargo-audit-audit 0.23.0`, con el nombre repetido: es
-    normal.
-- **Comprobado**: 2026-12-19 (prompt 04a), cargo-audit 0.23.0 y base de 1662 avisos. En
-  ReWALL: 0 vulnerabilidades y 0 avisos en los 19 paquetes de `Cargo.lock`; `--deny warnings`,
-  `--json` y `--no-fetch` devuelven 0. Con un proyecto desechable (`smallvec` 1.6.0 y
-  `ansi_term` 0.12.1): sale `RUSTSEC-2021-0003` y devuelve 1; dejando solo el aviso
-  *unmaintained* (`RUSTSEC-2021-0139`) devuelve 0, y con `--deny warnings`, 1.
+### Revisar las dependencias (antes con `cargo audit`)
+- **Desde el 2026-12-20 no se usa `cargo audit`**: las dependencias se revisan con la skill
+  `security-audit` (`scan-deps.cjs --advisories`, que consulta OSV, con los avisos de
+  RustSec). Receta en "Revisión de seguridad con la skill `security-audit`".
+- **Comprobado**: 2026-12-20 (decisión del usuario).
 
 ### Regenerar la tabla de GUID conocidos de WFP
 - **Cuándo**: si cambia el Windows SDK o falta un nombre de `fwpmu.h` en

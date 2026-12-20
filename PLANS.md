@@ -72,7 +72,7 @@ versión 1) y **Deseable** (después). La fase es la de "Fases", más abajo.
 | R30 | Solo el usuario desbloquea: named pipe con ACL y verificación del proceso cliente | Imprescindible | 2 |
 | R31 | Los tests no dejan restos: sesiones dinámicas, GUID de test, `192.0.2.0/24` | Imprescindible | todas |
 | R32 | Privacidad: nada sale del PC | Imprescindible | todas |
-| R40 | Revisión de seguridad de cada cambio que la pida: `cargo audit` si cambia `Cargo.lock` y revisión del diff si toca `unsafe`, datos de fuera, el servicio o el pipe, WFP o scripts de administrador (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Petición del usuario | Imprescindible | todas |
+| R40 | Revisión de seguridad de cada cambio que la pida, con la skill `security-audit` (desde el 2026-12-20): sus avisos de dependencias si cambia `Cargo.lock` y su revisión del diff si toca `unsafe`, datos de fuera, el servicio o el pipe, WFP o scripts de administrador (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Petición del usuario | Imprescindible | todas |
 
 ### No funcionales
 
@@ -423,6 +423,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-19 | `Diagnosis` es serializable y lleva los pasos 1–8 y 10 por separado (capa, filtro, subcapa, proveedor, fuerza, arbitraje, dueño con pruebas, caso, acciones y notas); se pinta con `render_text` y `render_json`. Reglas de los casos en "Casos y lo que ReWALL dice y ofrece" | Lo usan los tests (golden), la CLI y el servicio por el pipe |
 | 2026-12-19 | **D8**: ReWALL **se publicará**: un `.exe` para que lo use quien quiera, no solo el usuario. Requisito R41 | Decisión del usuario. Afecta a la firma (D3), el idioma (D9), la licencia y el repositorio (D13) |
 | 2026-12-19 | **D9**: la interfaz y los textos de ReWALL, en **español e inglés**, según el idioma de Windows. Requisito R42 | Decisión del usuario, por publicarlo (D8) |
+| 2026-12-20 | **R40** con la skill **`security-audit`** de Cloudflare: *diff review* de cada cambio, `scan-deps.cjs --advisories` (OSV) si cambia `Cargo.lock` y *unit review* (auditoría completa) al cerrar cada fase y antes de publicar, con `THREAT-MODEL.md` en la raíz. Sustituye a `/security-review` y `cargo audit` | Decisión del usuario: todas las búsquedas de vulnerabilidades y auditorías, con esa skill. Su revisión sacó un hallazgo medio en `install.ps1` que `/security-review` había dejado bajo su umbral |
 
 ## Fases
 

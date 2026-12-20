@@ -6,14 +6,17 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompts 09 y 09b terminados y fusionados (`feat/diag-owner`).
-  - `rewall-diag` sabe de quién es un filtro (tabla de proveedores conocidos) y si su dueño
-    sigue instalado, con las pruebas a la vista.
-  - `rewall-sys` tiene `LiveProbe`, el `SystemProbe` real: servicios, archivos solo en
-    unidades locales, programas instalados, `Program Files` y rutas NT a rutas normales.
-
-  En este PC, amwall sale "NO instalado" por su propio «Allow amwall.exe». CA1, CA2 y CA3
-  pasan. `scripts/check.ps1` en verde con 216 tests. Quedan los prompts 10–14.
+- **Último hito**: prompt 10 hecho en la rama `feat/program-identity` (subida, **sin
+  fusionar**). El diagnóstico dice qué programa es: nombre legible, editor, versión y firma
+  (incrustada o de catálogo), con la ruta en sus mayúsculas reales. `scripts/check.ps1` en
+  verde en la rama, con 256 tests.
+- **Falta para fusionar** (prompt 10b):
+  - Cerrar el hallazgo de la revisión de seguridad (confianza 6/10): un enlace simbólico en
+    una carpeta de la ruta del `appId` lleva a la red. Hay que abrir las rutas sin seguir
+    enlaces y leerlo todo desde el handle.
+  - Aprobación del usuario para los dos titulares cambiados en
+    `tests/integration/diag_amwall.rs` (el detalle está en el prompt 10b).
+  - Informe en `tests/reports/`, `PLANS.md` y la fusión.
 - **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
@@ -22,9 +25,146 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - más de 8 programas propios.
 
   Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
-- **Siguiente paso**: `prompts/10-identidad-programa.md`.
+- **Copia del ejecutor de administrador**: fusionada en `main` (prompt 10c).
+  `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
+  `C:\ProgramData\ClaudeAdmin` ya existe; el instalado no se usa para nada.
+- **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
+  con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Su
+  primera revisión sacó un hallazgo medio en `install.ps1` que se arregla en el prompt 10c.
+- **Modelo de amenazas**: `THREAT-MODEL.md` en la raíz (prompt 10a), **borrador sin revisar
+  por el usuario**. Pendiente de su revisión:
+  - Los `Wanted` W1–W8 y la `Validation` V1–V5 llevan `(assumed)`: confirmar, corregir o
+    quitar, y quitar los `(assumed)` que confirme.
+  - `Not wanted` está vacío: qué hallazgos no le interesan, con el motivo. Candidato: el
+    riesgo ya documentado de que un programa del usuario use el ejecutor de administrador
+    (`scripts/claude-admin/README.md`, "Riesgo").
+  - Controles que faltan (no tienen invariante): ningún lint impide `unwrap()` o `expect()`
+    fuera de los tests (la regla "sin pánicos" es solo una convención; se podrían activar
+    `clippy::unwrap_used` y `expect_used`); en `main`, `files.rs` `file_exists` consulta por
+    ruta con `GetFileAttributesW` y sigue enlaces (lo trata el prompt 10b); el servicio, el
+    named pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no
+    tienen código.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`; después, el 10c.
 
 ## Historial
+
+### 2026-12-20 — Prompt 10a: borrador del modelo de amenazas
+
+- **Hecho**:
+  - `THREAT-MODEL.md` en la raíz (230 líneas, formato 1 de la skill `security-audit`), en una
+    pasada de solo lectura: principales P1–P5 (otra cuenta sin administrador, programas con la
+    cuenta del usuario, quien escribe objetos y eventos de WFP, el usuario de la interfaz y el
+    administrador), activos A1–A8, `Wanted` W1–W8, `Validation` V1–V5, superficies S1–S5
+    (lector de netsh y modelo, `rewall-sys`, motor de diagnóstico, CLI, ejecutor y tests de
+    administrador) con 22 invariantes y 3 globales, cada uno con su archivo y símbolo. El
+    servicio, el named pipe y la interfaz van en "System" como piezas previstas.
+  - `CLAUDE.md` ("Estructura del repositorio") y `SKILLS.md` (receta de la skill: que existe,
+    cómo llega a una rama y cómo se comprueban sus `paths:`).
+  - **Sin revisión del usuario**: estaba durmiendo y pidió no preguntar. Lo que falta por
+    revisar está en "Estado actual".
+- **Tests**: solo documentación. `plan-units.cjs`: 10 unidades, 60 archivos, 5 superficies y
+  `unmatched_paths` vacío.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
+
+### 2026-12-20 — Skill `security-audit` para toda la seguridad (sin prompt)
+
+- **Hecho**:
+  - Instalada la skill de Cloudflare (`github.com/cloudflare/security-audit-skill`, MIT,
+    commit `ff8913c`) en `~\.claude\skills\security-audit`, a nivel de usuario (sirve
+    también en ProDOCS). Antes se revisaron sus scripts: solo usan la red para OSV y los
+    registros de paquetes, y lanzan los CLI de los agentes.
+  - Decisión del usuario: **todas las búsquedas de vulnerabilidades y auditorías, con esa
+    skill**, en lugar de `/security-review` y `cargo audit`. Dependencias con
+    `scan-deps.cjs --advisories`, con su aprobación permanente para enviar a OSV los crates
+    públicos. Regla en `CLAUDE.md`, R40 y decisión en `PLANS.md`, `MEMORY.md`, receta en
+    `SKILLS.md`, plantilla de informes, prompts 10b y 14, y lo mismo en ProDOCS.
+  - Prompts nuevos: 10a (borrador de `THREAT-MODEL.md`, antes del 10b) y 10c (crear la
+    carpeta del ejecutor de forma atómica).
+  - Además, en ReWALL y ProDOCS: cada prompt se borra en cuanto deja de servir, y
+    `prompts/README.md` dice cuál es el siguiente.
+- **Tests**: la skill, probada en Windows: `advise.cjs` (9 unidades), `scan-deps.cjs` (28
+  crates públicos, 0 avisos) y un *diff review* completo del cambio del 10c, con `gate.cjs`
+  en 0 y un hallazgo medio, que no bloquea: la carrera de `install.ps1`. El usuario decidió
+  arreglarlo (prompt 10c).
+- **Siguiente paso**: `prompts/10a-modelo-de-amenazas.md`.
+
+### 2026-12-20 — Prompt 10c: copia del ejecutor de administrador, terminada
+
+- **Hecho**:
+  - `tests/admin/claude-admin-install.ps1`: prueba `install.ps1` en `%TEMP%` con
+    `-InstallDir` y `-NoTask` (casos A: carpeta que ya existe con `Todos:(OI)(CI)F`; B:
+    carpeta nueva y sus permisos; C: junction). Falló antes del arreglo (A y C).
+  - `install.ps1` corregido: se niega si la carpeta ya existe o es un enlace, pone los
+    permisos antes de copiar, comprueba `$LASTEXITCODE` de cada `icacls`, revisa con
+    `Get-Acl` la carpeta y cada archivo antes de registrar la tarea y sale con 0 o 1.
+  - `SKILLS.md` ("Ejecutar como administrador sin aviso de UAC" y "Restaurar el proyecto en
+    un PC nuevo") y `tests/README.md` al día. Rama `feat/admin-runner-backup` fusionada y
+    borrada.
+  - Decisión del usuario: cada prompt se borra en cuanto deja de servir, sin esperar, y
+    `prompts/README.md` dice siempre cuál es el siguiente (`CLAUDE.md`, reglas 4 y 6;
+    `MEMORY.md`). Por eso se borró también el prompt 10, que ya estaba hecho y lo que le
+    faltaba está en el 10b.
+- **Tests**: `scripts\check.ps1` en verde (216). Test de administrador nuevo, 23 OK. Nueva
+  revisión de seguridad sin hallazgos; uno por debajo del umbral (la comprobación de carpeta
+  nueva no es atómica, confianza 0,5), anotado en el informe
+  `tests/reports/2026-12-20-feat-admin-runner-backup.md` como endurecimiento opcional.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
+
+### 2026-12-19 — Copia del ejecutor de administrador (sin terminar, sin prompt)
+
+- **Hecho** (rama `feat/admin-runner-backup`, subida, sin fusionar): copia de
+  `C:\ProgramData\ClaudeAdmin` en `scripts/claude-admin/` y la receta "Restaurar el proyecto
+  en un PC nuevo" en `SKILLS.md`, para no perder nada si se formatea. Todo lo demás ya estaba
+  en GitHub (3 ramas, sin commits pendientes). `%LOCALAPPDATA%\wfp-backup-2026-12-18` no se
+  sube porque tiene datos personales sin anonimizar.
+- **Tests**: `scripts\check.ps1` en verde (216). La revisión de seguridad encontró un fallo
+  en `install.ps1`: reutiliza la carpeta si otra cuenta la creó antes.
+- **Siguiente paso**: el prompt 10c (test, arreglo, informe y fusión).
+
+### 2026-12-19 — graphify: grafo solo de código y hooks de git (sin prompt)
+
+- **Hecho**: grafo de graphify construido. Primero con código y documentos (unos 547 000
+  tokens en subagentes para leer los 25 documentos). Después, por decisión del usuario, solo
+  con el código: `.graphifyignore` deja fuera `*.md` y `*.txt`, y los hooks de git de
+  graphify (`post-commit`, `post-checkout`, `post-merge` y `post-rewrite`) lo rehacen sin
+  gastar tokens. Regla en `CLAUDE.md`; receta en `SKILLS.md` ("graphify").
+- **Tests**: no aplica (sin cambios de código). El hook y `graphify update .` se probaron a
+  mano; detalle en la receta.
+- **Siguiente paso**: sin cambios, `prompts/10b-rutas-sin-enlaces.md`.
+
+### 2026-12-19 — Prompt 10 (sin terminar): identidad del programa
+
+- **Hecho** (rama `feat/program-identity`, subida, sin fusionar):
+  - `rewall-model`: `SystemProbe::program_identity` y los tipos `ProgramIdentity`,
+    `VersionInfo`, `Signature` y `SignatureSource`.
+  - `rewall-sys`:
+    - mayúsculas reales de las rutas (`GetFinalPathNameByHandleW`, en `nt_to_dos_path`);
+    - normal → NT (`LiveProbe::dos_to_nt_path`, con `FwpmGetAppIdFromFileName0`, sin
+      administrador);
+    - recurso de versión, con la versión numérica leída del recurso crudo, porque
+      `GetFileVersionInfoW` da 6.2 por 10.0 a los procesos sin manifiesto;
+    - firma con `WinVerifyTrust` sin interfaz ni red, incrustada y de catálogo.
+
+    Todo pasa por `LocalPath`, que solo acepta unidades locales, y los textos del archivo se
+    limpian (`clean_text`). Hay un ejemplo `identity` para verlo a mano.
+  - `rewall-diag`: `Program` gana `name` (descripción, si no producto y si no ejecutable) e
+    `identity` (`IdentityStatus`: conocida, el archivo ya no existe o no se sabe). El texto la
+    muestra como en el ejemplo del plan.
+  - Golden CA1–CA3 regenerados con una identidad fija de Java y curl. Cambiaron dos titulares
+    en `tests/integration/diag_amwall.rs`: pendiente de la aprobación del usuario.
+  - `SKILLS.md`: "Identidad de un programa: versión y firma", y añadidos en "Rutas NT a rutas
+    normales" y "`LiveProbe`".
+- **Tests**: `scripts/check.ps1` en verde en la rama (256 tests). Nuevos:
+  - 14 unitarios de identidad en diag;
+  - los de `rewall-sys` (mayúsculas reales, ida y vuelta, `appId`, versión, códigos de
+    `WinVerifyTrust` y `clean_text`);
+  - 6 de integración con `LiveProbe`: `cmd.exe` tiene firma de catálogo de Microsoft y versión
+    10.0; el binario de tests no tiene firma; `\device\mup\…` sale "no se sabe" sin tocar la
+    red.
+- **Revisión de seguridad**: sin hallazgos de confianza alta. Uno de confianza 6/10: un enlace
+  simbólico en una carpeta de la ruta del `appId` lleva a la red. Se arregla en el prompt 10b
+  antes de fusionar.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
 
 ### 2026-12-19 — Prompts 09 y 09b: dueño del filtro, rutas NT y fusión
 
