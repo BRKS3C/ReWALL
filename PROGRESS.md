@@ -6,17 +6,28 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 10 hecho en la rama `feat/program-identity` (subida, **sin
-  fusionar**). El diagnóstico dice qué programa es: nombre legible, editor, versión y firma
-  (incrustada o de catálogo), con la ruta en sus mayúsculas reales. `scripts/check.ps1` en
-  verde en la rama, con 256 tests.
-- **Falta para fusionar** (prompt 10b):
-  - Cerrar el hallazgo de la revisión de seguridad (confianza 6/10): un enlace simbólico en
-    una carpeta de la ruta del `appId` lleva a la red. Hay que abrir las rutas sin seguir
-    enlaces y leerlo todo desde el handle.
-  - Aprobación del usuario para los dos titulares cambiados en
-    `tests/integration/diag_amwall.rs` (el detalle está en el prompt 10b).
-  - Informe en `tests/reports/`, `PLANS.md` y la fusión.
+- **Último hito**: prompt 10b hecho en la rama `feat/program-identity` (subida, **sin
+  fusionar**). Toda ruta se abre elemento a elemento sin seguir enlaces y todo se lee de ese
+  handle (versión con un lector propio, firma, ruta NT y mayúsculas reales). La revisión de
+  seguridad con `security-audit` no deja hallazgos abiertos. `scripts/check.ps1` en verde en la
+  rama, con 286 tests. Informe: `tests/reports/2026-12-20-feat-program-identity.md` (en la
+  rama).
+- **Falta para fusionar** (prompt 10b2): la aprobación del usuario para los dos titulares que
+  el prompt 10 cambió en `tests/integration/diag_amwall.rs` (detalle en el prompt 10b2 y en el
+  informe). El 10b se hizo con el usuario ausente, que pidió no preguntar.
+- **Modelo de amenazas**: `THREAT-MODEL.md` en la raíz (prompt 10a), **borrador sin revisar
+  por el usuario**. Pendiente de su revisión:
+  - Los `Wanted` W1–W8 y la `Validation` V1–V5 llevan `(assumed)`: confirmar, corregir o
+    quitar, y quitar los `(assumed)` que confirme.
+  - `Not wanted` está vacío: qué hallazgos no le interesan, con el motivo. Candidato: el
+    riesgo ya documentado de que un programa del usuario use el ejecutor de administrador
+    (`scripts/claude-admin/README.md`, "Riesgo").
+  - Los invariantes I23–I27 de S2, que añadió el prompt 10b en la rama (los sugirió la
+    revisión de seguridad).
+  - Controles que faltan (no tienen invariante): ningún lint impide `unwrap()` o `expect()`
+    fuera de los tests (la regla "sin pánicos" es solo una convención; se podrían activar
+    `clippy::unwrap_used` y `expect_used`); el servicio, el named pipe, la verificación del
+    cliente, la escritura en WFP y la copia previa aún no tienen código.
 - **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
@@ -31,22 +42,38 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
   con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Su
   primera revisión sacó un hallazgo medio en `install.ps1` que se arregla en el prompt 10c.
-- **Modelo de amenazas**: `THREAT-MODEL.md` en la raíz (prompt 10a), **borrador sin revisar
-  por el usuario**. Pendiente de su revisión:
-  - Los `Wanted` W1–W8 y la `Validation` V1–V5 llevan `(assumed)`: confirmar, corregir o
-    quitar, y quitar los `(assumed)` que confirme.
-  - `Not wanted` está vacío: qué hallazgos no le interesan, con el motivo. Candidato: el
-    riesgo ya documentado de que un programa del usuario use el ejecutor de administrador
-    (`scripts/claude-admin/README.md`, "Riesgo").
-  - Controles que faltan (no tienen invariante): ningún lint impide `unwrap()` o `expect()`
-    fuera de los tests (la regla "sin pánicos" es solo una convención; se podrían activar
-    `clippy::unwrap_used` y `expect_used`); en `main`, `files.rs` `file_exists` consulta por
-    ruta con `GetFileAttributesW` y sigue enlaces (lo trata el prompt 10b); el servicio, el
-    named pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no
-    tienen código.
-- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`; después, el 10c.
+- **Siguiente paso**: `prompts/10b2-aprobar-y-fusionar.md` (con el usuario delante); después,
+  el 10c.
 
 ## Historial
+
+### 2026-12-20 — Prompt 10b: rutas sin enlaces (sin fusionar)
+
+- **Hecho** (rama `feat/program-identity`, subida, sin fusionar; el usuario estaba ausente y
+  pidió no preguntar):
+  - `main` fusionado en la rama, que así tiene `THREAT-MODEL.md` en su base.
+  - **Tests primero**: *junctions* (`mklink /J`) en medio y al final de la ruta; fallaban con
+    el código del prompt 10 (la identidad, `file_exists` y la ruta NT seguían el enlace).
+  - **Arreglo** en `rewall-sys`: `LocalPath::open_no_follow` abre la raíz y cada elemento
+    relativo al anterior (`NtCreateFile`, `FILE_OPEN_REPARSE_POINT`, `FILE_OPEN_NO_RECALL`); un
+    enlace, otro punto de reanálisis, un archivo de la nube o uno que no está en el disco dan
+    "no se sabe". Todo se lee del handle: la versión con un lector propio de PE y
+    `VS_VERSIONINFO` en Rust seguro (fuera `GetFileVersionInfoW`, `VerQueryValueW` y
+    `LoadLibraryExW`), la firma (`WinVerifyTrust` no reabre la ruta: test con una que no
+    existe), las mayúsculas reales y la ruta NT (ya sin `FwpmGetAppIdFromFileName0`). El
+    `.mui` se abre relativo a la carpeta y solo se usa con la misma firma y la misma suma MUI.
+  - **Revisión de seguridad** con `security-audit`: primera pasada con 3 hallazgos (medio: el
+    `.mui` sin comprobar; bajos: `FwpmGetAppIdFromFileName0` reabría la ruta y faltaba
+    `FILE_OPEN_NO_RECALL`), arreglados con su test; segunda pasada sin hallazgos. El hallazgo
+    del prompt 10 (6/10) queda cerrado.
+  - Documentación en la rama: `SKILLS.md` ("`LiveProbe`" sin los ⚠️ de enlaces y nombres de
+    dispositivo, "Identidad de un programa", "Rutas NT a rutas normales"), `PLANS.md` (R03
+    hecho y lo pendiente), `THREAT-MODEL.md` (I23–I27) e informe en `tests/reports/`.
+  - En `main`: el test con un enlace simbólico de verdad a la red va al prompt 11 (este PC no
+    tiene el Modo de desarrollador) y lo que falta (aprobar los dos titulares y fusionar), al
+    prompt 10b2. El 10b se borra.
+- **Tests**: `scripts/check.ps1` en verde en la rama, con 286 tests (30 nuevos en el 10b).
+- **Siguiente paso**: `prompts/10b2-aprobar-y-fusionar.md`.
 
 ### 2026-12-20 — Prompt 10a: borrador del modelo de amenazas
 
