@@ -271,6 +271,39 @@ mod tests {
         assert_eq!(receiver.try_recv().map(|e| e.time.unix_seconds()), Ok(7));
     }
 
+    /// Revisión de seguridad del prompt 12: la cola tiene un tope de bytes, no solo de eventos.
+    /// Un programa de otra cuenta (P1) con una ruta muy larga, bloqueado una y otra vez mientras
+    /// el consumidor está parado, no puede llenar 4096 huecos de hasta 256 KiB (1 GiB): lo que
+    /// espera en el canal no pasa de 16 MiB, y lo que no cabe se cuenta como perdido.
+    #[test]
+    fn lo_que_espera_en_la_cola_tiene_un_tope_de_bytes() {
+        let (context, receiver) = context(DEFAULT_CHANNEL_CAPACITY);
+        // Un `appId` de unos 96 KiB, lo más que da una ruta de 32 767 caracteres en UTF-8.
+        let long_path = "\\device\\harddiskvolume3\\".to_owned() + &"\u{4E00}".repeat(32_000);
+        let big = |seconds| NetEvent {
+            app_id: Some(long_path.clone()),
+            ..event(seconds)
+        };
+        for seconds in 0..1000 {
+            deliver(&context, || Some(big(seconds)));
+        }
+        let queued: Vec<NetEvent> = receiver.try_iter().collect();
+        let bytes: usize = queued
+            .iter()
+            .map(|e| size_of::<NetEvent>() + e.app_id.as_ref().map_or(0, String::len))
+            .sum();
+        assert!(
+            bytes <= 16 * 1024 * 1024,
+            "en la cola esperan {} eventos y {bytes} bytes",
+            queued.len()
+        );
+        assert!(!queued.is_empty(), "algo tiene que caber");
+        assert_eq!(
+            context.lost.load(Ordering::Relaxed),
+            1000 - queued.len() as u64
+        );
+    }
+
     /// Si ya nadie escucha (la suscripción se está cerrando), no es una pérdida.
     #[test]
     fn sin_receptor_no_cuenta_como_perdido() {

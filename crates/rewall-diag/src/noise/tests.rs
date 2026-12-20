@@ -555,6 +555,39 @@ fn los_grupos_tienen_un_tope() {
     assert_eq!(groups.add(repeated, &snapshot), Grouped::Repeated(0));
 }
 
+/// Revisión de seguridad del prompt 12: un escaneo de puertos (ruido, un puerto local distinto
+/// en cada descarte) no puede llenar la tabla y esconder un descarte que importa: el descarte de
+/// Firefox que llega después tiene su grupo y se ve.
+#[test]
+fn un_escaneo_de_puertos_no_esconde_los_descartes_que_importan() {
+    let snapshot = snapshot();
+    let mut groups = DropGroups::new();
+    for port in 1..=5000u16 {
+        let scan = inbound(
+            INBOUND_TRANSPORT_V4_DISCARD,
+            None,
+            TCP,
+            ("192.168.1.10", port),
+            ("192.168.1.66", 40_000),
+        );
+        groups.add(at(scan, i64::from(port)), &snapshot);
+    }
+    let firefox = at(
+        outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", 443),
+        6000,
+    );
+    assert!(
+        matches!(groups.add(firefox, &snapshot), Grouped::New(_)),
+        "el descarte de Firefox tiene que abrir su grupo"
+    );
+    let relevant: Vec<_> = groups.relevant().collect();
+    assert_eq!(relevant.len(), 1);
+    assert_eq!(relevant[0].key.app_id.as_deref(), Some(FIREFOX));
+    // Los 5000 descartes del escaneo se cuentan todos.
+    let noise: u64 = groups.noise().map(|g| g.count).sum();
+    assert_eq!(noise, 5000);
+}
+
 #[test]
 fn la_clase_se_serializa_legible() {
     assert_eq!(
