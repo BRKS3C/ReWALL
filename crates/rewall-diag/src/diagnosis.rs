@@ -3,7 +3,7 @@
 
 use std::net::IpAddr;
 
-use rewall_model::{Condition, Direction, Key, ServiceState, UtcTime};
+use rewall_model::{Condition, Direction, Key, ProgramIdentity, ServiceState, UtcTime};
 use serde::{Deserialize, Serialize};
 
 use crate::query::Query;
@@ -47,17 +47,37 @@ pub struct Diagnosis {
     pub notes: Vec<String>,
 }
 
-/// El programa. El prompt 10 añade su identidad (nombre del producto, editor y firma).
+/// El programa (R03): qué es, dónde está, quién lo hizo y quién lo firma.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
     /// Ruta NT que da WFP (`\device\harddiskvolume2\…`), en minúsculas.
     pub nt_path: Option<String>,
-    /// Ruta normal (`C:\…`), si el sistema sabe traducirla.
+    /// Ruta normal (`C:\…`), si el sistema sabe traducirla, con sus mayúsculas reales si el
+    /// archivo existe.
     pub path: Option<String>,
     /// Nombre del ejecutable (`java.exe`).
     pub exe_name: Option<String>,
+    /// Nombre legible: la descripción del archivo, si no su producto y si no el nombre del
+    /// ejecutable (`Java(TM) Platform SE binary`).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Lo que dicen su recurso de versión y su firma. `None` si no hay ruta normal que mirar.
+    #[serde(default)]
+    pub identity: Option<IdentityStatus>,
     /// SID del paquete, en las apps de la Store.
     pub package_sid: Option<String>,
+}
+
+/// Qué se sabe de la identidad de un programa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum IdentityStatus {
+    /// Su recurso de versión y su firma.
+    Known(ProgramIdentity),
+    /// El archivo ya no existe en esa ruta.
+    Missing,
+    /// No se sabe (una ruta de red, que ReWALL no consulta; acceso denegado…).
+    Unknown { reason: String },
 }
 
 /// Qué le pasa al programa (o a una capa, en el simulador).

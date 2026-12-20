@@ -284,7 +284,18 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
 - WFP identifica al programa por su ruta NT **en minúsculas**:
   `\device\harddiskvolume2\windows\system32\svchost.exe`. Para crear un filtro con
   `FWPM_CONDITION_ALE_APP_ID`, la ruta normal se convierte con `FwpmGetAppIdFromFileName0`
-  (el resultado se libera con `FwpmFreeMemory0`).
+  (el resultado, UTF-16 terminado en cero, se libera con `FwpmFreeMemory0`):
+  - **No necesita administrador** ni el servicio BFE: lo resuelve `fwpuclnt.dll` en el propio
+    proceso.
+  - **Abre el archivo por su ruta, siguiendo enlaces**: tiene que existir (si no, error 2) y
+    una carpeta da acceso denegado (error 5).
+  - **Solo pasa a minúsculas las letras ASCII**: `C:\…\Carpeta Ñandú\Programa.EXE` da
+    `\device\harddiskvolume2\…\carpeta Ñandú\programa.exe`. Para comparar rutas de WFP, no
+    distinguir mayúsculas también fuera del ASCII.
+  - **ReWALL no la usa** (prompt 10b): `LiveProbe::dos_to_nt_path` (`appid.rs`) abre el
+    archivo sin seguir enlaces y pide al handle `GetFinalPathNameByHandleW` con
+    `VOLUME_NAME_NT`, con las letras ASCII en minúsculas. Da lo mismo (un test lo compara con
+    `FwpmGetAppIdFromFileName0`) sin volver a abrir la ruta.
 - **Al revés**: `GetLogicalDriveStringsW` da las letras de unidad y `QueryDosDeviceW("C:")`,
   su dispositivo (`\Device\HarddiskVolume2`). Se compara el prefijo sin distinguir mayúsculas
   y se exige que detrás venga `\`, para que `volume1` no case con `volume13`.
@@ -296,8 +307,13 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
 - **Ojo**:
   - Desde LocalSystem (el servicio), `QueryDosDevice` solo ve el espacio de nombres global:
     las unidades de red de un usuario no salen ⚠️.
-  - La ruta queda en minúsculas. Para mostrarla bien escrita, abrir el archivo y usar
-    `GetFinalPathNameByHandleW` ⚠️.
+  - La ruta queda en minúsculas. Para mostrarla bien escrita (prompt 10, `files::real_case`):
+    abrirla con `FILE_READ_ATTRIBUTES`, `FILE_FLAG_BACKUP_SEMANTICS` (para carpetas) y
+    `FILE_FLAG_OPEN_REPARSE_POINT` (no seguir un enlace en el último elemento), pedir
+    `GetFinalPathNameByHandleW(FILE_NAME_NORMALIZED | VOLUME_NAME_DOS)` (da `\\?\C:\…`), quitar
+    el `\\?\` y aceptarla solo si es la misma ruta sin distinguir mayúsculas: con un enlace o
+    un nombre corto (`PROGRA~1`) sería otra ruta. Solo en unidades locales; si no existe, se
+    queda en minúsculas.
   - Puede no ser una ruta (`System`, del kernel) o venir vacía: en este PC, 9 de 30 descartes
     de entrada llegaron sin `appId`.
 
@@ -340,33 +356,126 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
 ### `LiveProbe`: qué consulta al sistema y con qué límites
 - **Cuándo**: para saber qué responde el `SystemProbe` real (`crates/rewall-sys`) y qué no
   puede responder. Ninguna consulta necesita administrador ni toca la red.
-- **Cómo**:
+- **Cómo se abre una ruta** (`files.rs`, `LocalPath::open_no_follow`, desde el prompt 10b):
+  1. `LocalPath::new` solo acepta `X:\…` de una letra que no sea de red (`GetDriveTypeW`, sin
+     abrir nada), sin ceros y de menos de 260 caracteres. UNC, `\\?\`, `\\.\`, relativas,
+     unidades de red y letras que no existen dan `ProbeError` sin consultarlas.
+  2. La raíz `X:\` con `CreateFileW` (`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+     | FILE_FLAG_OPEN_NO_RECALL`) y después **cada elemento relativo al handle del anterior**:
+     `NtCreateFile` con `RootDirectory`, `OBJ_CASE_INSENSITIVE`, `FILE_OPEN_REPARSE_POINT`,
+     `FILE_OPEN_NO_RECALL` y `FILE_SYNCHRONOUS_IO_NONALERT` (features `Wdk_Foundation`,
+     `Wdk_Storage_FileSystem` y `Win32_System_IO`).
+  3. A cada elemento, `GetFileInformationByHandleEx(FileAttributeTagInfo)`. Un punto de
+     reanálisis no se sigue: enlace simbólico, *junction* o punto de montaje (bit `0x20000000`
+     de la etiqueta) → `OpenError::Link`; archivo de la nube (`0x9000x01A`) o con
+     `FILE_ATTRIBUTE_OFFLINE`, `RECALL_ON_OPEN` o `RECALL_ON_DATA_ACCESS` → `Offline`; cualquier
+     otra etiqueta → `Reparse`. Todo eso es "no se sabe". `.`, `..` y `:` (flujos) → `BadName`.
+  4. Todo se lee de ese handle: existencia (`file_exists`), mayúsculas reales
+     (`GetFinalPathNameByHandleW` con `VOLUME_NAME_DOS`), ruta NT (`VOLUME_NAME_NT`, con las
+     letras ASCII en minúsculas), versión y firma. **Nada vuelve a abrir la ruta.**
+- **Qué responde**:
   - `service_state`: `OpenSCManagerW`, `OpenServiceW`, `QueryServiceConfigW` y
     `QueryServiceStatus`. Un nombre de más de 256 caracteres o con `/` o `\` da error, no "no
     existe".
-  - `file_exists`: `GetDriveTypeW` sobre la letra (sin abrir nada) y `GetFileAttributesW`.
-    Acceso denegado o una unidad sin disco dan error, no "no existe".
+  - `file_exists`: la ruta abierta como arriba, solo para leer sus atributos. No existe →
+    `Ok(false)`; un enlace, acceso denegado o una unidad sin disco → `ProbeError`.
   - `uninstall_entries`: `...\CurrentVersion\Uninstall` de HKLM en 64 y 32 bits y de HKCU, con
     límites de entradas (4096 por vista), de tamaño de valor (64 KiB) y de texto (1024
     caracteres).
   - `known_folder`: `ProgramFilesDir` y `ProgramFilesDir (x86)` del registro.
   - `nt_to_dos_path`: `GetLogicalDriveStringsW` y `QueryDosDeviceW` (receta "Rutas NT a rutas
-    normales"). La ruta NT solo se trata como texto.
+    normales"). La ruta NT solo se trata como texto; si sale una ruta local que existe y no
+    pasa por enlaces, se abre para sus mayúsculas reales. Si no, se queda como la da WFP.
+  - `program_identity` (prompt 10): recurso de versión y firma (receta "Identidad de un
+    programa: versión y firma"). `Ok(None)` si no existe; una carpeta, un enlace o una ruta que
+    no es local dan `ProbeError`.
+  - `LiveProbe::dos_to_nt_path` (no es del *trait*): normal → NT desde el handle. No usa
+    `FwpmGetAppIdFromFileName0`, que abre la ruta otra vez por su nombre siguiendo enlaces; un
+    test comprueba que dan lo mismo.
 - **Ojo**:
-  - `file_exists` solo acepta `X:\…` de una unidad que no sea de red. UNC, `\\?\`, `\\.\`,
-    rutas relativas, unidades de red, unidades que no existen y rutas de 260 caracteres o más
-    dan `ProbeError` sin consultarlas.
   - Desde un servicio (LocalSystem, fase 2), `HKCU` es el de LocalSystem: los programas
     instalados solo para el usuario de la sesión no salen. Tampoco salen sus unidades de red
     en `QueryDosDeviceW`.
-  - Un enlace simbólico local que apunte a la red **se seguiría**: Windows evalúa los enlaces
-    local → remoto por defecto. Las rutas que se consultan salen de `Program Files`, de
-    condiciones de filtros de WFP o del `appId` de un evento.
-  - `nt_to_dos_path` da la ruta en minúsculas, como WFP. Las mayúsculas reales
-    (`GetFinalPathNameByHandleW`) llegan en el prompt 10.
-- **Comprobado**: 2026-12-19 (prompts 09 y 09b), con `tests/integration/live_probe.rs` sin
-  administrador. En este PC, `C:` es `\Device\HarddiskVolume2`, y amwall sale "NO instalado"
-  por su propio «Allow amwall.exe»: ni `C:\program files\amwall\amwall.exe` ni su carpeta.
+  - **El modo de compartir solo cuenta si se pide acceso a los datos**: un handle con solo
+    `FILE_READ_ATTRIBUTES` no impide que otro renombre o borre el archivo, aunque no comparta
+    el borrado (comprobado con un test el 2026-12-20). Para fijar una ruta harían falta
+    `FILE_TRAVERSE` en las carpetas y `FILE_READ_DATA` en el archivo; y aun así, abrir para
+    `FILE_WRITE_ATTRIBUTES` (lo que pide `FSCTL_SET_REPARSE_POINT`) tampoco entra en la
+    comprobación. Por eso no se fija la ruta: no se vuelve a abrir.
+  - `FILE_OPEN_NO_RECALL` junto a `FILE_DIRECTORY_FILE` da `STATUS_INVALID_PARAMETER`: las
+    carpetas se abren sin `FILE_DIRECTORY_FILE` y su tipo se mira en los atributos.
+  - `FwpmGetAppIdFromFileName0` no abre carpetas (acceso denegado, error 5).
+  - Los archivos comprimidos con WOF (`compact /exe`, CompactOS) son puntos de reanálisis, pero
+    WOF los esconde: se ven y se leen como archivos normales (test con `compact`).
+  - En Windows 11, `COM1.exe` ya no se abre como el puerto serie ni por ruta normal; con la
+    apertura relativa tampoco en Windows 10 (test con un `COM1.exe` creado con `\\?\`).
+  - El Modo de desarrollador no está activo en este PC: el test con un enlace simbólico a
+    `\\192.0.2.1\recurso` va en los tests de administrador (prompt 11). Los *junctions*
+    (`mklink /J`) no piden privilegios y prueban lo mismo con una carpeta local.
+- **Comprobado**: 2026-12-19 (prompts 09, 09b y 10) y 2026-12-20 (prompt 10b), con
+  `tests/integration/live_probe.rs` sin administrador. En este PC, `C:` es
+  `\Device\HarddiskVolume2`, y amwall sale "NO instalado" por su propio «Allow amwall.exe»: ni
+  `C:\program files\amwall\amwall.exe` ni su carpeta.
+
+### Identidad de un programa: versión y firma
+- **Cuándo**: para decir qué programa es (R03): descripción, producto, editor, versión y
+  firma digital. Código en `crates/rewall-sys/src/{identity,version,pe,signature}.rs`. Para
+  verlo a mano: `cargo run -p rewall-sys --example identity -- C:\Windows\System32\cmd.exe`.
+- **Cómo** (todo desde el handle abierto sin seguir enlaces; ver "`LiveProbe`"):
+  - **Recurso de versión**, con un lector propio en Rust seguro (`pe.rs`): cabecera DOS
+    (`e_lfanew` en `0x3C`), firma `PE\0\0`, cabecera opcional PE32 (`0x10B`: directorios en el
+    byte 96) o PE32+ (`0x20B`: en el 112), el tercer directorio (recursos), la tabla de
+    secciones (40 bytes cada una) para pasar de RVA a posición del archivo, y el árbol de
+    recursos: tipo `RT_VERSION` (16), nombre 1, primer idioma, hoja (RVA y tamaño). Se lee con
+    `ReadFile` y la posición en un `OVERLAPPED` (el handle es síncrono). Límites: `e_lfanew`
+    hasta 1 MiB, 96 secciones, 4096 entradas por directorio, recurso de 1 MiB.
+  - **`VS_VERSIONINFO`** (`version.rs`, `parse_version`): nodos con `wLength`, `wValueLength`,
+    `wType`, clave UTF-16, relleno a 4, valor y relleno. La raíz `VS_VERSION_INFO` lleva la
+    parte fija (`0xFEEF04BD`; la versión, en los bytes 8 a 15): es la versión real (10.0), no
+    la que `GetFileVersionInfoW` da a los procesos sin manifiesto (6.2). Los textos, en
+    `StringFileInfo\<idioma><página>`, en el orden de `VarFileInfo\Translation`, luego
+    `040904B0`, `040904E4`, `04090000` y, al final, la primera tabla. Un texto llega hasta el
+    final de su nodo (hay quien cuenta su longitud en bytes).
+  - **Traducción** (`<idioma>\<archivo>.mui`, con el idioma de `GetUserDefaultUILanguage` y
+    `LCIDToLocaleName`): se abre relativo a la carpeta del programa y **solo se usa si el
+    programa y el `.mui` tienen firma válida del mismo firmante y la misma suma** en su
+    configuración MUI (recurso de tipo con nombre `MUI`, número 1: firma `0xFECDFECD`, tipo en
+    el byte 16 —`0x11` programa, `0x12` `.mui`— y la suma en los bytes 44 a 59). La suma sola
+    no basta: cualquiera la lee del programa y la copia en un `.mui` falso.
+  - **Firma**: `WinVerifyTrust` con `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, la
+    ventana `INVALID_HANDLE_VALUE`, `WTD_REVOKE_NONE` y `WTD_REVOCATION_CHECK_NONE |
+    WTD_CACHE_ONLY_URL_RETRIEVAL` (sin red), `WTD_STATEACTION_VERIFY` y después, siempre,
+    `WTD_STATEACTION_CLOSE`. Con `hFile` (y `hMemberFile` en los catálogos), no abre la ruta:
+    un test le da una ruta que no existe y el handle bueno. El firmante sale del estado:
+    `WTHelperProvDataFromStateData`, `WTHelperGetProvSignerFromChain(0)`, el primer
+    certificado de la cadena y `CertGetNameStringW(CERT_NAME_SIMPLE_DISPLAY_TYPE)`.
+  - **Códigos**: `TRUST_E_NOSIGNATURE`, `TRUST_E_SUBJECT_FORM_UNKNOWN` y
+    `TRUST_E_PROVIDER_UNKNOWN` son "sin firma". Un `0x8007…` (error de Win32) es "no se pudo
+    comprobar". Los demás son "firmado, pero no válido".
+  - **Firma de catálogo** (si no hay firma incrustada):
+    `CryptCATAdminAcquireContext2(DRIVER_ACTION_VERIFY, "SHA256")` (y, si no está, con SHA-1),
+    `CryptCATAdminCalcHashFromFileHandle2` (desde el principio del archivo),
+    `CryptCATAdminEnumCatalogFromHash` y `CryptCATCatalogInfoFromContext`. Después,
+    `WinVerifyTrust` con `WTD_CHOICE_CATALOG`: la etiqueta del miembro es el resumen en
+    hexadecimal y mayúsculas. Los contextos se liberan con `Drop` (primero el catálogo, luego
+    el contexto).
+  - Features de `windows`: `Win32_Security_WinTrust`, `Win32_Security_Cryptography`,
+    `..._Catalog` y `..._Sip` (para los `WTHelper*`), `Win32_Globalization` (idioma) y las de
+    la apertura sin enlaces.
+- **Ojo**:
+  - `cmd.exe` no lleva firma dentro: solo de catálogo ("Microsoft Windows"). `curl.exe` de
+    Windows sí ("Microsoft 3rd Party Application Component"). Lo que compila cargo no tiene
+    firma. Una copia de `cmd.exe` sigue teniendo firma de catálogo: el catálogo firma el
+    resumen, no la ruta.
+  - `SysWOW64` no tiene `.mui` en español: sus programas salen en inglés, como en Windows.
+  - Los textos los pone quien compiló o firmó el archivo: se limpian con `clean_text`
+    (`lib.rs`), que quita caracteres de control y de dirección del texto y corta a 256.
+  - No se comprueba la firma de archivos de más de 512 MiB: hay que leerlos enteros.
+  - Ninguna de estas consultas necesita administrador.
+- **Comprobado**: 2026-12-19 (prompt 10) y 2026-12-20 (prompt 10b), en este PC (Windows 11),
+  con `tests/integration/live_probe.rs`, los tests de `identity.rs` (`.mui` bueno, de otro
+  programa y cambiado) y el ejemplo `identity`. Tiempos: ~19 ms `cmd.exe` (catálogo y `.mui`) y
+  ~5 ms una firma incrustada.
 
 ### Qué habría bastado para explicar el caso amwall
 Comprobado con la copia `%LOCALAPPDATA%\wfp-backup-2026-12-18` (`state.xml` y `filters.xml`).

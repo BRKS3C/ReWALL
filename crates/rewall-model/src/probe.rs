@@ -2,7 +2,8 @@
 //!
 //! El motor de diagnóstico (`rewall-diag`) no habla con Windows: pregunta a través de este
 //! *trait*. `rewall-sys` da la implementación real (`LiveProbe`) y los tests usan una falsa.
-//! El prompt 10 le añade la identidad del programa (versión y firma).
+//! Desde el prompt 10 también da la identidad del programa ([`ProgramIdentity`]: versión y
+//! firma).
 
 use std::path::{Path, PathBuf};
 
@@ -92,6 +93,74 @@ pub struct UninstallEntry {
     pub uninstall_string: Option<String>,
 }
 
+/// Identidad de un ejecutable (R03): lo que dice su recurso de versión y su firma digital.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramIdentity {
+    /// Su recurso de versión. `None` si no tiene o no se pudo leer.
+    #[serde(default)]
+    pub version: Option<VersionInfo>,
+    /// Su firma digital.
+    pub signature: Signature,
+}
+
+/// Textos del recurso de versión de un ejecutable (`VS_VERSIONINFO`), en el idioma de su
+/// primera traducción. Los pone quien compiló el programa: son datos de fuera, sin verificar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionInfo {
+    /// `FileDescription`: lo que el programa dice ser (`Java(TM) Platform SE binary`).
+    #[serde(default)]
+    pub description: Option<String>,
+    /// `ProductName`: el producto al que pertenece.
+    #[serde(default)]
+    pub product: Option<String>,
+    /// `CompanyName`: el editor.
+    #[serde(default)]
+    pub company: Option<String>,
+    /// Versión del archivo (`21.0.5.0`).
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+/// Firma digital (Authenticode) de un ejecutable, comprobada **sin conexiones de red**: sin
+/// mirar la revocación en línea ni descargar certificados.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Signature {
+    /// Firmado y la firma es válida.
+    Valid {
+        /// A nombre de quién está el certificado que firma.
+        #[serde(default)]
+        signer: Option<String>,
+        source: SignatureSource,
+    },
+    /// Firmado, pero la firma no es válida (archivo modificado, certificado en el que Windows
+    /// no confía, caducado…).
+    Invalid {
+        #[serde(default)]
+        signer: Option<String>,
+        source: SignatureSource,
+        /// Por qué no es válida.
+        reason: String,
+    },
+    /// Sin firma. `catalog_checked` dice si también se buscó en los catálogos de Windows (muchos
+    /// ejecutables de Windows solo están firmados ahí); si es `false`, solo se sabe que no
+    /// tiene firma incrustada.
+    Unsigned { catalog_checked: bool },
+    /// No se pudo comprobar.
+    Unknown { reason: String },
+}
+
+/// Dónde está la firma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureSource {
+    /// Dentro del propio ejecutable.
+    Embedded,
+    /// En un catálogo de Windows (`%SystemRoot%\System32\CatRoot`), que firma el resumen
+    /// (*hash*) del archivo.
+    Catalog,
+}
+
 /// Lo que el diagnóstico pregunta al sistema.
 ///
 /// **Nunca toca la red.** Las rutas llegan de fuera (condiciones de filtros que puede crear
@@ -121,6 +190,12 @@ pub trait SystemProbe {
     /// Ruta de una carpeta del sistema (`C:\Program Files`). `None` si no existe en este
     /// equipo (`Program Files (x86)` en un Windows de 32 bits).
     fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError>;
+
+    /// Identidad del ejecutable de esta ruta normal: su recurso de versión y su firma digital
+    /// (R03). `Ok(None)` si el archivo no existe. Como [`Self::file_exists`], solo acepta rutas
+    /// de unidades locales (`C:\…`); con cualquier otra, `ProbeError` sin consultarla. La firma
+    /// se comprueba sin conexiones de red.
+    fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError>;
 }
 
 #[cfg(test)]
@@ -165,6 +240,18 @@ mod tests {
                 KnownFolder::ProgramFilesX86 => None,
             })
         }
+
+        fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+            Ok(path.ends_with("amwall.exe").then(|| ProgramIdentity {
+                version: Some(VersionInfo {
+                    description: Some("amwall".into()),
+                    ..VersionInfo::default()
+                }),
+                signature: Signature::Unsigned {
+                    catalog_checked: true,
+                },
+            }))
+        }
     }
 
     #[test]
@@ -196,6 +283,39 @@ mod tests {
         );
         assert_eq!(probe.known_folder(KnownFolder::ProgramFilesX86), Ok(None));
         assert_eq!(KnownFolder::ProgramFilesX86.env_name(), "ProgramFiles(x86)");
+        let identity = probe
+            .program_identity(Path::new(r"C:\amwall\amwall.exe"))
+            .unwrap()
+            .expect("existe");
+        assert_eq!(
+            identity.signature,
+            Signature::Unsigned {
+                catalog_checked: true
+            }
+        );
+        assert_eq!(probe.program_identity(Path::new(r"C:\x.exe")), Ok(None));
+    }
+
+    #[test]
+    fn la_firma_se_serializa_con_su_estado() {
+        let valid = Signature::Valid {
+            signer: Some("Microsoft Windows".into()),
+            source: SignatureSource::Catalog,
+        };
+        let json = serde_json::to_string(&valid).unwrap();
+        assert_eq!(
+            json,
+            r#"{"state":"valid","signer":"Microsoft Windows","source":"catalog"}"#
+        );
+        assert_eq!(serde_json::from_str::<Signature>(&json).unwrap(), valid);
+        let unsigned: Signature =
+            serde_json::from_str(r#"{"state":"unsigned","catalog_checked":false}"#).unwrap();
+        assert_eq!(
+            unsigned,
+            Signature::Unsigned {
+                catalog_checked: false
+            }
+        );
     }
 
     #[test]

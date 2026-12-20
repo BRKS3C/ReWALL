@@ -18,12 +18,13 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{
-    Action, BlockStrength, Case, Diagnosis, InstallState, OwnerCategory, Query, RewallPosition,
-    Verdict, explain_event, explain_program, render_json, render_text,
+    Action, BlockStrength, Case, Diagnosis, IdentityStatus, InstallState, OwnerCategory, Query,
+    RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,
 };
 use rewall_model::{
-    Direction, Guid, Key, KnownFolder, NetEvent, NetEventKind, ProbeError, ServiceState, StartType,
-    SystemProbe, UninstallEntry, UtcTime, WfpSnapshot, wellknown,
+    Direction, Guid, Key, KnownFolder, NetEvent, NetEventKind, ProbeError, ProgramIdentity,
+    ServiceState, Signature, SignatureSource, StartType, SystemProbe, UninstallEntry, UtcTime,
+    VersionInfo, WfpSnapshot, wellknown,
 };
 
 use crate::golden::assert_golden;
@@ -43,25 +44,79 @@ const JAVA_DOS: &str = r"C:\Program Files\Java\jdk-21\bin\java.exe";
 static SNAP: LazyLock<WfpSnapshot> =
     LazyLock::new(|| rewall_netsh::read_state_file(FIXTURE).expect("el fixture se lee"));
 
-/// El PC después de desinstalar amwall: `\device\harddiskvolume2` es `C:`, existe `java.exe`
-/// y no existe nada de amwall (ni su servicio ni su carpeta). El Firewall de Windows (`mpssvc`)
-/// está en marcha.
+/// `curl.exe` de Windows, con sus mayúsculas reales.
+const CURL_DOS: &str = r"C:\Windows\System32\curl.exe";
+
+/// Lo que existe en el PC falso, con sus mayúsculas reales.
+const EXISTING: [&str; 2] = [JAVA_DOS, CURL_DOS];
+
+/// Identidad fija de `java.exe`: la del JDK 21 de Oracle, firmado por Oracle America, Inc.
+fn java_identity() -> ProgramIdentity {
+    ProgramIdentity {
+        version: Some(VersionInfo {
+            description: Some("Java(TM) Platform SE binary".into()),
+            product: Some("Java(TM) Platform SE 21.0.5".into()),
+            company: Some("Oracle Corporation".into()),
+            version: Some("21.0.5.0".into()),
+        }),
+        signature: Signature::Valid {
+            signer: Some("Oracle America, Inc.".into()),
+            source: SignatureSource::Embedded,
+        },
+    }
+}
+
+/// Identidad fija de `curl.exe` de Windows: la de este PC el 2026-12-19 (`LiveProbe`).
+fn curl_identity() -> ProgramIdentity {
+    ProgramIdentity {
+        version: Some(VersionInfo {
+            description: Some("The curl executable".into()),
+            product: Some("The curl executable".into()),
+            company: Some("curl, https://curl.se/".into()),
+            version: Some("8.22.0.0".into()),
+        }),
+        signature: Signature::Valid {
+            signer: Some("Microsoft 3rd Party Application Component".into()),
+            source: SignatureSource::Embedded,
+        },
+    }
+}
+
+/// El PC después de desinstalar amwall: `\device\harddiskvolume2` es `C:`, existen `java.exe` y
+/// `curl.exe` (con una identidad fija) y no existe nada de amwall (ni su servicio ni su
+/// carpeta). El Firewall de Windows (`mpssvc`) está en marcha.
 struct AfterUninstall;
 
 impl SystemProbe for AfterUninstall {
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
         let path = path.to_string_lossy().to_lowercase();
-        let java = JAVA_DOS.to_lowercase();
-        Ok(java == path || java.starts_with(&format!("{path}\\")))
+        Ok(EXISTING.iter().any(|file| {
+            let file = file.to_lowercase();
+            file == path || file.starts_with(&format!("{path}\\"))
+        }))
     }
 
+    /// Como `LiveProbe`: la letra de `C:` y, si el archivo existe, sus mayúsculas reales.
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
-        if nt_path.eq_ignore_ascii_case(JAVA_NT) {
-            return Ok(Some(PathBuf::from(JAVA_DOS)));
-        }
-        Ok(nt_path
-            .strip_prefix(r"\device\harddiskvolume2\")
-            .map(|rest| PathBuf::from(format!(r"C:\{rest}"))))
+        let Some(rest) = nt_path.strip_prefix(r"\device\harddiskvolume2\") else {
+            return Ok(None);
+        };
+        let dos = format!(r"C:\{rest}");
+        let real = EXISTING.iter().find(|file| file.eq_ignore_ascii_case(&dos));
+        Ok(Some(PathBuf::from(
+            real.map_or(dos, |file| (*file).to_owned()),
+        )))
+    }
+
+    fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+        let path = path.to_string_lossy();
+        Ok(if path.eq_ignore_ascii_case(JAVA_DOS) {
+            Some(java_identity())
+        } else if path.eq_ignore_ascii_case(CURL_DOS) {
+            Some(curl_identity())
+        } else {
+            None
+        })
     }
 
     fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
@@ -137,9 +192,17 @@ fn key(text: &str) -> Key {
 fn ca1_el_evento_de_java_se_explica_como_resto_de_amwall() {
     let d = diagnose(&java_event());
 
-    // El programa.
+    // El programa, con su identidad (R03, prompt 10).
     assert_eq!(d.program.exe_name.as_deref(), Some("java.exe"));
     assert_eq!(d.program.path.as_deref(), Some(JAVA_DOS));
+    assert_eq!(
+        d.program.name.as_deref(),
+        Some("Java(TM) Platform SE binary")
+    );
+    assert_eq!(
+        d.program.identity,
+        Some(IdentityStatus::Known(java_identity()))
+    );
 
     // Paso 1: la capa.
     let layer = d.layer.as_ref().expect("capa");
@@ -327,7 +390,11 @@ fn ca3_curl_sin_evento_lo_permite_allow_curl_con_mas_peso_que_el_catch_all() {
     assert_eq!(d.case, None);
     assert!(d.actions.is_empty());
     let text = flat(&render_text(&d));
-    assert!(text.starts_with("curl.exe tiene internet."), "{text}");
+    // El titular, con el nombre legible de su recurso de versión (prompt 10).
+    assert!(
+        text.starts_with("The curl executable (curl.exe) tiene internet."),
+        "{text}"
+    );
     assert!(
         text.contains("«Allow curl.exe» pesa más que «amwall default-catch-all»"),
         "{text}"
@@ -380,7 +447,10 @@ fn query_user_del_firewall_de_windows_es_el_caso_a() {
     assert!(d.actions.iter().any(
         |a| matches!(a, Action::ChangeFirewallRule { rule_name } if rule_name == "Query User")
     ));
-    assert!(render_text(&d).starts_with("java.exe no puede recibir conexiones."));
+    assert!(
+        render_text(&d)
+            .starts_with("Java(TM) Platform SE binary (java.exe) no puede recibir conexiones.")
+    );
 }
 
 #[test]

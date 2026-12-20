@@ -14,7 +14,9 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{Query, explain_program};
-use rewall_model::{KnownFolder, ProbeError, ServiceState, SystemProbe, UninstallEntry};
+use rewall_model::{
+    KnownFolder, ProbeError, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry,
+};
 
 const DEFAULT_APPS: &[&str] = &[
     r"\device\harddiskvolume2\program files\java\jdk-21\bin\java.exe",
@@ -38,6 +40,9 @@ impl SystemProbe for Nothing {
         Ok(Vec::new())
     }
     fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+        Ok(None)
+    }
+    fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
         Ok(None)
     }
 }

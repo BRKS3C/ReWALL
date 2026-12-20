@@ -1,8 +1,23 @@
 {
   "program": {
     "nt_path": "\\device\\harddiskvolume2\\windows\\system32\\curl.exe",
-    "path": "C:\\windows\\system32\\curl.exe",
+    "path": "C:\\Windows\\System32\\curl.exe",
     "exe_name": "curl.exe",
+    "name": "The curl executable",
+    "identity": {
+      "state": "known",
+      "version": {
+        "description": "The curl executable",
+        "product": "The curl executable",
+        "company": "curl, https://curl.se/",
+        "version": "8.22.0.0"
+      },
+      "signature": {
+        "state": "valid",
+        "signer": "Microsoft 3rd Party Application Component",
+        "source": "embedded"
+      }
+    },
     "package_sid": null
   },
   "verdict": "permitted",

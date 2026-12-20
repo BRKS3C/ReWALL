@@ -1,10 +1,10 @@
 //! Envoltorio de la API de Windows: el único crate de ReWALL con `unsafe`.
 //!
-//! De momento tiene [`LiveProbe`], el [`SystemProbe`](rewall_model::SystemProbe) real (prompt
-//! 09): servicios, si existe un archivo, "Programas instalados", las carpetas de programas y las
-//! rutas NT a rutas normales. Llegarán las mayúsculas reales de las rutas, la conversión normal
-//! → NT, la versión y la firma de los archivos (prompt 10), la lectura de WFP (11) y los eventos
-//! de red (12). Reglas (`CLAUDE.md`, "Convenciones"):
+//! De momento tiene [`LiveProbe`], el [`SystemProbe`](rewall_model::SystemProbe) real: servicios,
+//! si existe un archivo, "Programas instalados", las carpetas de programas y las rutas NT a
+//! rutas normales (prompt 09); las mayúsculas reales de esas rutas, la conversión normal → NT y
+//! la identidad de un programa: versión y firma (prompt 10). Llegarán la lectura de WFP (11) y los
+//! eventos de red (12). Reglas (`CLAUDE.md`, "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -14,15 +14,68 @@
 //!
 //! Ninguna consulta de este crate necesita administrador.
 
+mod appid;
 mod files;
+mod identity;
 mod live;
 mod paths;
+mod pe;
 mod registry;
 mod services;
+mod signature;
+mod version;
 
 pub use live::LiveProbe;
 
 use windows::Win32::Foundation::WIN32_ERROR;
+
+/// Una ruta NT no puede pasar de 32 767 caracteres (`UNICODE_STRING`).
+const MAX_NT_PATH: usize = 32_767;
+
+/// Lo más largo que puede ser un texto de un archivo (recurso de versión, firmante) al
+/// mostrarlo.
+const MAX_FILE_TEXT: usize = 256;
+
+/// Un texto que viene de un archivo (lo pone quien lo compiló o lo firmó), listo para
+/// mostrarlo: sin caracteres de control (que podrían mover el cursor o cambiar los colores de
+/// una consola) ni de dirección del texto (que podrían darle la vuelta a lo que se lee),
+/// espacios seguidos reducidos a uno y como mucho [`MAX_FILE_TEXT`] caracteres. `None` si queda
+/// vacío.
+fn clean_text(text: &str) -> Option<String> {
+    let is_bidi = |c: char| {
+        matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+    };
+    let mut out: Vec<char> = Vec::new();
+    let mut pending_space = false;
+    for c in text.chars() {
+        if is_bidi(c) {
+            continue;
+        }
+        if c.is_control() || c.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.push(c);
+        if out.len() > MAX_FILE_TEXT {
+            break;
+        }
+    }
+    if out.len() > MAX_FILE_TEXT {
+        out.truncate(MAX_FILE_TEXT - 1);
+        while out.last() == Some(&' ') {
+            out.pop();
+        }
+        out.push('…');
+    }
+    (!out.is_empty()).then(|| out.into_iter().collect())
+}
 
 /// Texto en UTF-16 terminado en cero, para la API de Windows. `None` si lleva un cero dentro,
 /// porque Windows lo cortaría ahí y consultaría otra cosa.
@@ -63,6 +116,36 @@ mod tests {
     fn wide_termina_en_cero_y_rechaza_ceros_dentro() {
         assert_eq!(wide("ab"), Some(vec![u16::from(b'a'), u16::from(b'b'), 0]));
         assert_eq!(wide("a\0b"), None);
+    }
+
+    #[test]
+    fn clean_text_quita_controles_y_cambios_de_direccion() {
+        assert_eq!(
+            clean_text("  Java(TM)\tPlatform  ").as_deref(),
+            Some("Java(TM) Platform")
+        );
+        // Una secuencia de escape de consola (ESC [ 31 m) pierde el ESC y no colorea nada.
+        assert_eq!(clean_text("a\u{1B}[31mb").as_deref(), Some("a [31mb"));
+        assert_eq!(clean_text("línea\r\nnueva").as_deref(), Some("línea nueva"));
+        // U+202E (RLO) daría la vuelta al texto que sigue.
+        assert_eq!(
+            clean_text("abc\u{202E}exe.gpj").as_deref(),
+            Some("abcexe.gpj")
+        );
+        assert_eq!(clean_text(" \u{0}\t "), None);
+        assert_eq!(clean_text(""), None);
+    }
+
+    #[test]
+    fn clean_text_limita_la_longitud() {
+        let long = clean_text(&"x".repeat(10_000)).unwrap();
+        assert_eq!(long.chars().count(), MAX_FILE_TEXT);
+        assert!(long.ends_with('…'));
+        let exact = clean_text(&"y".repeat(MAX_FILE_TEXT - 1)).unwrap();
+        assert_eq!(exact.chars().count(), MAX_FILE_TEXT - 1);
+        assert!(!exact.ends_with('…'));
+        let spaced = clean_text(&"ab ".repeat(1000)).unwrap();
+        assert!(spaced.chars().count() <= MAX_FILE_TEXT);
     }
 
     #[test]

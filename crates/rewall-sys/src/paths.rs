@@ -12,8 +12,8 @@
 //! se traduce a `\\servidor\…` sin consultar nada, y `file_exists` la rechaza después.
 //!
 //! Límites:
-//! - La ruta sale en minúsculas, como la da WFP. Sus mayúsculas reales
-//!   (`GetFinalPathNameByHandleW`) llegan en el prompt 10.
+//! - La ruta sale en minúsculas, como la da WFP. Sus mayúsculas reales las pone después
+//!   `LiveProbe::nt_to_dos_path` (`files::real_case`, solo en unidades locales).
 //! - Desde el servicio (LocalSystem), `QueryDosDeviceW` solo ve las unidades globales: las
 //!   unidades de red de un usuario no salen (y sus rutas NT son `\device\mup\…` de todas formas).
 
@@ -24,16 +24,13 @@ use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError, WIN32_
 use windows::Win32::Storage::FileSystem::{GetLogicalDriveStringsW, QueryDosDeviceW};
 use windows::core::PCWSTR;
 
-use crate::{short, wide, win32_message};
+use crate::{MAX_NT_PATH, short, wide, win32_message};
 
 /// Las rutas NT de dispositivo empiezan así.
 const DEVICE_PREFIX: &str = r"\device\";
 
 /// Las rutas de red (Multiple UNC Provider): `\device\mup\servidor\recurso\…`.
 const MUP_PREFIX: &str = r"\device\mup\";
-
-/// Una ruta NT no puede pasar de 32 767 caracteres (`UNICODE_STRING`).
-const MAX_NT_PATH: usize = 32_767;
 
 /// `GetLogicalDriveStringsW` da como mucho 26 unidades `X:\` con su cero, y un cero al final.
 const DRIVES_BUFFER: usize = 26 * 4 + 1;

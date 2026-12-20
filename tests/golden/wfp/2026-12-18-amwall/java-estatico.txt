@@ -1,6 +1,7 @@
-java.exe no tiene internet.
+Java(TM) Platform SE binary (java.exe) no tiene internet.
 
-  Programa      java.exe
+  Programa      Java(TM) Platform SE binary · Oracle Corporation (firmado
+                por Oracle America, Inc.)
                 C:\Program Files\Java\jdk-21\bin\java.exe
   Conexión      saliente por TCP a cualquier dirección. Sin evento: ReWALL
                 lo deduce de las reglas de WFP.

@@ -1,0 +1,490 @@
+//! Firma digital (Authenticode) de un ejecutable, con `WinVerifyTrust`.
+//!
+//! - **Sin interfaz**: `WTD_UI_NONE` y la ventana `INVALID_HANDLE_VALUE` (no hay usuario al que
+//!   preguntar).
+//! - **Sin conexiones de red**: no se comprueba la revocación (`WTD_REVOKE_NONE` y
+//!   `WTD_REVOCATION_CHECK_NONE`) y la cadena de certificados se construye solo con lo que ya
+//!   está en el equipo (`WTD_CACHE_ONLY_URL_RETRIEVAL`: no descarga certificados intermedios ni
+//!   listas). ReWALL no se conecta a nada.
+//! - Primero la firma **incrustada**. Si no la hay, la de **catálogo**: muchos ejecutables de
+//!   Windows (`cmd.exe`) no llevan firma dentro, sino que su resumen (*hash*) está en un
+//!   catálogo firmado de `%SystemRoot%\System32\CatRoot`. Se busca con
+//!   `CryptCATAdminEnumCatalogFromHash` (SHA-256 y, si no, SHA-1) y se verifica el catálogo
+//!   con `WTD_CHOICE_CATALOG`. El firmante es el del catálogo (`Microsoft Windows`).
+//! - El firmante es el nombre simple del certificado que firma (`CertGetNameStringW`).
+//!
+//! - **Desde el handle**: el archivo ya está abierto sin seguir enlaces (`files.rs`), y
+//!   `WinVerifyTrust` y `CryptCATAdminCalcHashFromFileHandle2` lo leen de ese handle (`hFile`,
+//!   `hMemberFile`), sin volver a abrir la ruta. La ruta se les pasa solo para nombrarlo; un test
+//!   lo comprueba dándoles una que no existe.
+//!
+//! Los archivos de más de [`MAX_SIGNED_FILE`] no se comprueban: hay que leerlos enteros para
+//! calcular su resumen.
+
+use std::fmt::Write as _;
+
+use rewall_model::{Signature, SignatureSource};
+use windows::Win32::Foundation::{
+    HANDLE, HWND, INVALID_HANDLE_VALUE, TRUST_E_NOSIGNATURE, TRUST_E_PROVIDER_UNKNOWN,
+    TRUST_E_SUBJECT_FORM_UNKNOWN,
+};
+use windows::Win32::Security::Cryptography::Catalog::{
+    CATALOG_INFO, CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
+    CryptCATAdminEnumCatalogFromHash, CryptCATAdminReleaseCatalogContext,
+    CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
+};
+use windows::Win32::Security::Cryptography::{
+    BCRYPT_SHA256_ALGORITHM, CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
+};
+use windows::Win32::Security::WinTrust::{
+    DRIVER_ACTION_VERIFY, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA,
+    WINTRUST_DATA_0, WINTRUST_DATA_UNION_CHOICE, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL,
+    WTD_CHOICE_CATALOG, WTD_CHOICE_FILE, WTD_REVOCATION_CHECK_NONE, WTD_REVOKE_NONE,
+    WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTD_UICONTEXT_EXECUTE,
+    WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
+};
+use windows::Win32::Storage::FileSystem::{FILE_BEGIN, GetFileSizeEx, SetFilePointerEx};
+use windows::core::{HRESULT, PCWSTR};
+
+use crate::clean_text;
+use crate::files::OwnedHandle;
+
+/// Tamaño máximo de un archivo cuya firma se comprueba (512 MiB).
+pub(crate) const MAX_SIGNED_FILE: i64 = 512 << 20;
+
+/// Lo más largo que puede ser un resumen (SHA-512).
+const MAX_HASH: usize = 64;
+
+/// Lo más largo que se lee del nombre del firmante.
+const MAX_SIGNER: usize = 1024;
+
+/// Qué dijo `WinVerifyTrust`.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    /// Firmado; `Ok` si la firma es válida, si no, el motivo.
+    Signed {
+        signer: Option<String>,
+        result: Result<(), String>,
+    },
+    /// No hay firma de este tipo.
+    NoSignature,
+    /// No se pudo comprobar.
+    Error(String),
+}
+
+/// Lo que significa el código de `WinVerifyTrust`.
+fn classify(status: HRESULT) -> Result<(), Classified> {
+    if status.is_ok() {
+        return Ok(());
+    }
+    if status == TRUST_E_NOSIGNATURE
+        || status == TRUST_E_SUBJECT_FORM_UNKNOWN
+        || status == TRUST_E_PROVIDER_UNKNOWN
+    {
+        return Err(Classified::NoSignature);
+    }
+    // Errores de Win32 (`0x8007…`: acceso denegado, archivo que no se puede leer…): no dicen
+    // nada de la firma.
+    if (status.0 as u32) >> 16 == 0x8007 {
+        return Err(Classified::Error);
+    }
+    Err(Classified::Invalid)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Classified {
+    NoSignature,
+    Invalid,
+    Error,
+}
+
+/// Mensaje de un `HRESULT`, con su número.
+fn hresult_message(status: HRESULT) -> String {
+    let message = status.message();
+    let message = message.trim();
+    let code = status.0 as u32;
+    if message.is_empty() {
+        format!("error 0x{code:08X}")
+    } else {
+        format!("{message} (0x{code:08X})")
+    }
+}
+
+/// Cierra el estado que deja `WinVerifyTrust` con `WTD_STATEACTION_VERIFY`. Hay que hacerlo
+/// siempre, también si la verificación falló.
+struct TrustState<'a> {
+    data: &'a mut WINTRUST_DATA,
+}
+
+impl Drop for TrustState<'_> {
+    fn drop(&mut self) {
+        self.data.dwStateAction = WTD_STATEACTION_CLOSE;
+        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        // SAFETY: `data` es la misma estructura de la verificación, con sus punteros aún vivos
+        // (los guarda quien llamó a `verify`); con CLOSE, Windows solo libera `hWVTStateData`.
+        let _ = unsafe {
+            WinVerifyTrust(
+                HWND(INVALID_HANDLE_VALUE.0),
+                &mut action,
+                std::ptr::from_mut::<WINTRUST_DATA>(self.data).cast(),
+            )
+        };
+    }
+}
+
+/// Verifica una firma sin interfaz ni red. `choice` y `subject` dicen qué se verifica (un
+/// archivo o un miembro de un catálogo); lo que apunta `subject` tiene que vivir hasta que
+/// vuelva la función.
+fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0) -> Outcome {
+    let mut data = WINTRUST_DATA {
+        cbStruct: struct_size::<WINTRUST_DATA>(),
+        dwUIChoice: WTD_UI_NONE,
+        fdwRevocationChecks: WTD_REVOKE_NONE,
+        dwUnionChoice: choice,
+        Anonymous: subject,
+        dwStateAction: WTD_STATEACTION_VERIFY,
+        dwProvFlags: WTD_REVOCATION_CHECK_NONE | WTD_CACHE_ONLY_URL_RETRIEVAL,
+        dwUIContext: WTD_UICONTEXT_EXECUTE,
+        ..WINTRUST_DATA::default()
+    };
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    // SAFETY: `data` es nuestra y está bien formada (tamaño, unión y su puntero, que el
+    // llamante mantiene vivo); `action` es un GUID nuestro. La ventana INVALID_HANDLE_VALUE y
+    // WTD_UI_NONE hacen que no se muestre nada.
+    let status = HRESULT(unsafe {
+        WinVerifyTrust(
+            HWND(INVALID_HANDLE_VALUE.0),
+            &mut action,
+            std::ptr::from_mut(&mut data).cast(),
+        )
+    });
+    let state = TrustState { data: &mut data };
+    match classify(status) {
+        Ok(()) => Outcome::Signed {
+            signer: signer_name(state.data.hWVTStateData),
+            result: Ok(()),
+        },
+        Err(Classified::Invalid) => Outcome::Signed {
+            signer: signer_name(state.data.hWVTStateData),
+            result: Err(hresult_message(status)),
+        },
+        Err(Classified::NoSignature) => Outcome::NoSignature,
+        Err(Classified::Error) => Outcome::Error(hresult_message(status)),
+    }
+}
+
+/// El nombre del certificado del primer firmante que deja `WinVerifyTrust` en su estado.
+fn signer_name(state: HANDLE) -> Option<String> {
+    if state.is_invalid() {
+        return None;
+    }
+    // SAFETY: `state` es el `hWVTStateData` de una verificación que aún no se ha cerrado.
+    let provider = unsafe { WTHelperProvDataFromStateData(state) };
+    if provider.is_null() {
+        return None;
+    }
+    // SAFETY: `provider` lo acaba de dar Windows para ese estado, que sigue abierto.
+    let signer = unsafe { WTHelperGetProvSignerFromChain(provider, 0, false, 0) };
+    if signer.is_null() {
+        return None;
+    }
+    // SAFETY: `signer` no es nulo y pertenece al estado, que sigue abierto.
+    let signer = unsafe { &*signer };
+    if signer.csCertChain == 0 || signer.pasCertChain.is_null() {
+        return None;
+    }
+    // SAFETY: la cadena tiene `csCertChain` (al menos un) elementos; el primero es el
+    // certificado que firma.
+    let cert = unsafe { (*signer.pasCertChain).pCert };
+    if cert.is_null() {
+        return None;
+    }
+    let mut buf = vec![0u16; MAX_SIGNER];
+    // SAFETY: `cert` es un `CERT_CONTEXT` válido mientras siga abierto el estado; el crate pasa
+    // el puntero y la longitud de `buf`, que es nuestro, y Windows escribe como mucho eso (con
+    // el cero, cortando si no cabe).
+    let n = unsafe {
+        CertGetNameStringW(
+            cert,
+            CERT_NAME_SIMPLE_DISPLAY_TYPE,
+            0,
+            None,
+            Some(buf.as_mut_slice()),
+        )
+    };
+    let n = usize::try_from(n).ok()?.min(buf.len());
+    // `n` cuenta el cero final; 1 es un nombre vacío.
+    let name = String::from_utf16_lossy(&buf[..n.saturating_sub(1)]);
+    clean_text(&name)
+}
+
+fn struct_size<T>() -> u32 {
+    u32::try_from(std::mem::size_of::<T>()).unwrap_or(u32::MAX)
+}
+
+/// Vuelve al principio del archivo: el handle es compartido y otra lectura pudo moverlo.
+fn rewind(file: &OwnedHandle) -> Result<(), String> {
+    // SAFETY: el handle es válido mientras viva `file`; sin posición de salida.
+    unsafe { SetFilePointerEx(file.raw(), 0, None, FILE_BEGIN) }
+        .map_err(|e| hresult_message(e.code()))
+}
+
+/// La firma incrustada en el archivo. `name` solo lo nombra: se lee de `file`.
+fn embedded(name: PCWSTR, file: &OwnedHandle) -> Outcome {
+    if let Err(reason) = rewind(file) {
+        return Outcome::Error(reason);
+    }
+    let mut info = WINTRUST_FILE_INFO {
+        cbStruct: struct_size::<WINTRUST_FILE_INFO>(),
+        pcwszFilePath: name,
+        hFile: file.raw(),
+        pgKnownSubject: std::ptr::null_mut(),
+    };
+    verify(WTD_CHOICE_FILE, WINTRUST_DATA_0 { pFile: &mut info })
+}
+
+/// Un contexto de administración de catálogos; se libera al soltarlo.
+struct CatAdmin(isize);
+
+impl Drop for CatAdmin {
+    fn drop(&mut self) {
+        // SAFETY: el contexto lo dio CryptCATAdminAcquireContext2 y solo se libera aquí.
+        let _ = unsafe { CryptCATAdminReleaseContext(self.0, 0) };
+    }
+}
+
+/// Un catálogo encontrado por su resumen; se libera al soltarlo, antes que su contexto.
+struct CatInfo<'a> {
+    admin: &'a CatAdmin,
+    info: isize,
+}
+
+impl Drop for CatInfo<'_> {
+    fn drop(&mut self) {
+        // SAFETY: `info` lo dio CryptCATAdminEnumCatalogFromHash con este contexto, que sigue
+        // vivo (se toma prestado), y solo se libera aquí.
+        let _ = unsafe { CryptCATAdminReleaseCatalogContext(self.admin.0, self.info, 0) };
+    }
+}
+
+/// El resumen en hexadecimal y mayúsculas, como lo guardan los catálogos (su "etiqueta").
+fn member_tag(hash: &[u8]) -> String {
+    let mut tag = String::with_capacity(hash.len() * 2);
+    for byte in hash {
+        let _ = write!(tag, "{byte:02X}");
+    }
+    tag
+}
+
+/// La firma de catálogo: `Ok(None)` si el archivo no está en ningún catálogo del sistema.
+/// `name` solo lo nombra: se lee de `file`.
+fn catalog(name: PCWSTR, file: &OwnedHandle) -> Result<Option<Outcome>, String> {
+    // SHA-256 primero; si no está, SHA-1 (`PCWSTR::null()`), que usan los catálogos antiguos.
+    for algorithm in [BCRYPT_SHA256_ALGORITHM, PCWSTR::null()] {
+        let mut handle = 0isize;
+        // SAFETY: `handle` es nuestro; el GUID y el nombre del algoritmo son constantes que
+        // viven siempre. El contexto pasa enseguida a `CatAdmin`, que lo libera.
+        unsafe {
+            CryptCATAdminAcquireContext2(
+                &mut handle,
+                Some(&DRIVER_ACTION_VERIFY),
+                algorithm,
+                None,
+                None,
+            )
+        }
+        .map_err(|e| hresult_message(e.code()))?;
+        let admin = CatAdmin(handle);
+
+        // El resumen se calcula desde el principio del archivo.
+        rewind(file)?;
+        let mut hash = [0u8; MAX_HASH];
+        let mut hash_len = MAX_HASH as u32;
+        // SAFETY: el contexto y el handle son válidos; `hash` es nuestro y mide `hash_len`
+        // bytes, que es lo que Windows puede escribir.
+        unsafe {
+            CryptCATAdminCalcHashFromFileHandle2(
+                admin.0,
+                file.raw(),
+                &mut hash_len,
+                Some(hash.as_mut_ptr()),
+                None,
+            )
+        }
+        .map_err(|e| hresult_message(e.code()))?;
+        let hash = hash
+            .get_mut(..usize::try_from(hash_len).unwrap_or(usize::MAX))
+            .ok_or("el resumen del archivo no cabe")?;
+
+        // SAFETY: el contexto es válido y `hash` es nuestro; sin catálogo anterior.
+        let info = unsafe { CryptCATAdminEnumCatalogFromHash(admin.0, hash, None, None) };
+        if info == 0 {
+            continue;
+        }
+        let info = CatInfo {
+            admin: &admin,
+            info,
+        };
+        let mut catalog_info = CATALOG_INFO {
+            cbStruct: struct_size::<CATALOG_INFO>(),
+            ..CATALOG_INFO::default()
+        };
+        // SAFETY: `info.info` es un catálogo vivo y `catalog_info` es nuestra, con su tamaño.
+        unsafe { CryptCATCatalogInfoFromContext(info.info, &mut catalog_info, 0) }
+            .map_err(|e| hresult_message(e.code()))?;
+        // La ruta del catálogo tiene que terminar en cero dentro del array.
+        if !catalog_info.wszCatalogFile.contains(&0) {
+            return Err("la ruta del catálogo no termina en cero".into());
+        }
+        let tag = crate::wide(&member_tag(hash)).ok_or("etiqueta no válida")?;
+        let mut member = WINTRUST_CATALOG_INFO {
+            cbStruct: struct_size::<WINTRUST_CATALOG_INFO>(),
+            dwCatalogVersion: 0,
+            pcwszCatalogFilePath: PCWSTR(catalog_info.wszCatalogFile.as_ptr()),
+            pcwszMemberTag: PCWSTR(tag.as_ptr()),
+            pcwszMemberFilePath: name,
+            hMemberFile: file.raw(),
+            pbCalculatedFileHash: hash.as_mut_ptr(),
+            cbCalculatedFileHash: hash_len,
+            pcCatalogContext: std::ptr::null_mut(),
+            hCatAdmin: admin.0,
+        };
+        let outcome = verify(
+            WTD_CHOICE_CATALOG,
+            WINTRUST_DATA_0 {
+                pCatalog: &mut member,
+            },
+        );
+        drop(info);
+        return Ok(Some(outcome));
+    }
+    Ok(None)
+}
+
+/// La firma de un archivo ya abierto (para leer) sin seguir enlaces: incrustada y, si no
+/// tiene, de catálogo. `name` es su ruta, solo para nombrarlo: no se vuelve a abrir.
+pub(crate) fn signature(name: PCWSTR, file: &OwnedHandle) -> Signature {
+    let mut size = 0i64;
+    // SAFETY: el handle es válido mientras viva `file`; `size` es nuestro.
+    if let Err(e) = unsafe { GetFileSizeEx(file.raw(), &mut size) } {
+        return Signature::Unknown {
+            reason: hresult_message(e.code()),
+        };
+    }
+    if size > MAX_SIGNED_FILE {
+        return Signature::Unknown {
+            reason: format!(
+                "el archivo mide más de {} MiB y no se comprueba su firma",
+                MAX_SIGNED_FILE >> 20
+            ),
+        };
+    }
+    match embedded(name, file) {
+        Outcome::Signed { signer, result } => signed(signer, SignatureSource::Embedded, result),
+        Outcome::Error(reason) => Signature::Unknown { reason },
+        Outcome::NoSignature => match catalog(name, file) {
+            Ok(Some(Outcome::Signed { signer, result })) => {
+                signed(signer, SignatureSource::Catalog, result)
+            }
+            Ok(Some(Outcome::NoSignature)) | Ok(None) => Signature::Unsigned {
+                catalog_checked: true,
+            },
+            // No se pudo mirar en los catálogos: solo se sabe que no tiene firma incrustada.
+            Ok(Some(Outcome::Error(_))) | Err(_) => Signature::Unsigned {
+                catalog_checked: false,
+            },
+        },
+    }
+}
+
+fn signed(
+    signer: Option<String>,
+    source: SignatureSource,
+    result: Result<(), String>,
+) -> Signature {
+    match result {
+        Ok(()) => Signature::Valid { signer, source },
+        Err(reason) => Signature::Invalid {
+            signer,
+            source,
+            reason,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::{LocalPath, Want};
+    use windows::Win32::Foundation::{CERT_E_UNTRUSTEDROOT, E_ACCESSDENIED, TRUST_E_BAD_DIGEST};
+    use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+
+    #[test]
+    fn los_codigos_de_win_verify_trust() {
+        assert_eq!(classify(HRESULT(0)), Ok(()));
+        for none in [
+            TRUST_E_NOSIGNATURE,
+            TRUST_E_SUBJECT_FORM_UNKNOWN,
+            TRUST_E_PROVIDER_UNKNOWN,
+        ] {
+            assert_eq!(classify(none), Err(Classified::NoSignature));
+        }
+        // Archivo modificado o certificado en el que Windows no confía: firmado, pero no válido.
+        assert_eq!(classify(TRUST_E_BAD_DIGEST), Err(Classified::Invalid));
+        assert_eq!(classify(CERT_E_UNTRUSTEDROOT), Err(Classified::Invalid));
+        // Acceso denegado no dice nada de la firma.
+        assert_eq!(classify(E_ACCESSDENIED), Err(Classified::Error));
+    }
+
+    #[test]
+    fn la_etiqueta_es_el_resumen_en_hexadecimal() {
+        assert_eq!(member_tag(&[0x00, 0xAB, 0x0F]), "00AB0F");
+        assert_eq!(member_tag(&[]), "");
+    }
+
+    #[test]
+    fn el_mensaje_de_un_hresult_lleva_su_numero() {
+        assert!(hresult_message(TRUST_E_NOSIGNATURE).ends_with("(0x800B0100)"));
+    }
+
+    /// Abre un archivo de Windows sin seguir enlaces, como lo hace `program_identity`.
+    fn open_windows_file(relative: &str) -> crate::files::OpenedPath {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let path = std::path::PathBuf::from(windows).join(relative);
+        let local = LocalPath::new(&path, "test").expect("ruta local");
+        local
+            .open_no_follow(FILE_GENERIC_READ, Want::File)
+            .expect("se abre sin seguir enlaces")
+    }
+
+    /// Una ruta que no existe, terminada en cero: si WinVerifyTrust la abriera, fallaría.
+    fn missing_name() -> Vec<u16> {
+        crate::wide(r"C:\ReWALL-no-existe\no-existe.exe").unwrap()
+    }
+
+    #[test]
+    fn la_firma_de_catalogo_se_lee_del_handle_y_no_de_la_ruta() {
+        let file = open_windows_file(r"System32\cmd.exe");
+        let name = missing_name();
+        match signature(PCWSTR(name.as_ptr()), file.file()) {
+            Signature::Valid {
+                signer: Some(signer),
+                source: SignatureSource::Catalog,
+            } => assert!(signer.contains("Microsoft"), "{signer}"),
+            other => panic!("cmd.exe tiene firma de catálogo de Microsoft: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn la_firma_incrustada_se_lee_del_handle_y_no_de_la_ruta() {
+        let file = open_windows_file(r"System32\curl.exe");
+        let name = missing_name();
+        match signature(PCWSTR(name.as_ptr()), file.file()) {
+            Signature::Valid {
+                signer: Some(signer),
+                source: SignatureSource::Embedded,
+            } => assert!(signer.contains("Microsoft"), "{signer}"),
+            other => panic!("curl.exe lleva firma de Microsoft dentro: {other:?}"),
+        }
+    }
+}

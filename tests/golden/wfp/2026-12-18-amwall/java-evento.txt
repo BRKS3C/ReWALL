@@ -1,6 +1,7 @@
-java.exe no tiene internet.
+Java(TM) Platform SE binary (java.exe) no tiene internet.
 
-  Programa      java.exe
+  Programa      Java(TM) Platform SE binary · Oracle Corporation (firmado
+                por Oracle America, Inc.)
                 C:\Program Files\Java\jdk-21\bin\java.exe
   Conexión      saliente por TCP a 192.0.2.1:443, el 2026-12-18 16:56:54 UTC
   Lo bloquea    el filtro «amwall default-catch-all», del cortafuegos
