@@ -62,6 +62,7 @@ fn timed<R>(what: &str, path: &Path, query: impl FnOnce() -> R) -> R {
     let start = Instant::now();
     let result = query();
     let elapsed = start.elapsed();
+    println!("{what}(enlace a la red): {elapsed:?}");
     assert!(
         elapsed < LIMIT,
         "{what}({}) tardó {elapsed:?}: parece que siguió el enlace hasta la red",
