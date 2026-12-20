@@ -109,6 +109,14 @@ fn se_leen_el_estado_de_la_recogida_y_el_registro() {
                 groups.relevant().count(),
                 groups.noise().count()
             );
+            // Eventos por clase (sin rutas ni direcciones: solo recuentos).
+            let mut by_class = std::collections::BTreeMap::new();
+            for group in groups.groups() {
+                *by_class
+                    .entry(format!("{:?}", group.class()))
+                    .or_insert(0u64) += group.count;
+            }
+            println!("por clase: {by_class:?}");
             if let (Some(first), Some(last)) = (events.first(), events.last()) {
                 println!("del {} al {}", first.time, last.time);
             }
