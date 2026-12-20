@@ -58,8 +58,8 @@ del usuario):
     puede recibir conexiones.`
 
   Motivo: el prompt 10 pide el nombre legible en el titular, como en el ejemplo del plan
-  (`Java (java.exe) no tiene internet.`). **Aprobación del usuario: pendiente** (no estaba
-  disponible el 2026-12-20; la pide el prompt 10b2 antes de fusionar).
+  (`Java (java.exe) no tiene internet.`). **Aprobación del usuario: sí, el 2026-12-20**
+  (prompt 10b2).
 - Golden CA1–CA3 regenerados (`tests/golden/wfp/2026-12-18-amwall/`): solo cambian el
   titular, la fila "Programa" (nombre, editor y firma) y las mayúsculas de la ruta de curl.
 - Expectativa corregida en `crates/rewall-sys/src/live.rs`: WFP solo pasa a minúsculas el
@@ -97,7 +97,8 @@ del usuario):
   3. **Bajo**: abrir un archivo de la nube podía traer sus datos antes de comprobar sus
      atributos. Arreglo: `FILE_OPEN_NO_RECALL` en cada apertura.
 - **Segunda pasada** (`gate` 0): ningún hallazgo. Sus sugerencias para el modelo de amenazas
-  (I23–I27 en S2) están en `THREAT-MODEL.md`, pendientes de que las revise el usuario.
+  (I23–I27 en S2) están en `THREAT-MODEL.md`; el usuario las confirmó el 2026-12-20
+  (prompt 10b2).
 - Puntos de la lista de `CLAUDE.md` que tocaba: `unsafe` y `rewall-sys` (cada bloque con su
   `// SAFETY:`, handles con `Drop`), datos de fuera (rutas y archivos: sin pánicos ni lecturas
   sin límite; probado con datos cortados y cambiados) y rutas o nombres de archivo (ninguna
@@ -114,7 +115,6 @@ del usuario):
 
 ## Veredicto
 
-**Lista para fusionar, pendiente solo de la aprobación del usuario** para los dos titulares
-cambiados en `tests/integration/diag_amwall.rs`. Todo lo demás está en verde y la revisión de
-seguridad no deja hallazgos abiertos. La fusión la hace el prompt 10b2 cuando el usuario lo
-apruebe.
+**Se fusiona**, porque todas las comprobaciones están en verde, la revisión de seguridad no deja
+hallazgos abiertos y el usuario aprobó el 2026-12-20 (prompt 10b2) los dos titulares cambiados
+en `tests/integration/diag_amwall.rs`.
