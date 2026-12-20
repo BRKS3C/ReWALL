@@ -373,6 +373,10 @@ pub enum CategorySource {
     Table { key: Key },
     /// Es un objeto de Windows de `fwpmu.h` o de un proveedor del servicio `mpssvc`.
     BuiltIn,
+    /// Un proveedor de Windows cuyo GUID cambia en cada arranque: lo dicen su nombre y su
+    /// descripción exactos, que no declare servicio ni tenga subcapas propias y que todos sus
+    /// filtros estén en `sublayer`, su subcapa de Windows ([`crate::known_volatile_providers`]).
+    Description { sublayer: Key },
     /// Una palabra de su nombre o de su descripción ("firewall", "VPN"…).
     Keyword { word: String },
     /// Nada lo dice.

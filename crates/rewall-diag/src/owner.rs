@@ -40,7 +40,10 @@ use rewall_model::{
 use crate::diagnosis::{
     CategorySource, Evidence, InstallState, OwnerCategory, OwnerStatus, ProductKind, UninstallMatch,
 };
-use crate::known::{KnownCategory, KnownObject, known_provider, known_sublayer};
+use crate::known::{
+    KnownCategory, KnownObject, VolatileProvider, known_provider, known_sublayer,
+    known_volatile_provider,
+};
 use crate::text::display_text;
 
 /// Servicio del Firewall de Windows.
@@ -155,6 +158,31 @@ fn known_owner(
     }
 }
 
+/// El proveedor de Windows de GUID cambiante que es `provider`, si todo cuadra: su nombre y su
+/// descripción exactos, sin servicio, sin ser el proveedor de ninguna subcapa y con todos sus
+/// filtros en su subcapa de Windows. Si algo no cuadra (otro programa que copie la descripción,
+/// por ejemplo), `None`: es de otro programa, como cualquier otro.
+fn volatile_windows_provider(
+    snapshot: &WfpSnapshot,
+    provider: &Provider,
+) -> Option<&'static VolatileProvider> {
+    let volatile = known_volatile_provider(&provider.name, &provider.description)?;
+    let sublayer = Key::Guid(volatile.sublayer);
+    let own = Some(&provider.key);
+    let fits = provider.service_name.as_deref().is_none_or(str::is_empty)
+        && snapshot.sublayer(&sublayer).is_some()
+        && !snapshot
+            .sublayers()
+            .iter()
+            .any(|s| s.provider_key.as_ref() == own)
+        && snapshot
+            .filters()
+            .iter()
+            .filter(|f| f.provider_key.as_ref() == own)
+            .all(|f| f.sublayer_key == sublayer);
+    fits.then_some(volatile)
+}
+
 /// `true` si la clave es la de un objeto de la tabla de Windows o de su Firewall.
 fn known_windows(known: Option<&KnownObject>) -> bool {
     known.is_some_and(|k| {
@@ -203,7 +231,28 @@ fn identify(
     sublayer_key: Option<&Key>,
     provider: Option<&Provider>,
 ) -> Identity {
-    if let Some(known) = known_owner(provider_key, sublayer_key) {
+    let by_table = known_owner(provider_key, sublayer_key).map(|known| {
+        (
+            known,
+            CategorySource::Table {
+                key: Key::Guid(known.key),
+            },
+        )
+    });
+    let by_description = || {
+        provider
+            .filter(|p| Some(&p.key) == provider_key)
+            .and_then(|p| volatile_windows_provider(snapshot, p))
+            .map(|v| {
+                (
+                    &v.entry,
+                    CategorySource::Description {
+                        sublayer: Key::Guid(v.sublayer),
+                    },
+                )
+            })
+    };
+    if let Some((known, source)) = by_table.or_else(by_description) {
         let (category, kind) = match known.category {
             KnownCategory::Rewall => (OwnerCategory::Rewall, None),
             KnownCategory::RewallTests => (OwnerCategory::RewallTests, None),
@@ -216,9 +265,7 @@ fn identify(
         return Identity {
             category,
             kind,
-            source: CategorySource::Table {
-                key: Key::Guid(known.key),
-            },
+            source,
             known: Some(known),
         };
     }

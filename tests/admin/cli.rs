@@ -207,6 +207,116 @@ fn ca5_why_last_explica_el_descarte_del_filtro_de_prueba() {
     drop(session);
 }
 
+/// `true` si el filtro es del Firewall de Windows: su subcapa es una `FWPM_SUBLAYER_MPSSVC_*`
+/// de `fwpmu.h` o su proveedor (el suyo o el de su subcapa) declara el servicio `mpssvc`. Se
+/// decide sin la tabla de `rewall-diag`, que es lo que se prueba.
+fn is_windows_firewall(
+    snapshot: &rewall_model::WfpSnapshot,
+    filter: &rewall_model::Filter,
+) -> bool {
+    let mpssvc_sublayer = filter
+        .sublayer_key
+        .guid()
+        .and_then(rewall_model::known_name)
+        .is_some_and(|n| n.starts_with("FWPM_SUBLAYER_MPSSVC"));
+    let mpssvc_provider = snapshot
+        .effective_provider(filter)
+        .and_then(|k| snapshot.provider(k))
+        .and_then(|p| p.service_name.as_deref())
+        .is_some_and(|s| s.eq_ignore_ascii_case("mpssvc"));
+    mpssvc_sublayer || mpssvc_provider
+}
+
+/// CA4 (`PLANS.md`, "Criterios de aceptación de la fase 1"), en este PC: cada descarte del
+/// registro de WFP que hizo un filtro del Firewall de Windows (sus reglas, como "Query User", o
+/// sus callouts, como "Port scan") se explica como caso A o E, también los que `why --last`
+/// deja aparte como ruido; y en `why --last` el ruido va aparte, nunca entre lo que importa.
+/// Si el registro no trae ninguno, lo dice (no se puede provocar sin tocar el Firewall de
+/// Windows, y eso no se hace sin que el usuario lo pida).
+#[test]
+fn ca4_los_descartes_del_firewall_de_windows_son_caso_a_o_e() {
+    use rewall_diag::{CachedProbe, Case, EventClass, classify_event, explain_event};
+    use rewall_model::NetEventKind;
+
+    require_admin();
+    let engine = rewall_sys::wfp::Engine::open().expect("se abre el motor");
+    let snapshot = engine.snapshot().expect("se lee la foto");
+    let events = match engine.net_events() {
+        Ok(events) => events,
+        Err(e) => panic!("no se pudo leer el registro de eventos: {e}"),
+    };
+    let probe = CachedProbe::new(&rewall_sys::LiveProbe);
+    let (mut relevant, mut noise) = (0usize, 0usize);
+    for event in &events {
+        let NetEventKind::ClassifyDrop { filter_id, .. } = event.kind else {
+            continue;
+        };
+        let Some(filter) = snapshot.filter_by_id(filter_id) else {
+            continue;
+        };
+        if !is_windows_firewall(&snapshot, filter) {
+            continue;
+        }
+        let d = explain_event(&snapshot, event, &probe);
+        assert!(
+            matches!(d.case, Some(Case::WindowsFirewall | Case::Callout)),
+            "el descarte del filtro {filter_id} («{}») del Firewall de Windows sale como caso {:?}",
+            filter.name,
+            d.case
+        );
+        match classify_event(event, &snapshot) {
+            EventClass::Relevant => relevant += 1,
+            EventClass::Noise(_) => noise += 1,
+        }
+    }
+    println!(
+        "CA4: {} eventos en el registro; del Firewall de Windows, {relevant} que importan y \
+         {noise} de ruido, todos caso A o E",
+        events.len()
+    );
+
+    // En `why --last`, lo que importa y el ruido no se mezclan.
+    let (code, json, err) = rewall(&["why", "--last", "--json"]);
+    assert_eq!(code, exit::OK, "why --last --json: {err}");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    for group in value["relevant"].as_array().expect("relevant") {
+        let d: Diagnosis = serde_json::from_value(group["diagnosis"].clone()).expect("diagnóstico");
+        assert!(d.filter_id.is_some(), "un grupo que importa sin filtro");
+    }
+    for group in value["noise"].as_array().expect("noise") {
+        assert!(
+            group.get("diagnosis").is_none(),
+            "el ruido no se explica uno a uno"
+        );
+        assert!(
+            group["class"]["noise"].is_string(),
+            "ruido sin motivo: {group}"
+        );
+    }
+    let (code, text, err) = rewall(&["why", "--last"]);
+    assert_eq!(code, exit::OK, "why --last: {err}");
+    let hidden: u64 = value["noise"]
+        .as_array()
+        .expect("noise")
+        .iter()
+        .filter_map(|g| g["count"].as_u64())
+        .sum();
+    if hidden > 0 {
+        // Entre una orden y otra pueden llegar descartes nuevos o salir los viejos (el
+        // registro es circular): se comprueba que el texto cuenta el ruido aparte, no cuánto.
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let counted = flat.split("Ocultos: ").nth(1).and_then(|rest| {
+            let (n, rest) = rest.split_once(' ')?;
+            let n: u64 = n.parse().ok()?;
+            (n > 0
+                && (rest.starts_with("descartes de ruido")
+                    || rest.starts_with("descarte de ruido")))
+            .then_some(n)
+        });
+        assert!(counted.is_some(), "el ruido va aparte, contado:\n{text}");
+    }
+}
+
 /// `target\debug\rewall.exe`: la primera carpeta por encima del ejecutable del test que lo
 /// tenga (el test puede estar en `target\debug\deps` o en `target\debug\build\…\out`).
 fn rewall_exe() -> PathBuf {
