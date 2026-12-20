@@ -415,7 +415,7 @@ fn signed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::{LocalPath, Pin, Want};
+    use crate::files::{LocalPath, Want};
     use windows::Win32::Foundation::{CERT_E_UNTRUSTEDROOT, E_ACCESSDENIED, TRUST_E_BAD_DIGEST};
     use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
 
@@ -453,7 +453,7 @@ mod tests {
         let path = std::path::PathBuf::from(windows).join(relative);
         let local = LocalPath::new(&path, "test").expect("ruta local");
         local
-            .open_no_follow(FILE_GENERIC_READ, Want::File, Pin::Share)
+            .open_no_follow(FILE_GENERIC_READ, Want::File)
             .expect("se abre sin seguir enlaces")
     }
 

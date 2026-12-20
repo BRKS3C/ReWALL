@@ -8,8 +8,9 @@
 //! byte `0x3C`); tras la firma `PE\0\0` vienen la cabecera de archivo (20 bytes), la opcional
 //! (PE32 o PE32+, con sus directorios de datos; el de recursos es el tercero) y la tabla de
 //! secciones (40 bytes cada una). El directorio de recursos es un árbol de tres niveles: tipo
-//! (`RT_VERSION` = 16), nombre (`VS_VERSION_INFO` = 1) e idioma, y cada hoja da la dirección
-//! virtual (RVA) y el tamaño de los datos.
+//! (`RT_VERSION` = 16, o el tipo con nombre `MUI`), nombre (1) e idioma, y cada hoja da la
+//! dirección virtual (RVA) y el tamaño de los datos. Un nombre de texto es su longitud (16 bits)
+//! y sus caracteres UTF-16.
 //!
 //! El archivo lo pone quien sea: todo se lee con límites (tamaños, número de secciones y de
 //! entradas) y comprobando que cada lectura cae dentro de lo que dice su sección. Lo que no
@@ -29,6 +30,12 @@ const MAX_SECTIONS: usize = 96;
 /// Entradas que se miran, como mucho, en cada directorio de recursos.
 const MAX_ENTRIES: usize = 4096;
 
+/// Entradas con nombre de texto cuyo nombre se lee, como mucho, en cada directorio.
+const MAX_NAMED: usize = 64;
+
+/// Caracteres de un nombre de recurso, como mucho.
+const MAX_NAME: u16 = 64;
+
 /// Tamaño máximo del recurso de versión. Un `VS_VERSIONINFO` mide como mucho 64 KiB (su
 /// longitud es de 16 bits).
 pub(crate) const MAX_RESOURCE: u32 = 1 << 20;
@@ -40,6 +47,19 @@ const MAX_READ: usize = 1 << 20;
 /// Tipo del recurso de versión (`RT_VERSION`) y su número (`VS_VERSION_INFO`).
 const RT_VERSION: u32 = 16;
 const VS_VERSION_INFO: u32 = 1;
+
+/// Tipo del recurso de configuración MUI (con nombre, no con número) y su número.
+const RT_MUI: &str = "MUI";
+const MUI_CONFIG: u32 = 1;
+
+/// Cómo se busca una entrada de un directorio de recursos.
+#[derive(Debug, Clone, Copy)]
+enum ResourceId {
+    /// Por número (`MAKEINTRESOURCE`).
+    Number(u32),
+    /// Por nombre de texto, sin distinguir mayúsculas ASCII.
+    Name(&'static str),
+}
 
 /// En una entrada de un directorio de recursos, el bit alto del nombre dice que es un nombre de
 /// texto (no un número), y el del dato, que apunta a otro directorio (no a una hoja).
@@ -181,12 +201,40 @@ impl<R: ReadAt + ?Sized> Resources<'_, R> {
         )
     }
 
-    /// El dato de la entrada con el número `id` (no un nombre de texto).
-    fn find(&self, offset: u32, id: u32) -> Option<u32> {
-        self.entries(offset)?
-            .into_iter()
-            .find(|&(name, _)| name & HIGH_BIT == 0 && name == id)
-            .map(|(_, data)| data)
+    /// El dato de la entrada `id` del directorio que empieza en `offset`.
+    fn find(&self, offset: u32, id: ResourceId) -> Option<u32> {
+        let entries = self.entries(offset)?;
+        match id {
+            ResourceId::Number(number) => entries
+                .into_iter()
+                .find(|&(name, _)| name & HIGH_BIT == 0 && name == number)
+                .map(|(_, data)| data),
+            ResourceId::Name(wanted) => entries
+                .into_iter()
+                .filter(|&(name, _)| name & HIGH_BIT != 0)
+                .take(MAX_NAMED)
+                .find(|&(name, _)| {
+                    self.name(name & !HIGH_BIT)
+                        .is_some_and(|text| text.eq_ignore_ascii_case(wanted))
+                })
+                .map(|(_, data)| data),
+        }
+    }
+
+    /// El nombre de texto que empieza en `offset`: su longitud y sus caracteres UTF-16.
+    fn name(&self, offset: u32) -> Option<String> {
+        let length = u16_at(&self.read(offset, 2)?, 0)?;
+        if length > MAX_NAME {
+            return None;
+        }
+        let bytes = self.read(offset.checked_add(2)?, u32::from(length) * 2)?;
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        String::from_utf16(&units).ok()
     }
 
     /// El dato de la primera entrada (el primer idioma).
@@ -208,6 +256,25 @@ fn leaf(data: u32) -> Option<u32> {
 /// Los bytes del recurso de versión de un ejecutable; `None` si no tiene, si no es un
 /// ejecutable o si algo no cuadra.
 pub(crate) fn version_resource<R: ReadAt + ?Sized>(file: &R) -> Option<Vec<u8>> {
+    resource(
+        file,
+        ResourceId::Number(RT_VERSION),
+        ResourceId::Number(VS_VERSION_INFO),
+    )
+}
+
+/// Los bytes de la configuración MUI de un ejecutable o de su `.mui` (tipo `MUI`, número 1):
+/// dice si es el programa o su traducción y trae la suma que los liga.
+pub(crate) fn mui_config<R: ReadAt + ?Sized>(file: &R) -> Option<Vec<u8>> {
+    resource(
+        file,
+        ResourceId::Name(RT_MUI),
+        ResourceId::Number(MUI_CONFIG),
+    )
+}
+
+/// Los bytes del recurso `kind`/`name` (el primer idioma) de un ejecutable.
+fn resource<R: ReadAt + ?Sized>(file: &R, kind: ResourceId, name: ResourceId) -> Option<Vec<u8>> {
     let dos = file.read_at(0, 64)?;
     if dos.get(..2)? != b"MZ" {
         return None;
@@ -268,8 +335,8 @@ pub(crate) fn version_resource<R: ReadAt + ?Sized>(file: &R) -> Option<Vec<u8>> 
         rva: resource_rva,
         size: resource_size,
     };
-    let by_name = subdirectory(resources.find(0, RT_VERSION)?)?;
-    let by_language = subdirectory(resources.find(by_name, VS_VERSION_INFO)?)?;
+    let by_name = subdirectory(resources.find(0, kind)?)?;
+    let by_language = subdirectory(resources.find(by_name, name)?)?;
     let entry = resources.read(leaf(resources.first(by_language)?)?, 16)?;
     let data_rva = u32_at(&entry, 0)?;
     let data_size = u32_at(&entry, 4)?;
@@ -373,6 +440,42 @@ pub(crate) mod tests {
         let size_at = 0x200 + 72 + 4;
         pe[size_at..size_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(version_resource(pe.as_slice()), None);
+    }
+
+    /// Un PE como [`tiny_pe`], pero con el recurso bajo el tipo con nombre `type_name`.
+    fn tiny_pe_named(type_name: &str, resource: &[u8]) -> Vec<u8> {
+        let mut pe = tiny_pe(resource);
+        // La entrada de la raíz pasa a ser con nombre: su nombre va detrás de los datos.
+        let rsrc = 0x200;
+        let name_offset = u32::try_from(pe.len() - rsrc).unwrap();
+        pe[rsrc + 14..rsrc + 16].copy_from_slice(&0u16.to_le_bytes()); // sin números
+        pe[rsrc + 12..rsrc + 14].copy_from_slice(&1u16.to_le_bytes()); // un nombre
+        pe[rsrc + 16..rsrc + 20].copy_from_slice(&(HIGH_BIT | name_offset).to_le_bytes());
+        let units: Vec<u16> = type_name.encode_utf16().collect();
+        pe.extend(u16::try_from(units.len()).unwrap().to_le_bytes());
+        pe.extend(units.iter().flat_map(|u| u.to_le_bytes()));
+        // La sección y el directorio de recursos crecen con el nombre.
+        let new_len = u32::try_from(pe.len() - rsrc).unwrap();
+        let resource_dir = 0x58 + 112 + 16;
+        pe[resource_dir + 4..resource_dir + 8].copy_from_slice(&new_len.to_le_bytes());
+        let section = 0x58 + 240;
+        pe[section + 8..section + 12].copy_from_slice(&new_len.to_le_bytes());
+        pe[section + 16..section + 20].copy_from_slice(&new_len.to_le_bytes());
+        pe
+    }
+
+    #[test]
+    fn el_tipo_con_nombre_mui_se_encuentra_sin_distinguir_mayusculas() {
+        let pe = tiny_pe_named("mui", b"CONFIG");
+        assert_eq!(mui_config(pe.as_slice()).as_deref(), Some(&b"CONFIG"[..]));
+        // No es el recurso de versión, ni otro nombre vale.
+        assert_eq!(version_resource(pe.as_slice()), None);
+        assert_eq!(mui_config(tiny_pe_named("MUX", b"x").as_slice()), None);
+        // Un nombre que dice ser larguísimo no se lee.
+        let mut long = tiny_pe_named("MUI", b"x");
+        let at = long.len() - 8;
+        long[at..at + 2].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(mui_config(long.as_slice()), None);
     }
 
     #[test]

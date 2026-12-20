@@ -2,13 +2,19 @@
 //! (`signature.rs`). Solo en unidades locales ([`LocalPath`]): con una ruta de red se responde
 //! que no se sabe, sin abrirla. El archivo se abre una vez, sin seguir enlaces
 //! ([`LocalPath::open_no_follow`]), y todo se lee de ese handle.
+//!
+//! Los textos traducidos (`<idioma>\<archivo>.mui`) solo se usan si el `.mui` es del programa:
+//! los dos con firma válida del mismo firmante y la misma suma MUI ([`trusted_translation`]).
+//! Si no, alguien que pueda crear una carpeta junto a un programa firmado le pondría otro nombre
+//! y otro editor.
 
 use std::path::Path;
 
-use rewall_model::{ProbeError, ProgramIdentity};
+use rewall_model::{ProbeError, ProgramIdentity, Signature};
 use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+use windows::core::PCWSTR;
 
-use crate::files::{LocalPath, OpenError, Pin, Want, probe_error};
+use crate::files::{LocalPath, OpenError, OpenedPath, Want, probe_error};
 use crate::{short, signature, version};
 
 /// La identidad del ejecutable de esta ruta. `Ok(None)` si no existe; `ProbeError` si es una
@@ -16,7 +22,7 @@ use crate::{short, signature, version};
 pub(crate) fn program_identity(path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
     let what = format!("la identidad de {}", short(&path.to_string_lossy()));
     let local = LocalPath::new(path, &what)?;
-    let opened = match local.open_no_follow(FILE_GENERIC_READ, Want::File, Pin::Share) {
+    let opened = match local.open_no_follow(FILE_GENERIC_READ, Want::File) {
         Ok(opened) => opened,
         Err(OpenError::NotFound) => return Ok(None),
         Err(error) => return Err(probe_error(what, error)),
@@ -24,8 +30,38 @@ pub(crate) fn program_identity(path: &Path) -> Result<Option<ProgramIdentity>, P
     // La firma primero: vuelve al principio del archivo antes de leerlo, y la versión lee cada
     // parte por su posición.
     let signature = signature::signature(local.as_pcwstr(), opened.file());
-    let version = version::version_info(&opened, local.file_name().as_deref());
+    let translation = trusted_translation(&local, &opened, &signature);
+    let version = version::version_info(&opened, translation.as_ref());
     Ok(Some(ProgramIdentity { version, signature }))
+}
+
+/// El `.mui` del programa, si es suyo: el programa tiene una firma válida, el `.mui` también y
+/// del mismo firmante, y los dos tienen la misma suma MUI.
+fn trusted_translation(
+    local: &LocalPath,
+    opened: &OpenedPath,
+    own: &Signature,
+) -> Option<OpenedPath> {
+    let Signature::Valid {
+        signer: Some(signer),
+        ..
+    } = own
+    else {
+        return None;
+    };
+    let file_name = local.file_name()?;
+    let (mui, language) = version::open_translation(opened, &file_name)?;
+    let mut mui_name = file_name;
+    mui_name.extend(".mui".encode_utf16());
+    let name = local.sibling(&[&language, &mui_name]);
+    let mui_signer = match signature::signature(PCWSTR(name.as_ptr()), mui.file()) {
+        Signature::Valid {
+            signer: Some(mui_signer),
+            ..
+        } => mui_signer,
+        _ => return None,
+    };
+    (mui_signer == *signer && version::same_mui_checksum(opened, &mui)).then_some(mui)
 }
 
 #[cfg(test)]

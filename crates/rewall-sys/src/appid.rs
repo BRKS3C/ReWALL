@@ -1,137 +1,124 @@
-//! Rutas normales a rutas NT de WFP (`C:\…` → `\device\harddiskvolume2\…`), con
-//! `FwpmGetAppIdFromFileName0`: es lo que espera la condición `FWPM_CONDITION_ALE_APP_ID` de un
-//! filtro y lo que trae el `appId` de un evento. La contraria está en `paths.rs`.
+//! Rutas normales a rutas NT de WFP (`C:\…` → `\device\harddiskvolume2\…`): es lo que espera la
+//! condición `FWPM_CONDITION_ALE_APP_ID` de un filtro y lo que trae el `appId` de un evento. La
+//! contraria está en `paths.rs`.
 //!
-//! - No necesita administrador ni el servicio BFE: lo resuelve `fwpuclnt.dll` en el propio
-//!   proceso, abriendo el archivo. Por eso el archivo tiene que existir.
-//! - Abre la ruta, así que solo se le pasan rutas de unidades locales ([`LocalPath`]): con una
-//!   de red, el equipo se conectaría a ese servidor.
-//! - Y la abre siguiendo enlaces. Por eso antes se abre la ruta entera sin seguirlos
-//!   ([`LocalPath::open_no_follow`]): si pasa por uno, no se sabe. Esos handles siguen abiertos
-//!   durante la llamada sin compartir el borrado ([`Pin::Hold`]), así que nadie puede cambiar
-//!   una carpeta de la ruta por un enlace mientras tanto.
-//! - El resultado (`FWP_BYTE_BLOB`, UTF-16 terminado en cero) lo reserva WFP y se libera con
-//!   `FwpmFreeMemory0` al soltar [`AppIdBlob`].
+//! - El archivo se abre sin seguir enlaces ([`LocalPath::open_no_follow`]): si la ruta pasa por
+//!   uno, no se sabe. Con una ruta de red, `ProbeError` sin abrirla.
+//! - La ruta NT sale **del handle** (`GetFinalPathNameByHandleW` con `VOLUME_NAME_NT`), con las
+//!   letras ASCII en minúsculas, como la da WFP. No se usa `FwpmGetAppIdFromFileName0`, que da lo
+//!   mismo pero abre otra vez la ruta por su nombre y sigue los enlaces: entre la comprobación y
+//!   esa apertura, el dueño del archivo podría convertirlo en un enlace a la red (revisión de
+//!   seguridad del prompt 10b). Un test comprueba que los dos dan la misma ruta.
+//! - No necesita administrador. El archivo tiene que existir.
 
 use std::path::Path;
 
 use rewall_model::ProbeError;
-use windows::Win32::Foundation::WIN32_ERROR;
-use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FWP_BYTE_BLOB, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
-};
-use windows::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+use windows::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, VOLUME_NAME_NT};
 
-use crate::files::{LocalPath, Pin, Want, probe_error};
-use crate::{MAX_NT_PATH, short, win32_message};
+use crate::files::{LocalPath, Want, final_path_name, probe_error};
+use crate::short;
 
-/// El `FWP_BYTE_BLOB` que devuelve `FwpmGetAppIdFromFileName0`; se libera al soltarlo.
-struct AppIdBlob(*mut FWP_BYTE_BLOB);
+/// Las rutas NT de un volumen empiezan así (sin distinguir mayúsculas).
+const DEVICE_PREFIX: &str = r"\device\";
 
-impl Drop for AppIdBlob {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            let mut memory = self.0.cast::<core::ffi::c_void>();
-            // SAFETY: el puntero lo reservó WFP en FwpmGetAppIdFromFileName0 y solo se libera
-            // aquí, una vez; FwpmFreeMemory0 lo pone a nulo.
-            unsafe { FwpmFreeMemory0(&mut memory) };
-        }
-    }
-}
-
-impl AppIdBlob {
-    /// Los bytes del blob, copiados. `None` si está vacío o si su tamaño no es razonable.
-    fn bytes(&self) -> Option<Vec<u8>> {
-        if self.0.is_null() {
-            return None;
-        }
-        // SAFETY: el puntero no es nulo y apunta al blob que reservó WFP, que vive hasta que se
-        // suelte `self`.
-        let blob = unsafe { &*self.0 };
-        let size = usize::try_from(blob.size).ok()?;
-        if blob.data.is_null() || size == 0 || size > (MAX_NT_PATH + 1) * 2 {
-            return None;
-        }
-        // SAFETY: WFP garantiza que `data` apunta a `size` bytes suyos, que viven hasta que se
-        // suelte `self`; se copian antes.
-        Some(unsafe { std::slice::from_raw_parts(blob.data, size) }.to_vec())
-    }
-}
-
-/// La ruta NT de un `appId` de WFP: UTF-16 (little-endian) con ceros al final.
-fn decode_app_id(bytes: &[u8]) -> Option<String> {
-    let (pairs, rest) = bytes.as_chunks::<2>();
-    if !rest.is_empty() {
-        return None;
-    }
-    let mut units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
-    while units.last() == Some(&0) {
-        units.pop();
-    }
-    if units.is_empty() || units.contains(&0) {
-        return None;
-    }
-    String::from_utf16(&units).ok()
-}
-
-/// La ruta NT, en minúsculas, de un archivo que existe en una unidad local.
+/// La ruta NT, con las letras ASCII en minúsculas, de un archivo que existe en una unidad local.
 pub(crate) fn dos_to_nt_path(path: &Path) -> Result<String, ProbeError> {
     let what = format!("la ruta NT de {}", short(&path.to_string_lossy()));
     let local = LocalPath::new(path, &what)?;
-    let fail = |reason: String| ProbeError {
-        what: what.clone(),
-        reason,
-    };
-    // La ruta, sin enlaces y fija mientras `held` siga abierto.
-    let held = local
-        .open_no_follow(FILE_READ_ATTRIBUTES, Want::Any, Pin::Hold)
+    let opened = local
+        .open_no_follow(FILE_READ_ATTRIBUTES, Want::Any)
         .map_err(|error| probe_error(what.clone(), error))?;
-    let mut raw: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
-    // SAFETY: la ruta termina en cero y vive durante la llamada; `raw` es nuestro y WFP deja en
-    // él un blob suyo, que pasa enseguida a `AppIdBlob` para liberarlo.
-    let code = unsafe { FwpmGetAppIdFromFileName0(local.as_pcwstr(), &mut raw) };
-    let blob = AppIdBlob(raw);
-    drop(held);
-    if code != 0 {
-        return Err(fail(win32_message(WIN32_ERROR(code))));
-    }
-    blob.bytes()
-        .as_deref()
-        .and_then(decode_app_id)
-        .ok_or_else(|| fail("WFP devolvió un appId vacío o mal formado".into()))
+    // WFP solo pasa a minúsculas las letras ASCII: la `Ñ` se queda (comprobado en Windows 11).
+    let nt = final_path_name(opened.file(), VOLUME_NAME_NT)
+        .map(|nt| nt.to_ascii_lowercase())
+        .filter(|nt| nt.starts_with(DEVICE_PREFIX))
+        .ok_or_else(|| ProbeError {
+            what,
+            reason: "Windows no dio la ruta NT del archivo abierto".into(),
+        })?;
+    Ok(nt)
 }
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
+        FWP_BYTE_BLOB, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
+    };
+
     use super::*;
+    use crate::MAX_NT_PATH;
+    use crate::files::tests::TempTree;
 
-    fn utf16le(text: &str) -> Vec<u8> {
-        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    /// El `FWP_BYTE_BLOB` que devuelve `FwpmGetAppIdFromFileName0`; se libera al soltarlo.
+    struct AppIdBlob(*mut FWP_BYTE_BLOB);
+
+    impl Drop for AppIdBlob {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                let mut memory = self.0.cast::<core::ffi::c_void>();
+                // SAFETY: el puntero lo reservó WFP en FwpmGetAppIdFromFileName0 y solo se
+                // libera aquí, una vez; FwpmFreeMemory0 lo pone a nulo.
+                unsafe { FwpmFreeMemory0(&mut memory) };
+            }
+        }
     }
 
-    #[test]
-    fn el_app_id_se_lee_sin_sus_ceros_finales() {
-        let mut bytes = utf16le(r"\device\harddiskvolume2\x.exe");
-        bytes.extend([0, 0]);
+    /// La ruta NT que da WFP para una ruta local de los tests (que no pasa por enlaces), con
+    /// `FwpmGetAppIdFromFileName0`: UTF-16 con ceros al final.
+    fn wfp_app_id(path: &Path) -> String {
+        let local = LocalPath::new(path, "test").expect("ruta local");
+        let mut raw: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
+        // SAFETY: la ruta termina en cero y vive durante la llamada; `raw` es nuestro y WFP
+        // deja en él un blob suyo, que pasa enseguida a `AppIdBlob` para liberarlo.
+        let code = unsafe { FwpmGetAppIdFromFileName0(local.as_pcwstr(), &mut raw) };
+        let blob = AppIdBlob(raw);
         assert_eq!(
-            decode_app_id(&bytes).as_deref(),
-            Some(r"\device\harddiskvolume2\x.exe")
+            code, 0,
+            "FwpmGetAppIdFromFileName0 no necesita administrador"
         );
+        assert!(!blob.0.is_null());
+        // SAFETY: el puntero no es nulo y apunta al blob que reservó WFP, que vive hasta que se
+        // suelte `blob`.
+        let data = unsafe { &*blob.0 };
+        let size = usize::try_from(data.size).unwrap();
+        assert!(!data.data.is_null() && size > 0 && size <= (MAX_NT_PATH + 1) * 2);
+        // SAFETY: WFP garantiza que `data` apunta a `size` bytes suyos, que viven hasta que se
+        // suelte `blob`; se copian antes.
+        let bytes = unsafe { std::slice::from_raw_parts(data.data, size) }.to_vec();
+        let mut units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        while units.last() == Some(&0) {
+            units.pop();
+        }
+        String::from_utf16(&units).unwrap()
     }
 
     #[test]
-    fn un_app_id_mal_formado_no_se_lee() {
-        assert_eq!(decode_app_id(&[]), None);
-        assert_eq!(decode_app_id(&[0, 0]), None);
-        // Un número impar de bytes no es UTF-16.
-        assert_eq!(decode_app_id(&[b'a', 0, b'b']), None);
-        // Un cero en medio cortaría la ruta.
-        let mut bytes = utf16le("a");
-        bytes.extend([0, 0]);
-        bytes.extend(utf16le("b"));
-        assert_eq!(decode_app_id(&bytes), None);
-        // Un sustituto suelto no es UTF-16 válido.
-        assert_eq!(decode_app_id(&0xD800u16.to_le_bytes()), None);
+    fn la_ruta_nt_del_handle_es_la_que_da_wfp() {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let cmd = Path::new(&windows).join(r"System32\cmd.exe");
+        let tree = TempTree::new("ruta-nt");
+        // Solo archivos: FwpmGetAppIdFromFileName0 no abre carpetas (acceso denegado), y los
+        // appId de WFP son siempre programas.
+        for path in [cmd.as_path(), tree.file.as_path()] {
+            assert_eq!(
+                dos_to_nt_path(path).expect("se abre sin seguir enlaces"),
+                wfp_app_id(path),
+                "{}",
+                path.display()
+            );
+        }
+        // Con la Ñ de la carpeta temporal tal cual, como la deja WFP.
+        assert!(
+            dos_to_nt_path(&tree.file)
+                .unwrap()
+                .ends_with(r"\carpeta Ñandú\programa.exe")
+        );
     }
 
     #[test]

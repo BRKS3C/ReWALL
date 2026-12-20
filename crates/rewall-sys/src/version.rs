@@ -15,8 +15,12 @@
 //!
 //! **Traducciones**: los programas de Windows guardan sus textos traducidos en
 //! `<idioma>\<archivo>.mui`, junto al programa. Se abre relativo al handle de la carpeta del
-//! programa, también sin seguir enlaces, con el idioma de la interfaz de Windows; si está, sus
-//! textos van primero.
+//! programa, también sin seguir enlaces, con el idioma de la interfaz de Windows
+//! ([`open_translation`]). Sus textos solo van primero si el `.mui` es de verdad del programa
+//! (`identity.rs`): los dos con firma válida del mismo firmante y la misma suma en su
+//! configuración MUI ([`same_mui_checksum`]). La suma sola no basta, porque cualquiera puede
+//! leerla del programa y copiarla en un `.mui` falso; la firma sí, porque cubre la suma del
+//! `.mui`. Si no, salen los textos del propio programa, que su firma también cubre.
 //!
 //! Los textos los pone quien compiló el programa: se limpian con [`clean_text`] (sin caracteres
 //! de control ni de dirección del texto, y de longitud limitada) antes de mostrarlos.
@@ -26,7 +30,7 @@ use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
 use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
 
 use crate::clean_text;
-use crate::files::{OpenedPath, Pin, Want, open_in};
+use crate::files::{OpenedPath, Want, open_in};
 use crate::pe;
 
 /// Cuántas traducciones de `\VarFileInfo\Translation` se prueban como mucho.
@@ -48,6 +52,11 @@ const MAX_KEY: usize = 64;
 
 /// Lo más largo que puede ser un nombre de idioma (`LOCALE_NAME_MAX_LENGTH`).
 const LOCALE_NAME_MAX_LENGTH: usize = 85;
+
+/// Firma de la configuración MUI y dónde está su suma (16 bytes), que es la misma en el programa
+/// y en sus `.mui`.
+const MUI_SIGNATURE: u32 = 0xFECD_FECD;
+const MUI_CHECKSUM: std::ops::Range<usize> = 44..60;
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
     let b = bytes.get(at..at.checked_add(2)?)?;
@@ -272,28 +281,44 @@ fn ui_language() -> Option<Vec<u16>> {
     (!name.is_empty() && name.iter().all(valid)).then(|| name.to_vec())
 }
 
-/// El `VS_VERSIONINFO` traducido de `<idioma>\<archivo>.mui`, en la carpeta del programa.
-fn translated(opened: &OpenedPath, file_name: &[u16]) -> Option<ParsedVersion> {
+/// El `.mui` del programa abierto, `<idioma>\<archivo>.mui` en su carpeta, sin seguir enlaces, y
+/// el nombre del idioma. `file_name` es el nombre del programa. `None` si no está.
+pub(crate) fn open_translation(
+    opened: &OpenedPath,
+    file_name: &[u16],
+) -> Option<(OpenedPath, Vec<u16>)> {
     let folder = opened.folder()?;
     let language = ui_language()?;
     let mut mui = file_name.to_vec();
     mui.extend(".mui".encode_utf16());
-    let file = open_in(
-        folder,
-        &[&language, &mui],
-        FILE_GENERIC_READ,
-        Want::File,
-        Pin::Share,
-    )
-    .ok()?;
-    parse_version(&pe::version_resource(file.file())?)
+    let file = open_in(folder, &[&language, &mui], FILE_GENERIC_READ, Want::File).ok()?;
+    Some((file, language))
+}
+
+/// La suma de una configuración MUI, si lleva su firma.
+fn mui_checksum(config: &[u8]) -> Option<[u8; 16]> {
+    if u32_at(config, 0)? != MUI_SIGNATURE {
+        return None;
+    }
+    config.get(MUI_CHECKSUM)?.try_into().ok()
+}
+
+/// ¿Tienen el programa y el `.mui` la misma suma en su configuración MUI?
+pub(crate) fn same_mui_checksum(program: &OpenedPath, mui: &OpenedPath) -> bool {
+    let program = pe::mui_config(program.file()).and_then(|c| mui_checksum(&c));
+    let mui = pe::mui_config(mui.file()).and_then(|c| mui_checksum(&c));
+    matches!((program, mui), (Some(a), Some(b)) if a == b)
 }
 
 /// El recurso de versión del archivo abierto. `None` si no tiene o no se puede leer (no es un
-/// ejecutable, está mal formado…). `file_name` es su nombre, para buscar su traducción.
-pub(crate) fn version_info(opened: &OpenedPath, file_name: Option<&[u16]>) -> Option<VersionInfo> {
+/// ejecutable, está mal formado…). `translation` es su `.mui`, ya comprobado (`identity.rs`):
+/// si lo hay, sus textos van primero.
+pub(crate) fn version_info(
+    opened: &OpenedPath,
+    translation: Option<&OpenedPath>,
+) -> Option<VersionInfo> {
     let own = parse_version(&pe::version_resource(opened.file())?)?;
-    let translated = file_name.and_then(|name| translated(opened, name));
+    let translated = translation.and_then(|mui| parse_version(&pe::version_resource(mui.file())?));
     let field = |name: &str| {
         translated
             .as_ref()
@@ -494,6 +519,17 @@ pub(crate) mod tests {
             assert!(name.contains('-') || name.len() == 2, "{name}");
             assert!(!name.contains(['\\', '/', '.']), "{name}");
         }
+    }
+
+    #[test]
+    fn la_suma_mui_necesita_su_firma() {
+        let mut config = vec![0u8; 60];
+        config[..4].copy_from_slice(&MUI_SIGNATURE.to_le_bytes());
+        config[44..60].copy_from_slice(&[7u8; 16]);
+        assert_eq!(mui_checksum(&config), Some([7u8; 16]));
+        assert_eq!(mui_checksum(&config[..59]), None);
+        config[0] ^= 1;
+        assert_eq!(mui_checksum(&config), None);
     }
 
     #[test]
