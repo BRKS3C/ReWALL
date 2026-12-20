@@ -1,9 +1,10 @@
 # Threat model: ReWALL
 <!-- threat-model-format: 1 -->
 
-Borrador del 2026-12-20 (prompt 10a; I23–I27, del prompt 10b). Lo que lleva `(assumed)` no lo
-ha confirmado aún el usuario; lo que queda por revisar está en `PROGRESS.md`. Los cambios de este
-archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
+Revisado por el usuario el 2026-12-20 (prompt 10b2): confirmó `Wanted`, `Validation` y los
+invariantes I23–I27, y añadió N1 a `Not wanted`. Primera versión: borrador del prompt 10a (I23–I27,
+del prompt 10b). Los cambios de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de
+seguridad de cada cambio").
 
 ## System
 ReWALL es un cortafuegos de aplicaciones para Windows 10 22H2 y 11, en Rust, sobre la Windows
@@ -72,45 +73,50 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 ## Wanted
 - W1 Un programa (P2) o una cuenta sin administrador (P1) consigue que ReWALL lo desbloquee, o
   que ofrezca un permiso o un borrado a partir de datos que solo él controla. Where: S2, S3.
-  Why: "solo el usuario desbloquea". (assumed)
+  Why: "solo el usuario desbloquea".
 - W2 Se borra, se desactiva o se ofrece borrar un filtro ajeno sin confirmación ni copia previa,
   o el dueño sale "no instalado" sin haberlo comprobado todo. Where: S3. Why: lo ajeno no se toca
-  sin permiso. (assumed)
+  sin permiso.
 - W3 Un dato de netsh o de WFP, o el `appId` de un programa, hace que ReWALL abra una ruta de red
   o siga un enlace hasta ella. Where: S2, S3. Why: retransmisión NTLM con la cuenta de ReWALL
-  (A4). (assumed)
+  (A4).
 - W4 La identidad de un programa (nombre, editor, firma, versión) sale de otro archivo que el
   que dice la ruta, o se falsifica con un ejecutable, un enlace o un cambio de archivo que
-  controla P1 o P2. Where: S2. Why: el usuario decide con ella (A5). (assumed)
+  controla P1 o P2. Where: S2. Why: el usuario decide con ella (A5).
 - W5 Un dato malformado o enorme de netsh, de WFP, del registro o de un archivo provoca un
   pánico, un consumo sin límite (memoria, consultas) o una ruta o un comando construidos con él.
-  Where: S1, S2, S3. Why: el servicio no debe caerse ni colgarse (A1). (assumed)
+  Where: S1, S2, S3. Why: el servicio no debe caerse ni colgarse (A1).
 - W6 Un error de memoria o de handles en el `unsafe` de `rewall-sys`: tamaños y punteros de la
   API sin comprobar, búferes sin alinear, handles o memoria sin liberar con `Drop`. Where: S2.
-  Why: es el único código sin las garantías de Rust. (assumed)
+  Why: es el único código sin las garantías de Rust.
 - W7 ReWALL o sus tests dejan restos (filtros que no son dinámicos o que no cuelgan de su
   proveedor y su subcapa, archivos, carpetas) o dejan el PC sin red. Where: S2, S5. Why: "no
-  dejar sin red, no dejar basura" (A1, A6). (assumed)
+  dejar sin red, no dejar basura" (A1, A6).
 - W8 Una cuenta sin administrador (P1) consigue ejecutar código como administrador o cambiar el
   ejecutor instalado a través de `install.ps1`, `runner.ps1` o un test de `tests/admin/`. Where:
-  S5. Why: A7. (assumed)
+  S5. Why: A7.
 
 ## Not wanted
-(Vacío: el usuario aún no ha dicho qué hallazgos no le interesan.)
+- N1 Un programa que se ejecuta con la cuenta del usuario (P2) consigue administrador sin aviso de
+  UAC a través del ejecutor de administrador: escribe un trabajo en `%LOCALAPPDATA%\ClaudeAdmin`
+  o un script en una carpeta de `allowed-roots.txt` y lanza la tarea `\Claude\AdminRunner`.
+  Reason: riesgo aceptado; es una herramienta del PC de desarrollo que no se publica con ReWALL.
+  W8 (una cuenta sin administrador, P1) sigue contando. Source: decisión del usuario del
+  2026-12-20 (prompt 10b2); `scripts/claude-admin/README.md`, "Riesgo".
 
 ## Validation
 - V1 Un hallazgo nombra el principal (P1–P5) que controla la entrada, la entrada concreta (bytes
   del XML, campo del filtro o del evento, ruta del `appId`, archivo, valor del registro) y el
   camino en el código hasta la operación dañina: la llamada a la API de Windows, la acción que se
-  ofrece o el pánico. (assumed)
+  ofrece o el pánico.
 - V2 Un hallazgo de rutas de red da la ruta exacta, la llamada que la abriría y qué control de
   unidad local se salta, y si necesita el Modo de desarrollador o un enlace que pueda crear un
-  usuario sin administrador. (assumed)
+  usuario sin administrador.
 - V3 Un pánico o un consumo sin límite cuenta aunque el dato lo escriba un producto con
   administrador (P3): sus datos no son de ReWALL. Uno que solo provoca el propio administrador
-  (P5) a propósito no cuenta. (assumed)
+  (P5) a propósito no cuenta.
 - V4 Un hallazgo de `unsafe` muestra el tamaño, el puntero o el handle que no se comprueba y la
-  entrada que lo hace fallar. (assumed)
+  entrada que lo hace fallar.
 - V5 Cómo comprobarlo: un test que reproduzca el fallo va primero (regla de oro, punto 6), y
   después `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1` (fmt, clippy
   con `-D warnings` y `cargo test --workspace`). El lector y el motor se prueban con el fixture

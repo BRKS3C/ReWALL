@@ -703,10 +703,10 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     `main`): una rama creada antes de que existiera no lo usa hasta que se fusiona `main` en
     ella. Un cambio del modelo no cuenta en su propia revisión.
 - **Modelo de amenazas**: `THREAT-MODEL.md`, en la raíz desde el 2026-12-20 (borrador del
-  prompt 10a; lo que lleva `(assumed)` está pendiente de que lo revise el usuario, ver
-  `PROGRESS.md`). Dice los principales (P1–P5), las superficies (S1–S5, con sus `paths:`), los
-  invariantes con su archivo y símbolo, lo que interesa encontrar (`Wanted`) y la prueba que
-  hace falta (`Validation`). Los identificadores no se renumeran: lo que se quita se marca
+  prompt 10a, revisado por el usuario en el prompt 10b2). Dice los principales (P1–P5), las
+  superficies (S1–S5, con sus `paths:`), los invariantes con su archivo y símbolo, lo que
+  interesa encontrar (`Wanted`), lo que no (`Not wanted`) y la prueba que hace falta
+  (`Validation`). Lo que añada Claude lleva `(assumed)` hasta que el usuario lo confirme. Los identificadores no se renumeran: lo que se quita se marca
   `(retired)`.
   - **Para que llegue a una rama**: `git merge main` en ella. La línea de `build-packet.cjs`
     dice entonces que hay modelo de amenazas.
