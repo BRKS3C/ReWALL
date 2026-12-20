@@ -2,8 +2,8 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `feat/program-identity` (prompts 10 y 10b)
-- **Commit probado**: `8523294` (último cambio de código; los commits de después son solo de
-  documentación)
+- **Commit probado**: `ad483fe` (el último que toca código: un comentario y un mensaje de
+  `live.rs`; `scripts/check.ps1` en verde en él)
 - **Qué cambia**: el diagnóstico dice qué programa es (R03): nombre legible, editor, versión y
   firma (incrustada o de catálogo), con la ruta en sus mayúsculas reales. Desde el prompt 10b,
   toda ruta se abre elemento a elemento **sin seguir enlaces** y todo se lee de ese handle, sin
