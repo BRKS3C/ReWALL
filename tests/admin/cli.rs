@@ -105,6 +105,108 @@ fn why_last_en_vivo_se_lee() {
     );
 }
 
+/// `WSAEACCES`: lo que da conectar cuando un filtro de WFP lo bloquea.
+const WSAEACCES: i32 = 10013;
+
+/// Lo más que se espera a que el descarte aparezca en el registro de WFP.
+const LOG_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// El grupo de `why --last --json` cuyo diagnóstico es el del filtro `filter_id`.
+fn group_of(json: &str, filter_id: u64) -> Option<(u64, Diagnosis)> {
+    let value: serde_json::Value = serde_json::from_str(json).expect("JSON de why --last");
+    value["relevant"].as_array()?.iter().find_map(|group| {
+        let d: Diagnosis = serde_json::from_value(group["diagnosis"].clone()).ok()?;
+        (d.filter_id == Some(filter_id)).then(|| (group["count"].as_u64().unwrap_or(0), d))
+    })
+}
+
+/// CA5 (`PLANS.md`, "Criterios de aceptación de la fase 1"), de punta a punta: con la sesión
+/// dinámica de los tests abierta, conectar a `192.0.2.1:9` da 10013, y `rewall why --last`
+/// encuentra en el registro de WFP ese descarte, nombra el filtro de prueba, su subcapa y el
+/// proveedor de los tests, y lo explica como caso B: un dueño instalado (una prueba en curso),
+/// en una subcapa de menos peso (`0xFFFE`) que la de ReWALL (`0xFFFF`, D4). Ni ReWALL (F) ni
+/// basura que borrar (D).
+#[test]
+fn ca5_why_last_explica_el_descarte_del_filtro_de_prueba() {
+    use rewall_diag::{Case, OwnerCategory};
+    use rewall_model::Key;
+    use rewall_model::identity::{TEST_PROVIDER, TEST_SUBLAYER};
+    use rewall_sys::wfp::test_support::TEST_SUBLAYER_WEIGHT;
+
+    require_admin();
+    let session = TestBlockSession::open().expect("se crea la sesión dinámica de prueba");
+    let filter_id = session.filter_id();
+
+    let target = SocketAddr::from((TEST_BLOCK_ADDR, TEST_BLOCK_PORT));
+    let error = TcpStream::connect_timeout(&target, Duration::from_secs(5))
+        .expect_err("el filtro de prueba bloquea la conexión");
+    assert_eq!(
+        error.raw_os_error(),
+        Some(WSAEACCES),
+        "conectar a {target} tiene que dar WSAEACCES (10013): {error}"
+    );
+
+    // El registro tarda un poco en tenerlo: se pregunta a `why --last --json` hasta que sale.
+    let start = Instant::now();
+    let (count, d) = loop {
+        let (code, json, err) = rewall(&["why", "--last", "--json"]);
+        assert_eq!(code, exit::OK, "why --last --json: {err}");
+        if let Some(found) = group_of(&json, filter_id) {
+            break found;
+        }
+        assert!(
+            start.elapsed() < LOG_TIMEOUT,
+            "why --last no encontró el descarte del filtro {filter_id} en {LOG_TIMEOUT:?}"
+        );
+        thread::sleep(Duration::from_millis(500));
+    };
+    println!(
+        "CA5: why --last lo encontró tras {:?} ({count} descartes en el grupo)",
+        start.elapsed()
+    );
+    assert!(count >= 1);
+
+    // Lo que dice el diagnóstico.
+    assert_eq!(d.case, Some(Case::ForeignBelow), "caso: {:?}", d.case);
+    let filter = d.filter.as_ref().expect("el filtro de prueba existe");
+    assert_eq!(filter.filter_id, filter_id);
+    assert_eq!(filter.name, "ReWALL tests: bloquear TCP a 192.0.2.1:9");
+    let sublayer = d.sublayer.as_ref().expect("la subcapa del filtro");
+    assert_eq!(sublayer.key, Key::Guid(TEST_SUBLAYER));
+    assert_eq!(sublayer.name, "ReWALL tests");
+    assert_eq!(sublayer.weight, TEST_SUBLAYER_WEIGHT);
+    let provider = d.provider.as_ref().expect("el proveedor del filtro");
+    assert_eq!(provider.key, Key::Guid(TEST_PROVIDER));
+    assert_eq!(provider.name, "ReWALL tests");
+    let owner = d.owner.as_ref().expect("el dueño");
+    assert_eq!(owner.category, OwnerCategory::RewallTests);
+    let connection = d.connection.as_ref().expect("la conexión del descarte");
+    assert_eq!(connection.ip_protocol, Some(6));
+    assert_eq!(
+        connection.remote_addr,
+        Some(std::net::IpAddr::V4(TEST_BLOCK_ADDR))
+    );
+    assert_eq!(connection.remote_port, Some(TEST_BLOCK_PORT));
+
+    // Y el texto que ve el usuario, en el bloque de ese descarte.
+    let (code, text, err) = rewall(&["why", "--last"]);
+    assert_eq!(code, exit::OK, "why --last: {err}");
+    let block = text
+        .split("── ")
+        .find(|b| b.contains("«ReWALL tests: bloquear TCP a 192.0.2.1:9»"))
+        .unwrap_or_else(|| panic!("el texto de why --last no nombra el filtro de prueba:\n{text}"));
+    let flat = block.split_whitespace().collect::<Vec<_>>().join(" ");
+    for wanted in [
+        "a 192.0.2.1:9",
+        "de los tests de ReWALL",
+        "la subcapa «ReWALL tests», de peso 0xFFFE",
+        "subcapa de peso 0xFFFF, más que esta",
+    ] {
+        assert!(flat.contains(wanted), "falta «{wanted}» en:\n{block}");
+    }
+    drop(session);
+}
+
 /// `target\debug\rewall.exe`: la primera carpeta por encima del ejecutable del test que lo
 /// tenga (el test puede estar en `target\debug\deps` o en `target\debug\build\…\out`).
 fn rewall_exe() -> PathBuf {
