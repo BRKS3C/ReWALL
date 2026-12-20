@@ -6,13 +6,15 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 13. `feat/cli` **fusionada en `main`** y borrada: el binario
-  `rewall` con `why <programa>` (y `--to`, `--tcp|--udp`, `--details`, `--json`),
-  `why --last`, `why --watch` (Ctrl+C cancela la suscripción), `status` (proveedores y
-  subcapas por peso, huérfanos destacados, empates y recogida de eventos, R09 y R10) y
-  `--state` (R07). Informe: `tests/reports/2026-12-20-feat-cli.md`. `scripts/check.ps1` en
-  verde con 371 tests y los 12 de administrador en verde, sin restos. Binario `release`:
-  1 318 KiB.
+- **Último hito**: prompt 14 (aceptación de la fase 1), **sin fusionar**: la rama
+  `feat/fase1-aceptacion` está subida con CA4, CA5 y CA6 cumplidos y medidos (informe
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md`: 374 tests y 14 de administrador en
+  verde, sin restos; cada orden en vivo, menos de 120 ms) y el arreglo del proveedor de
+  Windows de *edge traversal* (cambia de GUID en cada arranque y salía como de otro programa).
+  Falta la auditoría completa (el usuario la dejó para la siguiente sesión, por tokens), que
+  hace también la revisión de seguridad de la rama; después, fusionar y cerrar la fase 1.
+  Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
+  `why --watch`, `status` y `--state`).
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
   W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
   administrador. **Pendiente de que lo revise**: I21 (`(assumed)`), que ahora dice que lo hace
@@ -53,13 +55,35 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
   también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
   `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
-- **Pendiente** (prompt 13): en este PC, `rewall status` en vivo saca el proveedor
-  `{0170acd2-82c8-4e2d-8fa0-0f14dd2fc348}` «Microsoft Corporation» (sin servicio, 1 filtro)
-  como de otro fabricante: falta en la tabla de proveedores conocidos (`SKILLS.md`, "Tabla de
-  proveedores conocidos: añadir una entrada"), después de averiguar qué es.
-- **Siguiente paso**: `prompts/14-aceptacion-fase1.md`.
+- **Resuelto en la rama** (prompt 14): el proveedor `{0170acd2…}` «Microsoft Corporation» que
+  `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
+  reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
+  conocidos").
+- **Siguiente paso**: `prompts/14b-auditoria-cierre-fase1.md`.
 
 ## Historial
+
+### 2026-12-20 — Prompt 14: aceptación de la fase 1 (sin fusionar)
+
+- Rama `feat/fase1-aceptacion`, subida y sin fusionar.
+- **CA5**: test de administrador `cli::ca5_why_last_explica_el_descarte_del_filtro_de_prueba`
+  (filtro, subcapa y proveedor de los tests, caso B).
+- **CA4**: `why --last`, `--details` y `status` en vivo, con la salida en
+  `%LOCALAPPDATA%\ReWALL-aceptacion\`; test `cli::ca4_los_descartes_del_firewall_de_windows_son_caso_a_o_e`
+  (108 descartes del Firewall de Windows en el registro, todos ruido de "Port scan", todos A o
+  E). Arreglado, con sus tests, el proveedor de *edge traversal* de GUID cambiante (tabla
+  `VOLATILE` de `known.rs`).
+- **CA6**: medido en `release` (receta en `SKILLS.md`, "Medir el tiempo y la memoria de
+  `rewall`"): 35-115 ms por orden, 8-27 MiB de pico; binario de 1 382 KiB.
+- Sin restos del proveedor de los tests.
+- Tests: 374 y 14 de administrador en verde.
+- Auditoría completa: `advise.cjs` calculó 15 unidades, 81 archivos y unos 41 agentes
+  (0,9 h a *medium*). El usuario la dejó para el prompt 14b (quedaban pocos tokens) y decidió:
+  segunda pasada por unidades, sí; descargas de código de dependencias para la ronda 2 y los
+  *parsers*, sí.
+- Prompt 14 borrado; lo que falta (auditoría, fusión, cierre de la fase 1 y prompt 15), en
+  `prompts/14b-auditoria-cierre-fase1.md`.
+- **Siguiente**: `prompts/14b-auditoria-cierre-fase1.md`.
 
 ### 2026-12-20 — Prompt 13: CLI `rewall` (`why` y `status`)
 

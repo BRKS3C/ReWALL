@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`14-aceptacion-fase1.md`](14-aceptacion-fase1.md).
+**Siguiente**: [`14b-auditoria-cierre-fase1.md`](14b-auditoria-cierre-fase1.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,7 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 14 | [Aceptación y cierre de la fase 1](14-aceptacion-fase1.md) | pendiente |
+| 14b | [Auditoría completa y cierre de la fase 1](14b-auditoria-cierre-fase1.md) | pendiente |
 
 `especificacion.md` **no es un prompt**: es la especificación de partida que leen los
 prompts, cada uno solo en las secciones que necesita.
