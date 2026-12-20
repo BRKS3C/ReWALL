@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `feat/fase1-aceptacion`
-- **Commit probado**: `c92ce02`
+- **Commit probado**: `ffe76a3`
 - **Qué cambia**: aceptación de la fase 1 (prompt 14). Tests de administrador de CA4 y CA5, y
   un arreglo: el proveedor de Windows de *edge traversal*, que cambia de GUID en cada
   arranque, ya no sale como de otro programa.
