@@ -187,7 +187,11 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     solo lectura; el motor, los handles de enumeración, la transacción y la memoria de WFP se
     liberan con `Drop`. Enforced: `crates/rewall-sys/src/wfp/mod.rs` `Engine::open`,
     `Engine::snapshot`, `EnumHandle`, `ReadTransaction`, `FwpMemory`. (assumed; prompt 11,
-    pendiente de que lo revise el usuario)
+    pendiente de que lo revise el usuario) La única excepción es `wfp::test_support` (feature
+    `test-support`, que solo activa `admin-tests` de `rewall-tests` y no se publica): una sesión
+    dinámica con el proveedor y la subcapa de los tests y un único bloqueo fijo de TCP a
+    `192.0.2.1:9`. Enforced: `crates/rewall-sys/src/wfp/test_support.rs` `TestBlockSession`.
+    (assumed; prompt 12, pendiente de que lo revise el usuario)
   - I29 Lo que se copia de WFP (objetos, condiciones, textos y blobs) se cobra de un presupuesto
     de `MAX_SNAPSHOT_BYTES` (256 MiB) por lectura antes de copiarlo; si se agota, la lectura
     falla con `WfpError::TooLarge`. Enforced: `crates/rewall-sys/src/wfp/convert.rs` `Budget`,
@@ -197,10 +201,23 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     (`RtlValidRelativeSecurityDescriptor`) antes de convertirlo a SDDL. Enforced:
     `crates/rewall-sys/src/wfp/convert.rs` `security_descriptor_text`. (assumed; prompt 11,
     pendiente de que lo revise el usuario)
+  - I31 La suscripción a los eventos de red (`FwpmNetEventSubscribe4`) recibe en un hilo de WFP
+    datos que controlan P1 y P3 (el `appId`, los SID y las direcciones). Su *callback* nunca
+    espera ni deja salir un pánico por la frontera de FFI; cada evento copia como mucho
+    `MAX_EVENT_BYTES` (256 KiB) y la cola está acotada en eventos (`DEFAULT_CHANNEL_CAPACITY`)
+    y en bytes (`MAX_QUEUED_BYTES`, 16 MiB); lo que no cabe se cuenta como perdido. El
+    contexto vive hasta que `FwpmNetEventUnsubscribe0` vuelve con éxito. Enforced:
+    `crates/rewall-sys/src/wfp/events.rs` `on_net_event`, `deliver`, `Context::reserve`,
+    `NetEventSubscription`. (assumed; prompt 12, pendiente de que lo revise el usuario)
+  - I32 De la cabecera de un evento solo se leen los campos que marcan sus flags, y una
+    dirección exige también `IP_VERSION_SET` y una versión v4 o v6. Enforced:
+    `crates/rewall-sys/src/wfp/convert.rs` `net_event`. (assumed; prompt 12, pendiente de que
+    lo revise el usuario)
 - sinks: toda apertura de un archivo (`CreateFileW`, `NtCreateFile`), la lectura de su versión
   y su firma (`ReadFile`, `WinVerifyTrust`), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`;
-  la API de WFP, solo para leer (`Fwpm…Enum0`, `FwpmFilterGetById0`), y la conversión de SID y
-  descriptores a texto. Los nombres que da la API pueden traer caracteres de control (ESC) que
+  la API de WFP, solo para leer (`Fwpm…Enum0`, `FwpmFilterGetById0`, `FwpmEngineGetOption0`,
+  `FwpmNetEventEnum5` y `FwpmNetEventSubscribe4`), y la conversión de SID y descriptores a
+  texto. Los nombres que da la API pueden traer caracteres de control (ESC) que
   una copia XML de netsh no trae: hay que limpiarlos antes de mostrarlos (pendiente del
   prompt 13; `render.rs` los interpola tal cual). (assumed; prompt 11)
 
@@ -226,6 +243,13 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I17 Las consultas por proveedor tienen límite: `MAX_OWN_PROGRAMS` programas y
     `MAX_UNINSTALL_MATCHES` entradas citadas. Enforced: `crates/rewall-diag/src/owner.rs`
     `own_programs`, `check_uninstall`.
+  - I33 La tabla de descartes agrupados tiene un tope (`MAX_GROUPS`) y la alimenta el tráfico
+    de red, también el de otros equipos: el ruido se agrupa sin destino (un escaneo de puertos
+    es un solo grupo) y, con la tabla llena, sale el grupo visto hace más tiempo, primero el
+    ruido; el ruido nunca echa a un grupo que importa. Ante la duda, un descarte con programa
+    importa. Enforced: `crates/rewall-diag/src/noise.rs` `classify_event`, `DropKey::of`,
+    `DropGroups::add_classified`, `DropGroups::victim`. (assumed; prompt 12, pendiente de que
+    lo revise el usuario)
 - sinks: las acciones que se ofrecen al usuario (borrar lo ajeno, permiso duro) y el texto del
   diagnóstico (`render.rs`).
 

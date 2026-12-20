@@ -278,7 +278,17 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
 - `filterId` es un identificador de ejecución (LUID), no la clave GUID del filtro: se resuelve
   en el momento ⚠️, porque BFE vuelve a crear los persistentes al arrancar. Si el filtro ya no
   existe (por ejemplo, era de una sesión dinámica ya cerrada), `FwpmFilterGetById0` devuelve
-  `FWP_E_FILTER_NOT_FOUND` (`0x80320003`).
+  `FWP_E_FILTER_NOT_FOUND` (`0x80320003`). El registro guarda el descarte aunque el filtro ya
+  no exista: tras cerrar la sesión de los tests seguía ahí (prompt 12).
+- **Cuánto tarda un evento** (prompt 12, tres medidas en este PC): por la suscripción llega
+  **en algo más de 1 s** (1,015, 1,008 y 1,014 s desde que `connect` falla): WFP los entrega
+  por lotes de un segundo. En el registro ya está unos 6 ms después, igual campo a campo. Un
+  aviso de ReWALL no puede ser más rápido que eso.
+- **Lo que trae un descarte real** (prompt 12, `ALE_AUTH_CONNECT_V4`, un `.exe` de escritorio):
+  todas las flags de dirección, puerto, protocolo, `appId`, `userId` y `IP_VERSION_SET`; una
+  dirección solo vale con `IP_VERSION_SET` (lo dice la documentación de
+  `FWPM_NET_EVENT_HEADER3`). `packageSid` viene marcado y es `S-1-0-0` (el SID nulo) en un
+  programa que no es de la Store. `msFwpDirection` es `0x3901` (salida) y los perfiles, 1.
 
 ### Rutas NT a rutas normales
 - WFP identifica al programa por su ruta NT **en minúsculas**:
@@ -648,8 +658,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     netsh) **antes** de copiarlo; si se agota, `WfpError::TooLarge`. Los datos los escriben
     otros productos (P3) y no pueden inflar sin tope la memoria.
 - **Ojo**:
-  - `Engine` no es `Send` (lleva un `HANDLE`): para la suscripción del prompt 12, cada hilo
-    abre su motor o se envuelve con cuidado.
+  - `Engine` no es `Send` (lleva un `HANDLE`). La suscripción (prompt 12) se queda con su
+    propio motor; su *callback* no lo usa (ver "Eventos de red en vivo").
   - Los nombres que da la API pueden llevar caracteres de control (ESC), que un XML de netsh
     no puede traer: hay que limpiarlos antes de imprimirlos (prompt 13).
   - netsh y la API coinciden en todo (claves, `filterId`, nombres, pesos, flags, acción,
@@ -660,6 +670,52 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   622 filtros con sus condiciones en 46 ms de mediana (45,6-49,3 ms). El prototipo tardaba
   47 ms sin capas ni condiciones.
 - **Comprobado**: 2026-12-20 (prompt 11), con los tests de administrador de `tests/admin/`.
+
+### Eventos de red en vivo (`rewall_sys::wfp`) y descartes de prueba
+- **Cuándo**: para saber si WFP recoge eventos (R09), leer su registro o recibir los descartes
+  al momento, y para provocar un descarte en un test de administrador. Exige administrador.
+- **Cómo**:
+  - `Engine::open()?.event_collection_status()` → `EventCollectionStatus` (`is_collecting()`,
+    `keyword_names()`); solo lee. `engine.net_events()` → `Vec<NetEvent>`; con la recogida
+    apagada falla con `WfpError::is_net_events_disabled()`.
+  - `wfp::subscribe()?` (o `engine.subscribe(capacidad)`) → `NetEventSubscription`. Los
+    eventos se sacan con `recv_timeout(duración)` o `try_recv()` (el receptor es privado:
+    así se devuelven sus bytes a la cola); `lost()` cuenta los que no cupieron. Soltarla
+    cancela la suscripción.
+  - Clasificar y agrupar: `rewall_diag::classify_event(&evento, &foto)` → `Relevant` o
+    `Noise(motivo)`; `group_events(eventos, &foto)` o `DropGroups::add` para los repetidos
+    (`relevant()`, `noise()`, `dropped()`). La foto hace falta para saber la capa del
+    `layerId` y el filtro.
+  - Descarte de prueba: `rewall_sys::wfp::test_support::TestBlockSession::open()?` (feature
+    `test-support`, que activa `admin-tests` de `rewall-tests`) crea, en una sesión dinámica,
+    el proveedor y la subcapa de los tests (peso `0xFFFE`) y un bloqueo duro de TCP a
+    `192.0.2.1:9` en `ALE_AUTH_CONNECT_V4`; `filter_id()` da su `filterId`. Conectar ahí da
+    `WSAEACCES` (10013) al momento. Soltarla lo borra todo. Ejemplo:
+    `tests/admin/eventos_de_red.rs`.
+- **Cómo está hecho** (`crates/rewall-sys/src/wfp/events.rs`):
+  - El *callback* recibe como contexto un `Box<Context>` (canal `sync_channel` y contadores
+    atómicos, sin cerrojos), convierte el evento con un presupuesto de `MAX_EVENT_BYTES`
+    (256 KiB) y lo manda con `try_send`: nunca espera. `catch_unwind` evita que un pánico
+    cruce la frontera de FFI (abortaría el proceso). La cola tiene tope de eventos (4096) y
+    de bytes (`MAX_QUEUED_BYTES`, 16 MiB; revisión de seguridad del prompt 12).
+  - `Drop` llama a `FwpmNetEventUnsubscribe0` y solo si devuelve éxito libera el contexto: la
+    documentación dice que **espera a que acabe el *callback* en curso** y que después no hay
+    más llamadas (por eso no se tiene ningún cerrojo al cancelar). Si falla, el contexto se
+    deja sin liberar a propósito.
+  - `TestBlockSession` abre el motor con un `FWPM_SESSION0` con `FWPM_SESSION_FLAG_DYNAMIC`
+    (`Engine::open_with`, privado) y añade proveedor, subcapa y filtro sin flags de
+    persistencia; la clave del filtro va a cero y la genera BFE. No admite parámetros.
+- **Ojo**:
+  - En un test, vaciar antes el canal (`while sub.try_recv().is_ok() {}`) y esperar el
+    descarte con margen (el test usa 30 s; llega en ~1 s), filtrando por `filterId`: llegan
+    también los descartes de entrada del Firewall de Windows.
+  - Una *feature* puede activar la de una dependencia de desarrollo:
+    `admin-tests = ["rewall-sys/test-support"]` en `tests/Cargo.toml` funciona con Cargo 1.100.
+  - En este PC el registro es casi todo *port scan* del Firewall de Windows (124 de 126
+    eventos); agrupado sin destino queda en 2 grupos.
+  - `AtomicUsize::fetch_update` está obsoleto en Rust 1.100: se llama `try_update`.
+- **Comprobado**: 2026-12-20 (prompt 12), con los tests de administrador de
+  `tests/admin/eventos_de_red.rs`: tres ejecuciones, sin restos.
 
 ## Claude: herramientas para trabajar mejor
 
