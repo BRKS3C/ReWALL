@@ -593,6 +593,18 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - `build-packet.cjs` lee `THREAT-MODEL.md` de la **base** del cambio (la merge-base con
     `main`): una rama creada antes de que existiera no lo usa hasta que se fusiona `main` en
     ella. Un cambio del modelo no cuenta en su propia revisión.
+- **Modelo de amenazas**: `THREAT-MODEL.md`, en la raíz desde el 2026-12-20 (borrador del
+  prompt 10a; lo que lleva `(assumed)` está pendiente de que lo revise el usuario, ver
+  `PROGRESS.md`). Dice los principales (P1–P5), las superficies (S1–S5, con sus `paths:`), los
+  invariantes con su archivo y símbolo, lo que interesa encontrar (`Wanted`) y la prueba que
+  hace falta (`Validation`). Los identificadores no se renumeran: lo que se quita se marca
+  `(retired)`.
+  - **Para que llegue a una rama**: `git merge main` en ella. La línea de `build-packet.cjs`
+    dice entonces que hay modelo de amenazas.
+  - **Al cambiarlo**: comprobar que cada `paths:` encaja con archivos con
+    `node "$S/unit-review/plan-units.cjs" --repo . --out "$LOCALAPPDATA/security-audit/ReWALL/$(date +%F)-plan"`
+    (no lanza agentes): `threat_model.unmatched_paths` de su `plan.json` debe salir vacío. Si
+    una revisión devuelve `threat_model_updates`, se aplican y el usuario las revisa.
   - `OUT` siempre fuera del repositorio: con `--head WORKTREE`, un archivo nuevo dentro sería
     parte del cambio, y los informes pueden describir fallos sin arreglar.
   - Envía datos fuera en dos casos: `scan-deps.cjs --advisories` (nombres y versiones de los

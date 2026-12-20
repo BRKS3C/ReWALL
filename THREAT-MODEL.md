@@ -1,0 +1,230 @@
+# Threat model: ReWALL
+<!-- threat-model-format: 1 -->
+
+Borrador del 2026-12-20 (prompt 10a). Lo que lleva `(assumed)` no lo ha confirmado aún el
+usuario; lo que queda por revisar está en `PROGRESS.md`. Los cambios de este archivo los revisa
+el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
+
+## System
+ReWALL es un cortafuegos de aplicaciones para Windows 10 22H2 y 11, en Rust, sobre la Windows
+Filtering Platform (WFP). Explica por qué un programa no tiene red aunque lo bloquee otro
+producto y ofrece el arreglo. Se publicará como `.exe` para cualquier PC y usuario (R41 en
+`PLANS.md`). Hoy está en la fase 1, de solo lectura: la CLI `rewall` (en una consola de
+administrador, o sin ella con `--state <copia de netsh>`), el lector de `netsh wfp show state`,
+el motor de diagnóstico (Rust puro) y `rewall-sys`, el único crate con `unsafe`, que consulta
+Windows: rutas, archivos, servicios, registro e identidad del programa (versión y firma).
+
+Piezas previstas, todavía sin código (no son superficies): el servicio de Windows como
+LocalSystem (fase 2), que leerá y escribirá WFP y se suscribirá a los descartes; el named pipe
+`\\.\pipe\ReWALL` con ACL, `PIPE_REJECT_REMOTE_CLIENTS` y verificación del proceso cliente; la
+bandeja y la ventana por usuario; las reglas propias (fase 3), y borrar o desactivar filtros
+ajenos con confirmación y copia previa (fase 4, D11).
+
+No se publica: `tests/` (crate `rewall-tests`, fixtures y golden), `scripts/`, `prompts/`,
+`crates/*/examples/` y la rama `proto/wfp-read`. `scripts/claude-admin/` no es parte de ReWALL:
+es la copia del ejecutor de trabajos de administrador del PC de desarrollo (tarea programada
+`\Claude\AdminRunner`, elevada y sin UAC). Por diseño, cualquier programa del usuario puede
+dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-admin/README.md`,
+"Riesgo").
+
+## Principals
+- P1 Otra cuenta local sin administrador. Controls: archivos, carpetas y enlaces (junctions;
+  enlaces simbólicos con el Modo de desarrollador) donde los usuarios pueden escribir
+  (`C:\ProgramData`, unidades extraíbles, sus carpetas); las rutas y nombres de sus programas,
+  que llegan como `appId` a WFP y a los eventos; el contenido de sus `.exe` (recursos de versión,
+  firma). Trusted for: nada.
+- P2 Programas que se ejecutan con la cuenta del usuario (malware; D11 en `PLANS.md`).
+  Controls: todo lo de P1, más el perfil y el `HKCU` del usuario, las copias de `show state` que
+  se pasen con `--state`, los trabajos de `%LOCALAPPDATA%\ClaudeAdmin` y, en la fase 2, la
+  ventana de ReWALL. Trusted for: nada; nunca para conseguir que ReWALL permita tráfico.
+- P3 Quien escribe filtros, proveedores, subcapas y eventos de WFP: otros cortafuegos, VPN,
+  antivirus, el Firewall de Windows y los restos de productos desinstalados. Controls: nombres,
+  descripciones, claves, pesos, flags, `serviceName`, condiciones (rutas `ALE_APP_ID`, también
+  `\device\mup\…`) y los campos de los eventos; llegan por la API de WFP o en el XML de
+  `netsh wfp show state`. Crear objetos persistentes exige administrador, pero sus datos no son
+  de ReWALL y se tratan como no confiables. Trusted for: nada; sus objetos no se tocan sin
+  confirmación del usuario y copia previa.
+- P4 El usuario de la interfaz (fase 2, aún sin código): la sesión interactiva activa. Controls:
+  las órdenes de la ventana y de los avisos. Trusted for: permitir tráfico a un programa y
+  confirmar cambios sobre filtros ajenos, siempre con copia previa (D11).
+- P5 El administrador. Controls: todo el equipo; en la fase 1 ejecuta la CLI; en el PC de
+  desarrollo instala y lanza el ejecutor de administrador. Trusted for: todo.
+
+## Assets
+- A1 La conectividad del PC: que ReWALL no lo deje sin red (loopback, DHCP y el DNS del sistema
+  pasan siempre) ni abierto.
+- A2 La decisión de permitir: solo el usuario desbloquea. Un programa que la consiga se salta el
+  cortafuegos.
+- A3 Los objetos de WFP ajenos: borrar o desactivar uno sin permiso rompe una VPN (su *kill
+  switch*), un antivirus o el Firewall de Windows.
+- A4 Las credenciales de la cuenta que ejecuta ReWALL (un administrador en la fase 1; la cuenta
+  del equipo desde la fase 2): abrir una ruta de red las entrega por NTLM a otro servidor
+  (retransmisión).
+- A5 La verdad del diagnóstico: una identidad de programa (nombre, editor, firma) o un "no
+  instalado" falsos llevan al usuario a dar paso a quien no es o a borrar lo que sigue en uso.
+- A6 La salida limpia: el proveedor y la subcapa de ReWALL tienen GUID fijos, y de ellos depende
+  poder borrarlo todo.
+- A7 El administrador sin UAC del PC de desarrollo: quien controle la tarea
+  `\Claude\AdminRunner` o sus archivos ejecuta código elevado.
+- A8 La privacidad: el estado de WFP tiene rutas de usuario, SID y el nombre del equipo, y nada
+  sale del PC.
+
+## Wanted
+- W1 Un programa (P2) o una cuenta sin administrador (P1) consigue que ReWALL lo desbloquee, o
+  que ofrezca un permiso o un borrado a partir de datos que solo él controla. Where: S2, S3.
+  Why: "solo el usuario desbloquea". (assumed)
+- W2 Se borra, se desactiva o se ofrece borrar un filtro ajeno sin confirmación ni copia previa,
+  o el dueño sale "no instalado" sin haberlo comprobado todo. Where: S3. Why: lo ajeno no se toca
+  sin permiso. (assumed)
+- W3 Un dato de netsh o de WFP, o el `appId` de un programa, hace que ReWALL abra una ruta de red
+  o siga un enlace hasta ella. Where: S2, S3. Why: retransmisión NTLM con la cuenta de ReWALL
+  (A4). (assumed)
+- W4 La identidad de un programa (nombre, editor, firma, versión) sale de otro archivo que el
+  que dice la ruta, o se falsifica con un ejecutable, un enlace o un cambio de archivo que
+  controla P1 o P2. Where: S2. Why: el usuario decide con ella (A5). (assumed)
+- W5 Un dato malformado o enorme de netsh, de WFP, del registro o de un archivo provoca un
+  pánico, un consumo sin límite (memoria, consultas) o una ruta o un comando construidos con él.
+  Where: S1, S2, S3. Why: el servicio no debe caerse ni colgarse (A1). (assumed)
+- W6 Un error de memoria o de handles en el `unsafe` de `rewall-sys`: tamaños y punteros de la
+  API sin comprobar, búferes sin alinear, handles o memoria sin liberar con `Drop`. Where: S2.
+  Why: es el único código sin las garantías de Rust. (assumed)
+- W7 ReWALL o sus tests dejan restos (filtros que no son dinámicos o que no cuelgan de su
+  proveedor y su subcapa, archivos, carpetas) o dejan el PC sin red. Where: S2, S5. Why: "no
+  dejar sin red, no dejar basura" (A1, A6). (assumed)
+- W8 Una cuenta sin administrador (P1) consigue ejecutar código como administrador o cambiar el
+  ejecutor instalado a través de `install.ps1`, `runner.ps1` o un test de `tests/admin/`. Where:
+  S5. Why: A7. (assumed)
+
+## Not wanted
+(Vacío: el usuario aún no ha dicho qué hallazgos no le interesan.)
+
+## Validation
+- V1 Un hallazgo nombra el principal (P1–P5) que controla la entrada, la entrada concreta (bytes
+  del XML, campo del filtro o del evento, ruta del `appId`, archivo, valor del registro) y el
+  camino en el código hasta la operación dañina: la llamada a la API de Windows, la acción que se
+  ofrece o el pánico. (assumed)
+- V2 Un hallazgo de rutas de red da la ruta exacta, la llamada que la abriría y qué control de
+  unidad local se salta, y si necesita el Modo de desarrollador o un enlace que pueda crear un
+  usuario sin administrador. (assumed)
+- V3 Un pánico o un consumo sin límite cuenta aunque el dato lo escriba un producto con
+  administrador (P3): sus datos no son de ReWALL. Uno que solo provoca el propio administrador
+  (P5) a propósito no cuenta. (assumed)
+- V4 Un hallazgo de `unsafe` muestra el tamaño, el puntero o el handle que no se comprueba y la
+  entrada que lo hace fallar. (assumed)
+- V5 Cómo comprobarlo: un test que reproduzca el fallo va primero (regla de oro, punto 6), y
+  después `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1` (fmt, clippy
+  con `-D warnings` y `cargo test --workspace`). El lector y el motor se prueban con el fixture
+  anonimizado del caso amwall (`tests/fixtures/`) y los golden (`tests/golden/`). Los tests de
+  administrador se lanzan con `C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script
+  tests\admin\<test>.ps1` y usan los GUID de los tests, nunca los de ReWALL.
+
+## Surfaces
+### S1 Lector del XML de `netsh wfp show state` y tipos del modelo
+- paths: `crates/rewall-netsh/src/**`, `crates/rewall-model/src/**`
+- reached by: P3, P2, P5
+- input: los bytes de una copia de `show state` (UTF-8 con o sin BOM, basura tras la raíz): GUID,
+  nombres, descripciones, números, flags, condiciones y sus valores.
+- invariants:
+  - I1 Un archivo de más de `MAX_STATE_BYTES` (256 MiB) no se lee: se mira su tamaño y se lee
+    como mucho un byte más, por si crece. Enforced: `crates/rewall-netsh/src/lib.rs`
+    `read_state_file`, `check_size`.
+  - I2 El XML se analiza sin DTD. Enforced: `crates/rewall-netsh/src/reader.rs` `read_document`
+    (`allow_dtd: false`).
+  - I3 La basura tras la raíz se recorta sobre los bytes, antes de exigir UTF-8. Enforced:
+    `crates/rewall-netsh/src/trim.rs` `document_range`.
+  - I4 Lo que el modelo no conoce se guarda como desconocido (`Key::Unknown`, `Flags::unknown`,
+    `ConditionValue::Unknown`) y nunca hace fallar la lectura. Enforced:
+    `crates/rewall-netsh/src/value.rs` `read_value`, `crates/rewall-netsh/src/reader.rs`
+    `read_flags`.
+  - I5 Los textos de fuera se recortan en los mensajes de error. Enforced:
+    `crates/rewall-netsh/src/error.rs` `shorten`.
+- sinks: la memoria del árbol de `roxmltree` y el `WfpSnapshot` que consume el motor (S3).
+
+### S2 Consultas al sistema: `rewall-sys` y `LiveProbe`
+- paths: `crates/rewall-sys/src/**`
+- reached by: P3, P1, P2, P5
+- input: rutas NT de filtros y eventos (`\device\harddiskvolumeN\…`, `\device\mup\…`), rutas
+  `X:\…`, nombres de servicio, claves y valores del registro y el contenido de los ejecutables.
+- invariants:
+  - I6 Solo se consultan rutas `X:\…` de una letra de unidad que no es de red, comprobada con
+    `GetDriveTypeW` sin abrir nada; UNC, `\\?\`, `\\.\`, relativas o de red dan `ProbeError` sin
+    consultarse. Enforced: `crates/rewall-sys/src/files.rs` `drive_root`, `file_exists`.
+  - I7 Una ruta `\device\mup\…` se traduce solo como texto, sin consultar nada; una ruta NT de
+    más de 32 767 caracteres no se traduce, y el dispositivo de un volumen solo casa con `\`
+    detrás. Enforced: `crates/rewall-sys/src/paths.rs` `nt_to_dos_path`, `DeviceMap::to_dos`.
+  - I8 Ningún texto con un carácter nulo dentro llega a la API de Windows. Enforced:
+    `crates/rewall-sys/src/lib.rs` `wide`.
+  - I9 Un nombre de servicio se valida (como mucho 256 caracteres, sin `/` ni `\`) antes de
+    consultarlo. Enforced: `crates/rewall-sys/src/services.rs` `service_state`.
+  - I10 El registro se lee solo con `KEY_READ` y con límites: `MAX_SUBKEYS` entradas por vista,
+    valores de `MAX_VALUE_BYTES` y textos de `MAX_TEXT_CHARS`. Enforced:
+    `crates/rewall-sys/src/registry.rs` `uninstall_entries`, `RegKey::subkeys`, `RegKey::string`.
+  - I11 Los handles de Windows se liberan con `Drop`. Enforced:
+    `crates/rewall-sys/src/services.rs` `ScHandle`, `crates/rewall-sys/src/registry.rs` `RegKey`.
+- sinks: toda apertura o consulta de un archivo por su ruta (y, desde el prompt 10, la lectura
+  de su versión y su firma), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`.
+
+### S3 Motor de diagnóstico
+- paths: `crates/rewall-diag/src/**`
+- reached by: P3, P1, P2, P5
+- input: el `WfpSnapshot` completo, el evento de descarte (`appId`, capa, `filterId`) y las
+  respuestas de `SystemProbe`.
+- invariants:
+  - I12 Solo pregunta al sistema a través de `SystemProbe`, sin `unsafe`. Enforced:
+    `crates/rewall-diag/src/lib.rs` `#![forbid(unsafe_code)]`,
+    `crates/rewall-model/src/probe.rs` `SystemProbe`.
+  - I13 Cualquier prueba de que el dueño está gana, y lo que no se pudo comprobar (su servicio,
+    un programa de sus filtros) impide el "no instalado"; la pista de la tabla de proveedores
+    conocidos no basta sola. Enforced: `crates/rewall-diag/src/owner.rs` `decide`.
+  - I14 Borrar (`DeleteProviderObjects`, `DeleteFilter`) solo se ofrece en el caso D: dueño "no
+    instalado" o "probablemente no instalado", que no sea ReWALL ni el Firewall de Windows.
+    Enforced: `crates/rewall-diag/src/explain.rs` `decide_case`, `actions`.
+  - I15 Un permiso duro (`HardPermit`) solo se ofrece si la subcapa de ReWALL ganaría el
+    arbitraje y hay un `appId`. Enforced: `crates/rewall-diag/src/explain.rs` `actions`.
+  - I16 El motor no ejecuta acciones: las describe y cada una dice en qué fase podrá hacerla
+    ReWALL. Enforced: `crates/rewall-diag/src/diagnosis.rs` `Action::phase`.
+  - I17 Las consultas por proveedor tienen límite: `MAX_OWN_PROGRAMS` programas y
+    `MAX_UNINSTALL_MATCHES` entradas citadas. Enforced: `crates/rewall-diag/src/owner.rs`
+    `own_programs`, `check_uninstall`.
+- sinks: las acciones que se ofrecen al usuario (borrar lo ajeno, permiso duro) y el texto del
+  diagnóstico (`render.rs`).
+
+### S4 CLI `rewall`
+- paths: `crates/rewall-cli/src/**`
+- reached by: P5 (consola de administrador); con `--state`, cualquier usuario (prompt 13)
+- input: los argumentos de la línea de órdenes (hoy solo imprime la versión).
+- invariants:
+  - I18 Sin `unsafe`. Enforced: `crates/rewall-cli/src/main.rs` `#![forbid(unsafe_code)]`.
+- sinks: (prompt 13) el archivo de `--state` (S1) y las consultas en vivo (S2).
+
+### S5 Ejecutor de administrador y tests de administrador (no se publican)
+- paths: `scripts/claude-admin/**`, `tests/admin/**`
+- reached by: P1, P2, P5
+- input: `%LOCALAPPDATA%\ClaudeAdmin\request.txt` (id y ruta del script), el script,
+  `allowed-roots.txt` y lo que haya en `C:\ProgramData\ClaudeAdmin` antes de instalar.
+- invariants:
+  - I19 El id de un trabajo solo admite `[A-Za-z0-9_-]{1,64}` antes de usarse en una ruta.
+    Enforced: `scripts/claude-admin/runner.ps1` (comprobación de `$id`).
+  - I20 Solo se ejecuta un `.ps1` que no es un enlace y cuya ruta completa está dentro de una
+    carpeta de `allowed-roots.txt`. Enforced: `scripts/claude-admin/runner.ps1` (`$isFile`,
+    `$inRoot`).
+  - I21 La instalación se niega si la carpeta ya existe o es un enlace, la deja sin herencia
+    (dueño Administradores; control total solo SYSTEM y Administradores; Usuarios sin escritura)
+    y lo comprueba al final. Enforced: `scripts/claude-admin/install.ps1` (`Test-Path` del
+    paso 1, `Get-AclProblems`).
+  - I22 Los tests de administrador nunca tocan `C:\ProgramData\ClaudeAdmin` ni la tarea real:
+    instalan en una carpeta de `%TEMP%` (`-InstallDir`, `-NoTask`) y borran lo que crean.
+    Enforced: `tests/admin/claude-admin-install.ps1` `Invoke-Install`.
+- sinks: `powershell.exe -File` elevado, `icacls` y la escritura en `C:\ProgramData`.
+
+## Global invariants
+- G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:
+  `#![forbid(unsafe_code)]` en `crates/rewall-model/src/lib.rs`, `crates/rewall-netsh/src/lib.rs`,
+  `crates/rewall-diag/src/lib.rs` y `crates/rewall-cli/src/main.rs`.
+- G2 `SystemProbe` nunca toca la red, y "no se pudo comprobar" (`ProbeError`) no es lo mismo que
+  "no existe". Enforced: `crates/rewall-model/src/probe.rs` `SystemProbe`, `ProbeError`;
+  `crates/rewall-sys/src/files.rs` `file_exists`.
+- G3 Los objetos de ReWALL y los de los tests tienen proveedor y subcapa con GUID fijos y
+  distintos, y el diagnóstico los reconoce como propios. Enforced:
+  `crates/rewall-model/src/identity.rs` `REWALL_PROVIDER`, `REWALL_SUBLAYER`, `TEST_PROVIDER`,
+  `TEST_SUBLAYER`; `crates/rewall-diag/src/known.rs` (tabla de proveedores conocidos).

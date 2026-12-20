@@ -31,9 +31,40 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
   con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Su
   primera revisión sacó un hallazgo medio en `install.ps1` que se arregla en el prompt 10c.
-- **Siguiente paso**: `prompts/10a-modelo-de-amenazas.md`; después, el 10b y el 10c.
+- **Modelo de amenazas**: `THREAT-MODEL.md` en la raíz (prompt 10a), **borrador sin revisar
+  por el usuario**. Pendiente de su revisión:
+  - Los `Wanted` W1–W8 y la `Validation` V1–V5 llevan `(assumed)`: confirmar, corregir o
+    quitar, y quitar los `(assumed)` que confirme.
+  - `Not wanted` está vacío: qué hallazgos no le interesan, con el motivo. Candidato: el
+    riesgo ya documentado de que un programa del usuario use el ejecutor de administrador
+    (`scripts/claude-admin/README.md`, "Riesgo").
+  - Controles que faltan (no tienen invariante): ningún lint impide `unwrap()` o `expect()`
+    fuera de los tests (la regla "sin pánicos" es solo una convención; se podrían activar
+    `clippy::unwrap_used` y `expect_used`); en `main`, `files.rs` `file_exists` consulta por
+    ruta con `GetFileAttributesW` y sigue enlaces (lo trata el prompt 10b); el servicio, el
+    named pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no
+    tienen código.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`; después, el 10c.
 
 ## Historial
+
+### 2026-12-20 — Prompt 10a: borrador del modelo de amenazas
+
+- **Hecho**:
+  - `THREAT-MODEL.md` en la raíz (230 líneas, formato 1 de la skill `security-audit`), en una
+    pasada de solo lectura: principales P1–P5 (otra cuenta sin administrador, programas con la
+    cuenta del usuario, quien escribe objetos y eventos de WFP, el usuario de la interfaz y el
+    administrador), activos A1–A8, `Wanted` W1–W8, `Validation` V1–V5, superficies S1–S5
+    (lector de netsh y modelo, `rewall-sys`, motor de diagnóstico, CLI, ejecutor y tests de
+    administrador) con 22 invariantes y 3 globales, cada uno con su archivo y símbolo. El
+    servicio, el named pipe y la interfaz van en "System" como piezas previstas.
+  - `CLAUDE.md` ("Estructura del repositorio") y `SKILLS.md` (receta de la skill: que existe,
+    cómo llega a una rama y cómo se comprueban sus `paths:`).
+  - **Sin revisión del usuario**: estaba durmiendo y pidió no preguntar. Lo que falta por
+    revisar está en "Estado actual".
+- **Tests**: solo documentación. `plan-units.cjs`: 10 unidades, 60 archivos, 5 superficies y
+  `unmatched_paths` vacío.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
 
 ### 2026-12-20 — Skill `security-audit` para toda la seguridad (sin prompt)
 

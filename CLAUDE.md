@@ -315,6 +315,7 @@ instalada en `~\.claude\skills\security-audit` y sustituye a `/security-review` 
 ```
 ReWALL/
 ├── CLAUDE.md  MEMORY.md  PROGRESS.md  PLANS.md  SKILLS.md
+├── THREAT-MODEL.md        Modelo de amenazas que lee la skill security-audit en cada revisión
 ├── .gitignore  .gitattributes  .graphifyignore
 ├── Cargo.toml  Cargo.lock Workspace de Cargo (edición 2024); Cargo.lock sí se sube
 ├── crates/                Un crate por pieza (ver PLANS.md, "Arquitectura" → "Piezas")
