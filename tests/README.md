@@ -67,7 +67,9 @@ podrían interferir entre sí.
 
 Claude Code no se ejecuta elevado y el usuario no quiere aceptar avisos de UAC. Claude los
 lanza con la tarea de administrador (`SKILLS.md`, "Ejecutar como administrador sin aviso de
-UAC") mediante `tests/admin/run-admin-tests.ps1` (solo ASCII). Ese script ejecuta
+UAC") mediante `tests/admin/run-admin-tests.ps1` (solo ASCII). Ese script compila antes
+`rewall.exe` (`cargo build -p rewall-cli`: el test de `rewall why --watch` lo lanza como
+proceso aparte), ejecuta
 `cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture` con la
 salida en `target\admin-tests.log` y después hace la comprobación de restos (ver "Los tests
 que crean filtros usan sesiones WFP dinámicas"), cuyo resultado añade al final del log
@@ -78,6 +80,7 @@ Se compila antes como usuario normal, se lanza desde una consola normal y despu�
 log:
 
 ```powershell
+cargo build -p rewall-cli
 cargo test -p rewall-tests --features admin-tests --no-run
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 Get-Content target\admin-tests.log -Tail 40

@@ -6,14 +6,13 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 12. `feat/wfp-events` **fusionada en `main`** y borrada:
-  `rewall_sys::wfp` lee el estado de la recogida de eventos (R09, sin cambiar nada), el
-  registro de WFP y se suscribe a los descartes en tiempo real (llegan en ~1 s);
-  `rewall_diag::classify_event` y `DropGroups` separan el ruido de lo que importa y agrupan
-  los repetidos (R08). Los tests de administrador provocan un descarte real con una sesión
-  WFP dinámica (`wfp::test_support`). Informe: `tests/reports/2026-12-20-feat-wfp-events.md`.
-  `scripts/check.ps1` en verde en `main`, con 331 tests, y los 8 de administrador en verde,
-  sin restos.
+- **Último hito**: prompt 13. `feat/cli` **fusionada en `main`** y borrada: el binario
+  `rewall` con `why <programa>` (y `--to`, `--tcp|--udp`, `--details`, `--json`),
+  `why --last`, `why --watch` (Ctrl+C cancela la suscripción), `status` (proveedores y
+  subcapas por peso, huérfanos destacados, empates y recogida de eventos, R09 y R10) y
+  `--state` (R07). Informe: `tests/reports/2026-12-20-feat-cli.md`. `scripts/check.ps1` en
+  verde con 371 tests y los 12 de administrador en verde, sin restos. Binario `release`:
+  1 318 KiB.
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
   W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
   administrador. **Pendiente de que lo revise**: I21 (`(assumed)`), que ahora dice que lo hace
@@ -25,6 +24,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   suscripción nunca espera ni deja salir un pánico, y la cola tiene tope de eventos y de
   bytes), I32 (solo los campos que marcan las flags del evento) e I33 (la tabla de descartes
   agrupados: el ruido sin destino y, llena, sale lo visto hace más tiempo, primero el ruido).
+  Y, del prompt 13 (`(assumed)`): S4 con sus entradas, I34 (textos de fuera limpios antes de
+  imprimirlos: resuelve la nota de S2), I35 (rutas solo locales al buscar un programa), I36
+  (tope de 32 candidatos y aviso si se eligió por las reglas o los descartes), I37 (caché en
+  `--watch` y `--last`), I38 (caché y tope de 256 dueños en `status`), los añadidos de S2
+  (App Paths, Ctrl+C) y G1.
   Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
@@ -47,10 +51,48 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   hallazgo medio de su primera revisión (`install.ps1`) está arreglado (prompt 10c), el bajo
   del prompt 11 (copia sin límite de lo que da WFP), también, y los dos bajos del prompt 12
   (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
-  también.
-- **Siguiente paso**: `prompts/13-cli-rewall.md`.
+  también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
+  `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
+- **Pendiente** (prompt 13): en este PC, `rewall status` en vivo saca el proveedor
+  `{0170acd2-82c8-4e2d-8fa0-0f14dd2fc348}` «Microsoft Corporation» (sin servicio, 1 filtro)
+  como de otro fabricante: falta en la tabla de proveedores conocidos (`SKILLS.md`, "Tabla de
+  proveedores conocidos: añadir una entrada"), después de averiguar qué es.
+- **Siguiente paso**: `prompts/14-aceptacion-fase1.md`.
 
 ## Historial
+
+### 2026-12-20 — Prompt 13: CLI `rewall` (`why` y `status`)
+
+- **Hecho**:
+  - Rama `feat/cli`. `rewall-cli`: la lógica en la biblioteca (`run(args, salida, errores,
+    sistema)`, *trait* `System` y `LiveSystem`) y `main.rs` mínimo. Analizador de argumentos a
+    mano (medido: a mano 129 KiB, `lexopt` 147 KiB, `clap` 578 KiB), ayuda en español con los
+    códigos de salida (0 hecho, 1 error de lectura, 2 uso, 3 administrador, 4 no encontrado,
+    5 ambiguo). Decisiones en `PLANS.md`.
+  - Buscar el programa: ruta NT o normal; un nombre, en el `PATH` y en App Paths (nuevo
+    `LiveProbe::app_paths`) y, si no, en las reglas de WFP y los descartes recientes; varios,
+    se listan y se pide la ruta. En una copia, si sus reglas tienen el programa en otro
+    volumen, se usa su ruta.
+  - `why --last` y `--watch`: sin ruido (agrupado y aparte con `--details`); `--watch` explica
+    cada grupo nuevo, resume los repetidos en 2, 4, 8… veces y Ctrl+C (nuevo
+    `rewall_sys::console::CtrlC`) cancela la suscripción.
+  - `rewall-diag`: `status_report` y `render_status_text`, la sección "Detalles"
+    (`render_text_with`), `CachedProbe` y `display_text` / `json_for_terminal`, que limpian
+    controles (ESC) y cambios de dirección antes de imprimir (pendiente del prompt 11).
+    `owner.rs` valora también proveedores y subcapas sueltos.
+  - Consola: la biblioteca estándar ya escribe en UTF-16 en una consola; comprobado en
+    PowerShell 5.1 (página 850) y en Windows Terminal leyendo el búfer. Al redirigir, UTF-8; en
+    PowerShell 5.1 hace falta `[Console]::OutputEncoding = UTF8` (lo dice la ayuda).
+  - Tests: 18 de integración con `--state` y el fixture (golden `tests/golden/cli/`), 4 de
+    administrador (también `--watch` real: descarte provocado y Ctrl+Break, sale con 0) y
+    unitarios. Prueba a mano con el `java.exe` real de este PC y en vivo como administrador.
+  - Revisión de seguridad (`security-audit`, *diff review*): cuatro hallazgos bajos, arreglados
+    con su test; la segunda revisión sale limpia. Dependencias: 0 avisos. `THREAT-MODEL.md`
+    actualizado con `(assumed)`.
+  - Recetas en `SKILLS.md`: CLI `rewall`, test de administrador con Ctrl+Break, acentos en la
+    consola y un índice 2D de PowerShell.
+- **Tests**: `scripts/check.ps1` en verde (371); 12 de administrador en verde, sin restos.
+- **Siguiente**: `prompts/14-aceptacion-fase1.md`.
 
 ### 2026-12-20 — Prompt 12: eventos de red (registro, suscripción y recogida)
 

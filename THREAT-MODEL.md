@@ -218,8 +218,12 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   la API de WFP, solo para leer (`Fwpm…Enum0`, `FwpmFilterGetById0`, `FwpmEngineGetOption0`,
   `FwpmNetEventEnum5` y `FwpmNetEventSubscribe4`), y la conversión de SID y descriptores a
   texto. Los nombres que da la API pueden traer caracteres de control (ESC) que
-  una copia XML de netsh no trae: hay que limpiarlos antes de mostrarlos (pendiente del
-  prompt 13; `render.rs` los interpola tal cual). (assumed; prompt 11)
+  una copia XML de netsh no trae: se limpian antes de mostrarlos (I34, prompt 13). (assumed;
+  prompt 11)
+- additions (prompt 13): `registry::app_paths` lee `App Paths\<ejecutable>` con un nombre de
+  archivo simple validado, `KEY_QUERY_VALUE` y los límites de `RegKey` (I10); `console::CtrlC`
+  instala un manejador estático que solo enciende un atómico; `send_ctrl_break` solo existe con
+  `test-support`. (assumed; prompt 13, pendiente de que lo revise el usuario)
 
 ### S3 Motor de diagnóstico
 - paths: `crates/rewall-diag/src/**`
@@ -250,16 +254,45 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     importa. Enforced: `crates/rewall-diag/src/noise.rs` `classify_event`, `DropKey::of`,
     `DropGroups::add_classified`, `DropGroups::victim`. (assumed; prompt 12, pendiente de que
     lo revise el usuario)
-- sinks: las acciones que se ofrecen al usuario (borrar lo ajeno, permiso duro) y el texto del
-  diagnóstico (`render.rs`).
+  - I38 `rewall status` lee las respuestas del sistema con `CachedProbe` (como mucho
+    `MAX_ENTRIES` por mapa) y comprueba como mucho `MAX_CHECKED_OWNERS` (256) dueños, los de
+    más filtros primero; los demás usan una sonda que no consulta nada y nunca salen "no
+    instalado". Enforced: `crates/rewall-diag/src/cache.rs` `CachedProbe`, `Unchecked`;
+    `crates/rewall-diag/src/status.rs` `status_report`. (assumed; prompt 13, pendiente de que lo
+    revise el usuario)
+- sinks: las acciones que se ofrecen al usuario (borrar lo ajeno, permiso duro), el texto del
+  diagnóstico (`render.rs`) y el informe de `rewall status` (`status.rs`).
 
 ### S4 CLI `rewall`
 - paths: `crates/rewall-cli/src/**`
 - reached by: P5 (consola de administrador); con `--state`, cualquier usuario (prompt 13)
-- input: los argumentos de la línea de órdenes (hoy solo imprime la versión).
+- input: los argumentos de la línea de órdenes; la copia de `--state` (P2); el `PATH` y
+  "App Paths" de `HKCU` (P2) y de `HKLM`; los objetos de WFP (P3) y los descartes recientes o en
+  el momento (P1, P3), que sirven también para encontrar el programa por su nombre.
+  (assumed; prompt 13, pendiente de que lo revise el usuario)
 - invariants:
-  - I18 Sin `unsafe`. Enforced: `crates/rewall-cli/src/main.rs` `#![forbid(unsafe_code)]`.
-- sinks: (prompt 13) el archivo de `--state` (S1) y las consultas en vivo (S2).
+  - I18 Sin `unsafe`. Enforced: `crates/rewall-cli/src/main.rs` y
+    `crates/rewall-cli/src/lib.rs` `#![forbid(unsafe_code)]`.
+  - I34 Todo texto de fuera que se escribe en la consola pasa por
+    `rewall_diag::display_text` (controles a espacios, sin cambios de dirección) y todo JSON por
+    `json_for_terminal`. Enforced: `crates/rewall-diag/src/text.rs`; `render.rs` `wrap` y el
+    titular; `status.rs` `cell`, `paragraph`; `crates/rewall-cli/src/lib.rs` `Io::fail`;
+    `crates/rewall-cli/src/why.rs` `paragraph`, `display_text_lines`. (assumed; prompt 13,
+    pendiente de que lo revise el usuario)
+  - I35 Las rutas del `PATH`, de "App Paths", de la copia o de los eventos solo se comprueban
+    con `LiveProbe::file_exists`, `dos_to_nt_path` y `nt_to_dos_path` (solo unidades locales,
+    I6, I24): ninguna ruta de red se abre. Enforced: `crates/rewall-cli/src/resolve.rs`
+    `resolve`, `ProgramFilter::new`. (assumed; prompt 13, pendiente de que lo revise el usuario)
+  - I36 Encontrar un programa por su nombre recoge como mucho `MAX_CANDIDATES` (32) de las
+    reglas y los descartes, y uno elegido solo de ahí (datos de P1 o P3) lleva un aviso para
+    que el usuario compruebe la ruta. Enforced: `crates/rewall-cli/src/resolve.rs` `resolve`;
+    `crates/rewall-cli/src/why.rs` `program`. (assumed; prompt 13, pendiente de que lo revise
+    el usuario)
+  - I37 `why --watch` y `--last` explican con una `CachedProbe` (renovada cada 60 s en
+    `--watch`): un grupo nuevo no vuelve a recorrer el registro. Enforced:
+    `crates/rewall-cli/src/why.rs` `watch`, `last`. (assumed; prompt 13, pendiente de que lo
+    revise el usuario)
+- sinks: el archivo de `--state` (S1), las consultas en vivo (S2) y la consola.
 
 ### S5 Ejecutor de administrador y tests de administrador (no se publican)
 - paths: `scripts/claude-admin/**`, `tests/admin/**`
@@ -286,7 +319,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 ## Global invariants
 - G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:
   `#![forbid(unsafe_code)]` en `crates/rewall-model/src/lib.rs`, `crates/rewall-netsh/src/lib.rs`,
-  `crates/rewall-diag/src/lib.rs` y `crates/rewall-cli/src/main.rs`.
+  `crates/rewall-diag/src/lib.rs`, `crates/rewall-cli/src/lib.rs` y
+  `crates/rewall-cli/src/main.rs`.
 - G2 `SystemProbe` nunca toca la red, y "no se pudo comprobar" (`ProbeError`) no es lo mismo que
   "no existe". Enforced: `crates/rewall-model/src/probe.rs` `SystemProbe`, `ProbeError`;
   `crates/rewall-sys/src/files.rs` `file_exists`.
