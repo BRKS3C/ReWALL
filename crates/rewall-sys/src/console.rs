@@ -57,6 +57,20 @@ impl CtrlC {
     }
 }
 
+/// Envía Ctrl+Break al grupo de procesos `process_group`: un proceso creado con
+/// `CREATE_NEW_PROCESS_GROUP` (su identificador es el del grupo) que comparte la consola con
+/// este. Solo para los tests de administrador, que comprueban que `rewall why --watch` cancela
+/// su suscripción y sale limpio. `false` si Windows no lo acepta.
+#[cfg(feature = "test-support")]
+pub fn send_ctrl_break(process_group: u32) -> bool {
+    // SAFETY: solo recibe dos enteros; con un grupo que no comparte la consola, Windows
+    // devuelve un error y no pasa nada.
+    unsafe {
+        windows::Win32::System::Console::GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process_group)
+    }
+    .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
