@@ -367,3 +367,170 @@ fn una_ruta_de_red_de_wfp_se_traduce_y_su_identidad_no_se_sabe_sin_tocar_la_red(
         assert!(elapsed < Duration::from_secs(1), "{nt}: {elapsed:?}");
     }
 }
+
+// --- Enlaces y nombres de dispositivo (prompt 10b) -----------------------------------------
+//
+// El `appId` de un evento es la ruta del proceso, y la carpeta donde está la puede controlar
+// el usuario. Si ReWALL siguiera un enlace de esa ruta, con el Modo de desarrollador bastaría un
+// enlace simbólico a `\\atacante\recurso` para que se autenticara ante él. Aquí se prueba con
+// *junctions* (`mklink /J`, que no pide privilegios), que llevan a otra carpeta local: lo que se
+// comprueba es que no se siguen. El enlace simbólico a la red, que necesita el Modo de
+// desarrollador o administrador, se prueba en los tests de administrador (prompt 11).
+
+/// Una carpeta temporal con `destino\Programa.EXE` (una copia de `cmd.exe`, para que tenga
+/// identidad), `Enlace` (un *junction* a `destino`) y `COM1.exe` (otra copia). Se borra al
+/// soltarla; `remove_dir_all` borra el *junction*, no lo que hay detrás.
+struct LinkTree {
+    root: PathBuf,
+}
+
+impl LinkTree {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("ReWALL-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let target = root.join("destino");
+        std::fs::create_dir_all(&target).expect("se crea la carpeta temporal");
+        std::fs::copy(CMD, target.join("Programa.EXE")).expect("se copia cmd.exe");
+        let link = root.join("Enlace");
+        let status = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(&target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("se ejecuta mklink");
+        assert!(status.success(), "mklink /J no pide privilegios");
+        // Con `\\?\`, Win32 no interpreta COM1 como el puerto serie al crearlo.
+        let verbatim = format!(r"\\?\{}", root.join("COM1.exe").display());
+        std::fs::copy(CMD, verbatim).expect("se crea COM1.exe");
+        Self { root }
+    }
+
+    /// `destino\Programa.EXE` a través del *junction*.
+    fn through_link(&self) -> PathBuf {
+        self.root.join(r"Enlace\Programa.EXE")
+    }
+
+    /// La ruta NT (como la da WFP) de algo de la carpeta temporal, a partir de la del archivo
+    /// real, que no pasa por ningún enlace.
+    fn nt(&self, relative: &str) -> String {
+        let real = LiveProbe
+            .dos_to_nt_path(&self.root.join(r"destino\Programa.EXE"))
+            .expect("el archivo real tiene ruta NT");
+        let suffix = r"\destino\programa.exe";
+        assert!(real.ends_with(suffix), "{real}");
+        format!(
+            r"{}\{}",
+            &real[..real.len() - suffix.len()],
+            relative.to_lowercase()
+        )
+    }
+}
+
+impl Drop for LinkTree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// El motivo de un `ProbeError` dice que hay un enlace y que no se sigue.
+fn says_link(reason: &str) -> bool {
+    reason.contains("enlace")
+}
+
+#[test]
+fn la_identidad_no_sigue_un_enlace_en_medio_de_la_ruta() {
+    let tree = LinkTree::new("enlace-medio");
+    let err = LiveProbe
+        .program_identity(&tree.through_link())
+        .expect_err("el enlace no se sigue: no se sabe");
+    assert!(says_link(&err.reason), "{err}");
+    // El archivo real sí tiene identidad: lo que falla es el camino.
+    let real = LiveProbe
+        .program_identity(&tree.root.join(r"destino\Programa.EXE"))
+        .expect("se lee la identidad")
+        .expect("existe");
+    assert!(real.version.is_some());
+}
+
+#[test]
+fn la_identidad_no_sigue_un_enlace_al_final_de_la_ruta() {
+    let tree = LinkTree::new("enlace-final");
+    let err = LiveProbe
+        .program_identity(&tree.root.join("Enlace"))
+        .expect_err("el enlace no se sigue: no se sabe");
+    assert!(says_link(&err.reason), "{err}");
+}
+
+#[test]
+fn file_exists_no_sigue_enlaces() {
+    let tree = LinkTree::new("enlace-existe");
+    for path in [tree.through_link(), tree.root.join("Enlace")] {
+        let err = LiveProbe
+            .file_exists(&path)
+            .expect_err("el enlace no se sigue: no se sabe");
+        assert!(says_link(&err.reason), "{}: {err}", path.display());
+    }
+    // Sin enlaces por medio, como siempre.
+    assert_eq!(
+        LiveProbe.file_exists(&tree.root.join(r"destino\Programa.EXE")),
+        Ok(true)
+    );
+    assert_eq!(
+        LiveProbe.file_exists(&tree.root.join(r"destino\no-existe.exe")),
+        Ok(false)
+    );
+}
+
+#[test]
+fn la_ruta_nt_a_traves_de_un_enlace_se_queda_como_la_da_wfp() {
+    let tree = LinkTree::new("enlace-nt");
+    for relative in [r"Enlace\Programa.EXE", "Enlace"] {
+        let nt = tree.nt(relative);
+        let dos = LiveProbe
+            .nt_to_dos_path(&nt)
+            .expect("se leen las unidades")
+            .expect("la carpeta temporal tiene letra de unidad");
+        // Es la misma ruta, pero sin mayúsculas reales: para leerlas habría que abrirla a
+        // través del enlace.
+        let text = dos.to_string_lossy();
+        assert_eq!(
+            text.to_lowercase(),
+            tree.root.join(relative).to_string_lossy().to_lowercase()
+        );
+        assert!(
+            text.ends_with(&relative.to_lowercase()),
+            "{relative}: {text}"
+        );
+    }
+}
+
+#[test]
+fn la_ruta_nt_de_wfp_no_se_calcula_a_traves_de_un_enlace() {
+    let tree = LinkTree::new("enlace-appid");
+    let err = LiveProbe
+        .dos_to_nt_path(&tree.through_link())
+        .expect_err("el enlace no se sigue: no se sabe");
+    assert!(says_link(&err.reason), "{err}");
+}
+
+#[test]
+fn un_programa_llamado_com1_exe_es_el_archivo_y_no_el_puerto_serie() {
+    let tree = LinkTree::new("com1");
+    let path = tree.root.join("COM1.exe");
+    let identity = LiveProbe
+        .program_identity(&path)
+        .expect("se lee la identidad del archivo")
+        .expect("COM1.exe existe");
+    let version = identity.version.expect("es una copia de cmd.exe");
+    assert!(
+        version
+            .version
+            .as_deref()
+            .is_some_and(|v| v.starts_with("10.0.")),
+        "{version:?}"
+    );
+    assert_eq!(LiveProbe.file_exists(&path), Ok(true));
+}
