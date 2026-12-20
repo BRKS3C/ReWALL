@@ -534,9 +534,24 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     `scripts\claude-admin\`, para reinstalarlo en un PC nuevo (receta "Restaurar el proyecto
     en un PC nuevo"). Si se cambia el ejecutor de `C:\ProgramData\ClaudeAdmin`, hay que
     actualizar la copia, con su revisión de seguridad.
+  - `runner.ps1`, `Invoke-Admin.ps1` y `README.md` de la copia son idénticos byte a byte a
+    los instalados. **`install.ps1` no**: el de la copia está corregido (2026-12-20). El
+    instalado reutilizaba la carpeta si ya existía, y en `C:\ProgramData` cualquier cuenta
+    puede crearla antes y darse permisos que `icacls /grant:r` no quita. El instalado ya no
+    se usa para nada; para reinstalar, siempre el de la copia.
+  - El `install.ps1` corregido **se niega si `C:\ProgramData\ClaudeAdmin` ya existe** (o es
+    un enlace): para reinstalar, desinstalar antes (los dos pasos de arriba). Pone los
+    permisos antes de copiar, comprueba con `Get-Acl` que solo hay SYSTEM y Administradores
+    con control total y Usuarios sin escritura, y sale con 1 si algo falla.
+  - Su test, `tests\admin\claude-admin-install.ps1`, instala en `%TEMP%` con
+    `-InstallDir <carpeta> -NoTask` (no toca la instalación real ni la tarea) y se lanza con
+    `Invoke-Admin.ps1 -Script tests\admin\claude-admin-install.ps1 -TimeoutSec 300`.
 - **Comprobado**: 2026-12-18. Instalada con un único aviso de UAC. Un script de `jobs\` se
   ejecutó como administrador sin aviso; uno de fuera se rechazó; el ejecutor no se pudo
-  modificar sin elevar, y `wfp-read` leyó WFP a través de la tarea.
+  modificar sin elevar, y `wfp-read` leyó WFP a través de la tarea. 2026-12-20: el
+  `install.ps1` corregido pasa `tests\admin\claude-admin-install.ps1` (se niega con una
+  carpeta que ya existe con `Todos:(OI)(CI)F` y con un junction; con una carpeta nueva
+  instala con los permisos correctos). Antes del arreglo, ese test fallaba.
 
 ### Cerrar el navegador del MCP de Helium
 - **Cuándo**: siempre, en cuanto se deja de usar el navegador. El usuario no quiere que se
@@ -679,8 +694,10 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
      $r = 'C:\Users\<usuario>\Desktop\A\VM'
      powershell -NoProfile -ExecutionPolicy Bypass -File "$r\ReWALL\scripts\claude-admin\install.ps1" -SourceDir "$r\ReWALL\scripts\claude-admin" -RepoRoots "$r\ReWALL;$r\ProDOCS" -LogFile "$env:TEMP\claude-admin-install.log"
      ```
-     El log tiene que acabar en `INSTALADO`. Después, probarlo con un script de `jobs\`
-     (receta "Ejecutar como administrador sin aviso de UAC").
+     El log tiene que acabar en `INSTALADO` (y el código de salida, 0). Si dice que
+     `C:\ProgramData\ClaudeAdmin` ya existe, no se instala: hay que desinstalar antes (receta
+     "Ejecutar como administrador sin aviso de UAC") y repetir. Después, probarlo con un
+     script de `jobs\` y con `tests\admin\claude-admin-install.ps1`.
   6. graphify: instalar `uv` y `uv tool install graphifyy`, y seguir la receta "graphify".
 - **Ojo**:
   - `install.ps1` crea la tarea a nombre de `$env:USERNAME`. Si la cuenta de Windows no es
@@ -688,8 +705,15 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     de esa otra cuenta: hay que ejecutarlo con la cuenta de trabajo.
   - `-RepoRoots` acepta carpetas que aún no existen: si ProDOCS se clona después, no hay que
     reinstalar.
-- **Comprobado**: ⚠️ sin probar en un PC nuevo. `install.ps1` es el que instaló la tarea el
-  2026-12-18, y la copia es idéntica byte a byte (2026-12-19).
+  - El `install.ps1` de `scripts\claude-admin\` está corregido respecto al que instaló la
+    tarea el 2026-12-18 (que no se usa para nada): se niega si la carpeta ya existe, para que
+    otra cuenta no pueda crearla antes con sus permisos. Detalle en "Ejecutar como
+    administrador sin aviso de UAC".
+- **Comprobado**: ⚠️ sin probar en un PC nuevo. `runner.ps1`, `Invoke-Admin.ps1` y
+  `README.md` son idénticos byte a byte a los instalados (2026-12-20). El `install.ps1`
+  corregido pasa `tests\admin\claude-admin-install.ps1` en una carpeta de `%TEMP%`, sin
+  registrar la tarea (2026-12-20); la instalación completa, con la tarea, aún no se ha
+  probado con él.
 
 ### Borrar un prompt que ya no sirve sin dejar rastro en el historial
 - **Cuándo**: al terminar un prompt o cuando queda obsoleto (regla 6 de "Prompts por partes"
