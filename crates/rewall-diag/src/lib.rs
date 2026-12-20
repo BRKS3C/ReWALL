@@ -14,6 +14,8 @@
 //! - El dueño del filtro ([`OwnerStatus`]) sale de la tabla de proveedores conocidos
 //!   ([`known_objects`]) y de las pruebas que da el sistema (servicio, programas, "Programas
 //!   instalados" y pistas de la tabla).
+//! - [`classify_event`] separa el ruido de los descartes que importan (requisito R08), y
+//!   [`DropGroups`] agrupa los repetidos (mismo programa, filtro y destino).
 
 #![forbid(unsafe_code)]
 
@@ -21,6 +23,7 @@ mod diagnosis;
 mod eval;
 mod explain;
 mod known;
+mod noise;
 mod owner;
 mod query;
 mod render;
@@ -38,6 +41,10 @@ pub use explain::{explain_event, explain_program};
 pub use known::{
     InstallHints, KnownCategory, KnownObject, KnownObjectKind, known_objects, known_provider,
     known_sublayer,
+};
+pub use noise::{
+    Destination, DropGroup, DropGroups, DropKey, EventClass, Grouped, LOCAL_DISCOVERY_UDP_PORTS,
+    NoiseReason, classify_event, group_events,
 };
 pub use query::{NULL_SID, Query, Truth};
 pub use render::{render_json, render_text};
