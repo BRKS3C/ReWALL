@@ -6,16 +6,19 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 10c. `fix/admin-install-atomic` **fusionada en `main`** y borrada:
-  `install.ps1` crea `C:\ProgramData\ClaudeAdmin` de forma atómica y con sus permisos desde el
-  primer momento (`CreateDirectoryW` con el descriptor protegido). Cierra el hallazgo medio de
-  `security-audit`. Informe: `tests/reports/2026-12-20-fix-admin-install-atomic.md`. Antes,
-  prompt 10b2: `feat/program-identity` fusionada (identidad del programa y rutas sin enlaces).
-  `scripts/check.ps1` en verde en `main`, con 286 tests.
+- **Último hito**: prompt 11. `feat/wfp-live-read` **fusionada en `main`** y borrada:
+  `rewall_sys::wfp` lee de la API de WFP el mismo `WfpSnapshot` que `rewall-netsh` (622
+  filtros con todas sus condiciones en 46 ms, coherente con `netsh wfp show state` en todo) y
+  hay tests de administrador de Rust (`tests/admin/`, con `run-admin-tests.ps1`). Informe:
+  `tests/reports/2026-12-20-feat-wfp-live-read.md`. `scripts/check.ps1` en verde en `main`,
+  con 301 tests, y los 6 de administrador en verde, sin restos.
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
   W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
   administrador. **Pendiente de que lo revise**: I21 (`(assumed)`), que ahora dice que lo hace
-  cumplir `CreateDirectoryW` y no `Test-Path` (lo propuso el *diff review* del prompt 10c).
+  cumplir `CreateDirectoryW` y no `Test-Path` (lo propuso el *diff review* del prompt 10c), e
+  I28–I30 y la nota de los *sinks* de S2 (`(assumed)`, del prompt 11): lectura de WFP de solo
+  lectura, presupuesto de 256 MiB por lectura, descriptores validados contra su blob, y que los
+  nombres de la API pueden traer caracteres de control que hay que limpiar (prompt 13).
   Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
@@ -35,10 +38,42 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   para nada.
 - **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
   con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). El
-  hallazgo medio de su primera revisión (`install.ps1`) está arreglado (prompt 10c).
-- **Siguiente paso**: `prompts/11-wfp-en-vivo.md`.
+  hallazgo medio de su primera revisión (`install.ps1`) está arreglado (prompt 10c), y el bajo
+  del prompt 11 (copia sin límite de lo que da WFP), también.
+- **Siguiente paso**: `prompts/12-eventos-de-red.md`.
 
 ## Historial
+
+### 2026-12-20 — Prompt 11: WFP en vivo y primeros tests de administrador
+
+- **Hecho**:
+  - Rama `feat/wfp-live-read`. `rewall_sys::wfp`: `Engine` (`FwpmEngineOpen0`, sesión normal
+    de solo lectura, `Drop` con `FwpmEngineClose0`), enumeraciones de proveedores, subcapas,
+    capas y filtros con todas sus condiciones (handles y arrays con `Drop`), `filter_by_id`
+    (`Ok(None)` con `FWP_E_FILTER_NOT_FOUND`), `snapshot()` en una transacción de solo
+    lectura e `is_elevated()`. SID y descriptores de seguridad como texto (el descriptor,
+    validado contra su blob). Ejemplo `wfp_snapshot` para medir.
+  - Tests sin administrador: las constantes del modelo (316 GUID, flags, acciones y
+    comparaciones) frente al crate `windows`, y la conversión de estructuras hechas a mano.
+  - Tests de administrador (`tests/admin/`, feature `admin-tests`, `run-admin-tests.ps1` con
+    la tarea): `snapshot()` coherente, `filter_by_id` de un id que no existe, **coherencia
+    total con netsh** (antes y después, solo se toleran objetos dinámicos) y los enlaces
+    simbólicos a `\\192.0.2.1\recurso` pendientes del prompt 10b (no se siguen, en ~0,2 ms).
+    `check.ps1` compila y revisa con clippy los de administrador.
+  - La comparación con netsh sacó dos fallos del programa: la flag 0x1000 se llama
+    `HAS_FILTER_ORIGIN` en Windows 11 (el modelo la guardaba como desconocida: cambian 4
+    tests existentes, **con la aprobación del usuario**) y el lector de netsh recortaba los
+    nombres (una capa de Windows 11 acaba en espacio). Arreglados, con su test primero.
+  - *Diff review* con `security-audit`: un hallazgo bajo (la foto copiaba todo sin límite).
+    Arreglado con un presupuesto de 256 MiB por lectura (`MAX_SNAPSHOT_BYTES`,
+    `WfpError::TooLarge`) y su test; segunda revisión sin hallazgos. Dejó I28–I30 en
+    `THREAT-MODEL.md` (`(assumed)`) y la limpieza de nombres para el prompt 13.
+  - `snapshot()` en release: 46 ms de mediana con 622 filtros (el prototipo, 47 ms con menos
+    datos). Recetas en `SKILLS.md` ("Leer WFP en vivo" y "Tests de administrador de Rust").
+    Fusión `--no-ff` en `main`; rama borrada en local y en GitHub.
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 301 tests); 6 tests de
+  administrador en verde y 0 restos del proveedor de los tests.
+- **Siguiente paso**: `prompts/12-eventos-de-red.md`.
 
 ### 2026-12-20 — Prompt 10c: carpeta atómica del ejecutor de administrador
 
