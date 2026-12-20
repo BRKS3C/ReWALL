@@ -186,7 +186,7 @@ pub fn classify_event(event: &NetEvent, snapshot: &WfpSnapshot) -> EventClass {
 }
 
 /// Adónde iba el tráfico: el extremo remoto si salía y el local si entraba.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Destination {
     /// Protocolo IP: 6 TCP, 17 UDP…
     pub protocol: Option<u8>,
@@ -218,13 +218,16 @@ impl Destination {
 
 /// Lo que tienen en común los descartes de un grupo: el mismo programa, el mismo filtro y el
 /// mismo destino (y la misma clase, para que algo que importa nunca se esconda en un grupo de
-/// ruido).
+/// ruido). El ruido no se agrupa por destino: un escaneo de puertos, que trae un puerto local
+/// distinto en cada descarte, es un solo grupo y no llena la tabla (revisión de seguridad del
+/// prompt 12).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DropKey {
     /// El `appId` en minúsculas (las rutas de Windows no distinguen mayúsculas).
     pub app_id: Option<String>,
     /// El `filterId` del filtro que descartó, si el evento lo trae.
     pub filter_id: Option<u64>,
+    /// Adónde iba, en lo que importa; vacío en el ruido.
     pub destination: Destination,
     pub class: EventClass,
 }
@@ -243,7 +246,11 @@ impl DropKey {
                 .filter(|app| !app.is_empty())
                 .map(str::to_lowercase),
             filter_id,
-            destination: Destination::of(event),
+            destination: if class.is_relevant() {
+                Destination::of(event)
+            } else {
+                Destination::default()
+            },
             class,
         }
     }
@@ -274,18 +281,21 @@ pub enum Grouped {
     New(usize),
     /// Se sumó a un grupo que ya existía.
     Repeated(usize),
-    /// No cabía: ya había [`DropGroups::MAX_GROUPS`] grupos. Solo se cuenta.
-    Overflow,
+    /// Ruido que no cabía: la tabla estaba llena de grupos que importan, y el ruido nunca
+    /// echa a uno de ellos. Solo se cuenta en [`DropGroups::dropped`].
+    Dropped,
 }
 
-/// Los descartes agrupados por programa, filtro y destino, en el orden en que apareció cada
-/// grupo. Tiene un tope de grupos: los eventos los escribe el sistema y otros programas pueden
-/// provocar muchos distintos, así que la memoria no crece sin límite.
+/// Los descartes agrupados por programa, filtro y destino (el ruido, sin destino), en el orden
+/// en que apareció cada grupo. Tiene un tope de grupos: los eventos los escribe el sistema y
+/// otros programas o equipos pueden provocar muchos distintos, así que la memoria no crece sin
+/// límite. Con la tabla llena, un grupo nuevo echa al visto hace más tiempo, primero del ruido:
+/// lo último que pasó siempre se ve (revisión de seguridad del prompt 12).
 #[derive(Debug, Clone, Default)]
 pub struct DropGroups {
     groups: Vec<DropGroup>,
     index: HashMap<DropKey, usize>,
-    overflow: u64,
+    dropped: u64,
 }
 
 impl DropGroups {
@@ -306,8 +316,9 @@ impl DropGroups {
     /// Suma un evento ya clasificado a su grupo.
     pub fn add_classified(&mut self, event: NetEvent, class: EventClass) -> Grouped {
         let key = DropKey::of(&event, class);
-        if let Some(&i) = self.index.get(&key) {
-            let group = &mut self.groups[i];
+        if let Some(&i) = self.index.get(&key)
+            && let Some(group) = self.groups.get_mut(i)
+        {
             group.count = group.count.saturating_add(1);
             group.first_seen = group.first_seen.min(event.time);
             if event.time >= group.last_seen {
@@ -317,8 +328,13 @@ impl DropGroups {
             return Grouped::Repeated(i);
         }
         if self.groups.len() >= Self::MAX_GROUPS {
-            self.overflow = self.overflow.saturating_add(1);
-            return Grouped::Overflow;
+            match self.victim(class) {
+                Some(victim) => self.evict(victim),
+                None => {
+                    self.dropped = self.dropped.saturating_add(1);
+                    return Grouped::Dropped;
+                }
+            }
         }
         let i = self.groups.len();
         self.index.insert(key.clone(), i);
@@ -347,9 +363,41 @@ impl DropGroups {
         self.groups.iter().filter(|g| !g.class().is_relevant())
     }
 
-    /// Eventos que no se agruparon porque ya había [`Self::MAX_GROUPS`] grupos.
-    pub fn overflow(&self) -> u64 {
-        self.overflow
+    /// Eventos que ya no están en ningún grupo: los de los grupos que salieron de la tabla
+    /// llena y el ruido que no cupo.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// El grupo que sale para hacer sitio a uno nuevo de clase `incoming`: el de ruido visto
+    /// hace más tiempo; si no hay ruido y lo nuevo importa, el que importa visto hace más
+    /// tiempo. El ruido nunca echa a un grupo que importa.
+    fn victim(&self, incoming: EventClass) -> Option<usize> {
+        let oldest = |relevant: bool| {
+            self.groups
+                .iter()
+                .enumerate()
+                .filter(|(_, group)| group.class().is_relevant() == relevant)
+                .min_by_key(|&(i, group)| (group.last_seen, i))
+                .map(|(i, _)| i)
+        };
+        oldest(false).or_else(|| incoming.is_relevant().then(|| oldest(true)).flatten())
+    }
+
+    /// Saca el grupo `i`, cuenta sus eventos en [`Self::dropped`] y corrige los índices de los
+    /// que van detrás (se conserva el orden de aparición).
+    fn evict(&mut self, i: usize) {
+        if i >= self.groups.len() {
+            return;
+        }
+        let removed = self.groups.remove(i);
+        self.index.remove(&removed.key);
+        self.dropped = self.dropped.saturating_add(removed.count);
+        for (j, group) in self.groups.iter().enumerate().skip(i) {
+            if let Some(slot) = self.index.get_mut(&group.key) {
+                *slot = j;
+            }
+        }
     }
 }
 

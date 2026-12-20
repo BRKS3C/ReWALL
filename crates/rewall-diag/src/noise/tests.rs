@@ -480,7 +480,7 @@ fn los_descartes_repetidos_se_agrupan_por_programa_filtro_y_destino() {
         }
     );
     assert_eq!(groups.groups().len(), 5);
-    assert_eq!(groups.overflow(), 0);
+    assert_eq!(groups.dropped(), 0);
 }
 
 /// De entrada, el destino es el extremo local: lo que llega de muchos sitios al mismo puerto
@@ -532,27 +532,91 @@ fn lo_que_importa_y_el_ruido_se_separan() {
     assert_eq!(noise[0].class(), EventClass::Noise(NoiseReason::PortScan));
 }
 
-/// La memoria no crece sin límite: pasado el tope de grupos, solo se cuenta.
+/// La memoria no crece sin límite. Con la tabla llena, lo nuevo entra y sale el grupo visto
+/// hace más tiempo; sus eventos se cuentan. Cambiado con la aprobación del usuario en la
+/// revisión de seguridad del prompt 12: antes pedía rechazar lo nuevo, y eso dejaba que una
+/// avalancha escondiera el descarte que importa.
 #[test]
 fn los_grupos_tienen_un_tope() {
     let snapshot = snapshot();
     let mut groups = DropGroups::new();
     let total = DropGroups::MAX_GROUPS + 3;
+    let firefox_to = |port: usize, seconds: usize| {
+        let port = u16::try_from(port).expect("cabe en un puerto");
+        let seconds = i64::try_from(seconds).expect("cabe en un i64");
+        at(
+            outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", port),
+            seconds,
+        )
+    };
     for i in 0..total {
-        let port = u16::try_from(i).expect("cabe en un puerto");
-        let event = outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", port);
-        let grouped = groups.add(event, &snapshot);
-        if i < DropGroups::MAX_GROUPS {
-            assert_eq!(grouped, Grouped::New(i));
-        } else {
-            assert_eq!(grouped, Grouped::Overflow);
-        }
+        let grouped = groups.add(firefox_to(i, i), &snapshot);
+        let expected = i.min(DropGroups::MAX_GROUPS - 1);
+        assert_eq!(grouped, Grouped::New(expected), "evento {i}");
     }
     assert_eq!(groups.groups().len(), DropGroups::MAX_GROUPS);
-    assert_eq!(groups.overflow(), 3);
-    // Uno que ya tiene grupo sigue sumando.
-    let repeated = outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", 0);
-    assert_eq!(groups.add(repeated, &snapshot), Grouped::Repeated(0));
+    // Salieron los tres más antiguos (puertos 0, 1 y 2), con su evento cada uno.
+    assert_eq!(groups.dropped(), 3);
+    let ports: Vec<_> = groups
+        .groups()
+        .iter()
+        .map(|g| g.key.destination.port)
+        .collect();
+    assert_eq!(ports.first(), Some(&Some(3)));
+    assert_eq!(
+        ports.last(),
+        Some(&Some(u16::try_from(total - 1).expect("cabe en un puerto")))
+    );
+    // Los índices siguen bien tras sacar grupos: uno que sigue en la tabla se suma al suyo.
+    assert_eq!(
+        groups.add(firefox_to(3, total), &snapshot),
+        Grouped::Repeated(0)
+    );
+    // El puerto 0 ya no tiene grupo: vuelve a entrar y sale el visto hace más tiempo (el 4,
+    // porque el 3 se acaba de ver).
+    assert_eq!(
+        groups.add(firefox_to(0, total + 1), &snapshot),
+        Grouped::New(DropGroups::MAX_GROUPS - 1)
+    );
+    assert_eq!(groups.dropped(), 4);
+    assert_eq!(groups.groups()[0].key.destination.port, Some(3));
+    assert_eq!(groups.groups()[1].key.destination.port, Some(5));
+}
+
+/// Con la tabla llena sale primero el ruido, y el ruido nunca echa a un grupo que importa.
+#[test]
+fn con_la_tabla_llena_sale_primero_el_ruido() {
+    let snapshot = snapshot();
+    let mut groups = DropGroups::new();
+    // Un grupo de ruido, el más antiguo y luego visto de nuevo, y la tabla llena de lo que
+    // importa.
+    let noise = || {
+        drop(
+            INBOUND_TRANSPORT_V4_DISCARD,
+            PORT_SCAN_FILTER,
+            Direction::Inbound,
+        )
+    };
+    assert_eq!(groups.add(at(noise(), 0), &snapshot), Grouped::New(0));
+    for i in 1..DropGroups::MAX_GROUPS {
+        let port = u16::try_from(i).expect("cabe en un puerto");
+        let event = outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", port);
+        groups.add(at(event, 10), &snapshot);
+    }
+    assert_eq!(groups.groups().len(), DropGroups::MAX_GROUPS);
+    // Algo nuevo que importa echa al ruido, aunque el ruido se viera hace poco.
+    groups.add(at(noise(), 50), &snapshot);
+    let server = outbound(CONNECT_V4, Some(SERVER), TCP, "192.0.2.1", 443);
+    assert!(matches!(
+        groups.add(at(server, 60), &snapshot),
+        Grouped::New(_)
+    ));
+    assert_eq!(groups.noise().count(), 0);
+    assert_eq!(groups.dropped(), 2);
+    // Ruido nuevo con la tabla llena de lo que importa: no entra y solo se cuenta.
+    assert_eq!(groups.add(at(noise(), 70), &snapshot), Grouped::Dropped);
+    assert_eq!(groups.relevant().count(), DropGroups::MAX_GROUPS);
+    assert_eq!(groups.dropped(), 3);
 }
 
 /// Revisión de seguridad del prompt 12: un escaneo de puertos (ruido, un puerto local distinto

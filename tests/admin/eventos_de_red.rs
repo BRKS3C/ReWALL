@@ -135,7 +135,7 @@ fn wait_for_drop(subscription: &wfp::NetEventSubscription, filter_id: u64) -> Op
     let deadline = Instant::now() + EVENT_TIMEOUT;
     loop {
         let left = deadline.checked_duration_since(Instant::now())?;
-        match subscription.receiver().recv_timeout(left) {
+        match subscription.recv_timeout(left) {
             Ok(event) if is_drop_of(&event, filter_id) => return Some(event),
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return None,
@@ -196,7 +196,7 @@ fn un_descarte_provocado_llega_por_la_suscripcion() {
     assert_eq!(sublayer.provider_key, Some(Key::Guid(TEST_PROVIDER)));
 
     // Lo que ya estuviera en el canal no cuenta.
-    while subscription.receiver().try_recv().is_ok() {}
+    while subscription.try_recv().is_ok() {}
 
     let before = now();
     let target = SocketAddr::from((TEST_BLOCK_ADDR, TEST_BLOCK_PORT));

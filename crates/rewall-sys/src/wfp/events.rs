@@ -6,8 +6,10 @@
 //! - [`Engine::net_events`] lee el registro (`FwpmNetEventEnum5`, por páginas): una foto del
 //!   momento, de unos 100 a 150 eventos, que se vacía al reiniciar.
 //! - [`Engine::subscribe`] y [`subscribe`] se suscriben con `FwpmNetEventSubscribe4`. El
-//!   *callback* convierte cada evento al modelo y lo manda por un canal acotado, sin
-//!   bloquearse nunca; lo que no cabe se cuenta en [`NetEventSubscription::lost`]. Soltar la
+//!   *callback* convierte cada evento al modelo y lo manda por un canal acotado en eventos y en
+//!   bytes ([`MAX_QUEUED_BYTES`]), sin bloquearse nunca; lo que no cabe se cuenta en
+//!   [`NetEventSubscription::lost`]. Los eventos se recogen con
+//!   [`NetEventSubscription::recv_timeout`] o [`NetEventSubscription::try_recv`]. Soltar la
 //!   suscripción llama a `FwpmNetEventUnsubscribe0`.
 //!
 //! Todo exige administrador (o ser uno de los servicios con permiso).
@@ -15,8 +17,11 @@
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
+};
+use std::time::Duration;
 
 use rewall_model::{EventCollectionStatus, NetEvent};
 use windows::Win32::Foundation::HANDLE;
@@ -39,6 +44,12 @@ pub const MAX_EVENT_BYTES: usize = 256 * 1024;
 /// Eventos que caben en el canal de [`subscribe`] por defecto si nadie los recoge. El registro
 /// de WFP guarda de 100 a 150; esto da margen para ráfagas.
 pub const DEFAULT_CHANNEL_CAPACITY: usize = 4096;
+
+/// Lo más que puede ocupar lo que espera en el canal sin recoger: 16 MiB. Un evento normal
+/// ocupa unos cientos de bytes (4096 caben en menos de 2 MiB); el tope es para eventos con
+/// rutas enormes, que controla quien elige dónde está su programa (revisión de seguridad del
+/// prompt 12: sin él, 4096 eventos de hasta [`MAX_EVENT_BYTES`] llegaban a 1 GiB).
+pub const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 
 // SAFETY (la clausura `create`): `Engine::enumerate`, el único que la llama, pasa el handle de
 // un motor abierto y una salida válida; sin plantilla se piden todos los eventos.
@@ -85,10 +96,7 @@ impl Engine {
     /// caben `capacity` (al menos 1) sin recoger.
     pub fn subscribe(self, capacity: usize) -> Result<NetEventSubscription, WfpError> {
         let (sender, receiver) = sync_channel(capacity.max(1));
-        let context = Box::into_raw(Box::new(Context {
-            sender,
-            lost: AtomicU64::new(0),
-        }));
+        let context = Box::into_raw(Box::new(Context::new(sender)));
         // Sin plantilla (todos los eventos), sin flags y sin clave de sesión.
         let template = FWPM_NET_EVENT_SUBSCRIPTION0::default();
         let mut handle = HANDLE::default();
@@ -129,8 +137,53 @@ pub fn subscribe() -> Result<NetEventSubscription, WfpError> {
 /// bloqueado por ellos.
 struct Context {
     sender: SyncSender<NetEvent>,
-    /// Eventos que no llegaron al canal: lleno, demasiado grandes o un pánico al convertir.
+    /// Eventos que no llegaron al canal: lleno (en eventos o en bytes), demasiado grandes o un
+    /// pánico al convertir.
     lost: AtomicU64,
+    /// Bytes de los eventos que esperan en el canal ([`event_bytes`]); nunca pasa de
+    /// [`MAX_QUEUED_BYTES`].
+    queued: AtomicUsize,
+}
+
+impl Context {
+    fn new(sender: SyncSender<NetEvent>) -> Self {
+        Self {
+            sender,
+            lost: AtomicU64::new(0),
+            queued: AtomicUsize::new(0),
+        }
+    }
+
+    /// Aparta `bytes` de la cola; `false` si pasaría de [`MAX_QUEUED_BYTES`].
+    fn reserve(&self, bytes: usize) -> bool {
+        self.queued
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
+                queued
+                    .checked_add(bytes)
+                    .filter(|&total| total <= MAX_QUEUED_BYTES)
+            })
+            .is_ok()
+    }
+
+    /// Devuelve los bytes de un evento que ya no espera en el canal.
+    fn release(&self, bytes: usize) {
+        self.queued.fetch_sub(bytes, Ordering::AcqRel);
+    }
+
+    /// Un evento que se acaba de sacar del canal: sus bytes dejan de contar.
+    fn take(&self, event: NetEvent) -> NetEvent {
+        self.release(event_bytes(&event));
+        event
+    }
+}
+
+/// Lo que ocupa un evento en memoria: la estructura y sus textos. Es la misma cuenta al
+/// apartarlo y al devolverlo, porque el evento no cambia entre medias.
+fn event_bytes(event: &NetEvent) -> usize {
+    [&event.app_id, &event.user_sid, &event.package_sid]
+        .into_iter()
+        .map(|text| text.as_ref().map_or(0, String::len))
+        .fold(size_of::<NetEvent>(), usize::saturating_add)
 }
 
 /// Una suscripción activa a los eventos de red. Al soltarla se cancela
@@ -140,20 +193,35 @@ pub struct NetEventSubscription {
     handle: HANDLE,
     /// El `Box<Context>` que recibe el *callback*: es de la suscripción y se libera en `Drop`.
     context: *mut Context,
+    /// Privado: cada evento se saca con [`Self::recv_timeout`] o [`Self::try_recv`], que
+    /// devuelven sus bytes a la cola.
     receiver: Receiver<NetEvent>,
 }
 
 impl NetEventSubscription {
-    /// Por aquí llegan los eventos, ya convertidos, en el orden en que los da WFP.
-    pub fn receiver(&self) -> &Receiver<NetEvent> {
-        &self.receiver
+    fn context(&self) -> &Context {
+        // SAFETY: el contexto vive mientras viva la suscripción (solo se libera en `Drop`), y
+        // solo se usa a través de `&`.
+        unsafe { &*self.context }
     }
 
-    /// Eventos que se perdieron hasta ahora: el canal estaba lleno, pasaban de
-    /// [`MAX_EVENT_BYTES`] o su conversión falló.
+    /// El siguiente evento, ya convertido, en el orden en que los da WFP; espera como mucho
+    /// `timeout`.
+    pub fn recv_timeout(&self, timeout: Duration) -> Result<NetEvent, RecvTimeoutError> {
+        let event = self.receiver.recv_timeout(timeout)?;
+        Ok(self.context().take(event))
+    }
+
+    /// El siguiente evento, si ya hay alguno, sin esperar.
+    pub fn try_recv(&self) -> Result<NetEvent, TryRecvError> {
+        let event = self.receiver.try_recv()?;
+        Ok(self.context().take(event))
+    }
+
+    /// Eventos que se perdieron hasta ahora: el canal estaba lleno (en eventos o en
+    /// [`MAX_QUEUED_BYTES`]), pasaban de [`MAX_EVENT_BYTES`] o su conversión falló.
     pub fn lost(&self) -> u64 {
-        // SAFETY: el contexto vive mientras viva la suscripción (solo se libera en `Drop`).
-        unsafe { &*self.context }.lost.load(Ordering::Relaxed)
+        self.context().lost.load(Ordering::Relaxed)
     }
 }
 
@@ -198,15 +266,29 @@ unsafe extern "system" fn on_net_event(context: *mut c_void, event: *const FWPM_
 
 /// Convierte un evento con `convert` y lo manda por el canal sin esperar. Un pánico de
 /// `convert` se queda aquí. Si el evento no llega al canal (nulo, demasiado grande, pánico o
-/// canal lleno), cuenta en `lost`.
+/// canal lleno en eventos o en bytes), cuenta en `lost`.
 fn deliver(context: &Context, convert: impl FnOnce() -> Option<NetEvent>) {
     let delivered = match catch_unwind(AssertUnwindSafe(convert)) {
-        Ok(Some(event)) => match context.sender.try_send(event) {
-            // Si ya nadie escucha, la suscripción se está cerrando: no se pierde nada que
-            // importe.
-            Ok(()) | Err(TrySendError::Disconnected(_)) => true,
-            Err(TrySendError::Full(_)) => false,
-        },
+        Ok(Some(event)) => {
+            let bytes = event_bytes(&event);
+            if !context.reserve(bytes) {
+                false
+            } else {
+                match context.sender.try_send(event) {
+                    Ok(()) => true,
+                    // Si ya nadie escucha, la suscripción se está cerrando: no se pierde nada
+                    // que importe.
+                    Err(TrySendError::Disconnected(_)) => {
+                        context.release(bytes);
+                        true
+                    }
+                    Err(TrySendError::Full(_)) => {
+                        context.release(bytes);
+                        false
+                    }
+                }
+            }
+        }
         Ok(None) | Err(_) => false,
     };
     if !delivered {
@@ -224,11 +306,7 @@ mod tests {
 
     fn context(capacity: usize) -> (Context, Receiver<NetEvent>) {
         let (sender, receiver) = sync_channel(capacity);
-        let context = Context {
-            sender,
-            lost: AtomicU64::new(0),
-        };
-        (context, receiver)
+        (Context::new(sender), receiver)
     }
 
     fn event(seconds: i64) -> NetEvent {
@@ -302,6 +380,14 @@ mod tests {
             context.lost.load(Ordering::Relaxed),
             1000 - queued.len() as u64
         );
+        // Al recoger lo que espera, sus bytes dejan de contar y vuelve a haber sitio.
+        assert_eq!(context.queued.load(Ordering::Relaxed), bytes);
+        for event in queued {
+            context.take(event);
+        }
+        assert_eq!(context.queued.load(Ordering::Relaxed), 0);
+        deliver(&context, || Some(big(2000)));
+        assert_eq!(receiver.try_recv().map(|e| e.time.unix_seconds()), Ok(2000));
     }
 
     /// Si ya nadie escucha (la suscripción se está cerrando), no es una pérdida.
