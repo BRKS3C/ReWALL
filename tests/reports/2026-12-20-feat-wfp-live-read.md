@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `feat/wfp-live-read` (prompt 11)
-- **Commit probado**: `b879043` (los commits posteriores de la rama son solo de documentación)
+- **Commit probado**: `0c8cff8` (el siguiente de la rama, `aa12047`, es solo de documentación). SHA tras borrar el prompt 11 del historial.
 - **Qué cambia**: `rewall-sys` lee de la API de WFP (`rewall_sys::wfp`) el mismo `WfpSnapshot`
   que `rewall-netsh` saca de un XML: proveedores, subcapas, capas y filtros con todas sus
   condiciones, `filter_by_id` e `is_elevated`. Primeros tests de administrador de Rust
