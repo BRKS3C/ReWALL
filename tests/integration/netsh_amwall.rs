@@ -358,17 +358,21 @@ fn kind(value: &ConditionValue) -> &'static str {
 }
 
 #[test]
-fn unknown_flags_of_windows_11_are_kept() {
-    // `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN` no está en el SDK 26100: se guarda por su nombre.
+fn has_filter_origin_de_windows_11_se_lee_como_el_bit_0x1000() {
+    // netsh de Windows 11 escribe `FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN`, que el SDK 26100 llama
+    // `RESERVED0` (0x1000): comprobado con la API en el test de administrador
+    // `snapshot_coincide_con_netsh_wfp_show_state` (prompt 11).
     let with_origin = SNAP
         .filters()
         .iter()
-        .filter(|f| {
-            f.flags
-                .unknown
-                .iter()
-                .any(|n| n == "FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN")
-        })
+        .filter(|f| f.flags.contains(filter::HAS_FILTER_ORIGIN))
         .count();
     assert_eq!(with_origin, 186);
+    // Y no queda ninguna flag de filtro sin traducir a su bit.
+    let unknown: Vec<_> = SNAP
+        .filters()
+        .iter()
+        .flat_map(|f| &f.flags.unknown)
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:?}");
 }

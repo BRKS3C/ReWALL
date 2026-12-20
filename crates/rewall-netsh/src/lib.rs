@@ -158,8 +158,8 @@ mod tests {
     }
 
     /// El `amwall default-catch-all` del fixture, tal como lo escribe netsh, pero sin
-    /// `providerKey` (el caso que `effective_provider` debe resolver) y con un flag que el
-    /// modelo no conoce (`HAS_FILTER_ORIGIN`, de Windows 11).
+    /// `providerKey` (el caso que `effective_provider` debe resolver) y con el flag
+    /// `HAS_FILTER_ORIGIN` de Windows 11 (el bit 0x1000, que el SDK llama `RESERVED0`).
     const CATCH_ALL: &str = r#"
 				<item>
 					<filterKey>{bf69460a-a97b-4bda-b915-906bb00d41a7}</filterKey>
@@ -258,9 +258,9 @@ mod tests {
         assert!(f.description.starts_with("amwall: catch-all"));
         assert_eq!(
             f.flags.bits,
-            filter::PERSISTENT | filter::CLEAR_ACTION_RIGHT
+            filter::PERSISTENT | filter::CLEAR_ACTION_RIGHT | filter::HAS_FILTER_ORIGIN
         );
-        assert_eq!(f.flags.unknown, ["FWPM_FILTER_FLAG_HAS_FILTER_ORIGIN"]);
+        assert!(f.flags.unknown.is_empty(), "{:?}", f.flags.unknown);
         assert_eq!(f.provider_key, None);
         assert_eq!(f.layer_key, wellknown::FWPM_LAYER_ALE_AUTH_CONNECT_V4);
         assert_eq!(f.sublayer_key, Key::parse(AMWALL_SUBLAYER));
