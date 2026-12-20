@@ -717,6 +717,40 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-20 (prompt 12), con los tests de administrador de
   `tests/admin/eventos_de_red.rs`: tres ejecuciones, sin restos.
 
+### CLI `rewall`: estructura, tests y prueba a mano
+- **Cuándo**: para cambiar `rewall why` o `rewall status`, o probarlos.
+- **Cómo**:
+  - La lógica está en la biblioteca: `rewall_cli::run(args, &mut out, &mut err, &sistema)`
+    devuelve el código de salida (`rewall_cli::exit`). El sistema es el *trait* `System`
+    (WFP, eventos, `PATH`, App Paths, rutas NT, Ctrl+C); `LiveSystem` es el de verdad.
+  - Tests de integración: `tests/integration/cli.rs`, con un `FakeSystem` que reutiliza el PC
+    falso de `diag_amwall` (`AfterUninstall`, `pub(crate)`) y el fixture con la ruta
+    **relativa** `fixtures/wfp/2026-12-18-amwall/state.xml` (`cargo test` ejecuta en `tests/`):
+    así la orden "Ver los detalles" del golden no lleva la ruta de este PC. Golden en
+    `tests/golden/cli/`; se regeneran como los demás (`REWALL_UPDATE_GOLDEN=1`).
+  - `--watch` falso: la suscripción da sus eventos y, al acabarse, "pulsa" Ctrl+C; su `Drop`
+    marca que se canceló. De verdad: `tests/admin/cli.rs` (ver "Test de administrador de un
+    proceso aparte con Ctrl+Break").
+  - Prueba a mano sin administrador:
+    `target\debug\rewall.exe why --state tests\fixtures\wfp\2026-12-18-amwall\state.xml java`
+    y `... status --state ...`. En vivo, como administrador (tarea `\Claude\AdminRunner`).
+  - Explicar muchas cosas seguidas (`status`, `--last`, `--watch`) se hace con
+    `rewall_diag::CachedProbe`: sin ella, cada dueño recorre "Programas instalados" en el
+    registro. `status` comprueba como mucho `MAX_CHECKED_OWNERS` dueños (256) y resolver un
+    nombre recoge como mucho `MAX_CANDIDATES` programas (32): revisión de seguridad del
+    prompt 13.
+- **Ojo**:
+  - `clap` sumaba ~450 KiB al binario y sus mensajes están en inglés: el analizador es a mano
+    (`args.rs`). Binario `release` del prompt 13: 1 318 KiB.
+  - Los textos de fuera (nombres de WFP, rutas) se imprimen siempre con
+    `rewall_diag::display_text` (o pasan por `wrap` de `render.rs`, que la aplica), y el JSON
+    con `json_for_terminal`.
+  - En el PC del 2026-12-20, `status` en vivo saca el proveedor
+    `{0170acd2-82c8-4e2d-8fa0-0f14dd2fc348}` «Microsoft Corporation» (sin servicio, 1 filtro)
+    como de otro fabricante: no está en la tabla de proveedores conocidos.
+- **Comprobado**: 2026-12-20 (prompt 13): 18 tests de integración, 4 de administrador (también
+  `--watch` real con Ctrl+Break) y prueba a mano con `java.exe` real y el fixture.
+
 ## Claude: herramientas para trabajar mejor
 
 ### Ejecutar como administrador sin aviso de UAC
@@ -812,6 +846,26 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Un fallo que tenga muchas diferencias se lee agrupado por tipo (cuántas y tres ejemplos).
 - **Comprobado**: 2026-12-20 (prompt 11): 6 tests de administrador y los 42 de integración
   pasan elevados, en 0,5 s, con 0 restos.
+
+### Test de administrador de un proceso aparte con Ctrl+Break
+- **Cuándo**: probar que un programa de consola (como `rewall why --watch`) sale limpio con
+  Ctrl+C sin matar al test, a `cargo` ni a PowerShell.
+- **Cómo** (`tests/admin/cli.rs`):
+  - Lanzarlo con `std::os::windows::process::CommandExt::creation_flags(0x200)`
+    (`CREATE_NEW_PROCESS_GROUP`): su identificador es el de su grupo y comparte la consola.
+  - Mandarle `rewall_sys::console::send_ctrl_break(child.id())` (feature `test-support`;
+    `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, grupo)`). Ctrl+C no se puede mandar a un
+    grupo, pero el manejador de ReWALL (`console::CtrlC`) atiende los dos.
+  - Leer stdout y stderr en hilos y esperar líneas concretas ("Vigilando…", "Suscripción
+    cancelada") con tope de tiempo; si algo no llega, `child.kill()` antes de fallar.
+- **Ojo**:
+  - Mandar `CTRL_C_EVENT` al grupo 0 lo recibe toda la consola: también `cargo` y el
+    PowerShell del ejecutor de administrador.
+  - En este PC los ejecutables de test no están en `target\debug\deps` sino en
+    `target\debug\build\<crate>\<hash>\out`: para encontrar `rewall.exe`, buscarlo en las
+    carpetas por encima de `current_exe()`. `run-admin-tests.ps1` lo compila antes.
+- **Comprobado**: 2026-12-20 (prompt 13), dos ejecuciones con la tarea de administrador: sale
+  con 0, explica el descarte provocado y 0 restos.
 
 ### Revisión de seguridad con la skill `security-audit`
 - **Cuándo**: toda búsqueda de vulnerabilidades o auditoría (`CLAUDE.md`, "Revisión de
@@ -991,6 +1045,29 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Cómo**: escribir el mensaje en un archivo del scratchpad y usar `git commit -F <archivo>`,
   o hacer el commit desde Git Bash.
 - **Comprobado**: 2026-12-18.
+
+### Consola: acentos en PowerShell 5.1 y Windows Terminal
+- **Cuándo**: un programa de Rust que escribe texto con acentos, «», «…» o «·».
+- **Cómo**: escribir UTF-8 con `std::io::stdout()` y nada más. Si la salida es una consola, la
+  biblioteca estándar la escribe en UTF-16 con `WriteConsoleW` y se ve bien con cualquier
+  código de página (850 en PowerShell 5.1): no hace falta `SetConsoleOutputCP`, que además
+  cambiaría la consola del usuario después de salir. Si se redirige, sale UTF-8.
+- **Ojo**:
+  - PowerShell 5.1 **decodifica con la página OEM (850)** lo que captura de un programa nativo
+    (`$x = & prog`, `& prog > archivo`, `| Out-File`): `Órdenes` sale `├ôrdenes`. Arreglo, antes:
+    `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`. `cmd /c "prog > archivo"` guarda
+    los bytes UTF-8 tal cual.
+  - Para comprobar lo que se ve en una consola: lanzar un `.ps1` en una consola nueva
+    (`Start-Process powershell ... -WindowStyle Minimized -Wait`, o `wt.exe -w new powershell
+    ...` para Windows Terminal) que ejecute el programa con `Start-Process -NoNewWindow -Wait` y
+    lea el búfer con `$Host.UI.RawUI.GetBufferContents(...)`. Un carácter que la página 850 no
+    tiene («…») demuestra que es UTF-16. En Windows Terminal el búfer solo guarda lo visible.
+- **Comprobado**: 2026-12-20 (prompt 13), con `rewall --help` y `rewall status`.
+
+### PowerShell: índice de dos dimensiones dentro de la llamada a un método
+- **Ojo**: `$sb.Append($cells[$y, $x].Character)` no se analiza: la coma separa argumentos del
+  método. Usar `$cell = $cells.GetValue($y, $x)` antes.
+- **Comprobado**: 2026-12-20.
 
 ## Git y GitHub
 

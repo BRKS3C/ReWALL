@@ -319,6 +319,15 @@ rewall status                        proveedores, subcapas y huérfanos; recogid
 En la fase 1 la CLI lee WFP ella misma y necesita una consola de administrador (salvo con
 `--state`). Desde la fase 2 preguntará al servicio por el pipe.
 
+Hecha en el prompt 13 (`crates/rewall-cli`): la lógica está en la biblioteca
+(`rewall_cli::run(args, salida, errores, sistema)`, con el *trait* `System` para testearla con
+un PC falso) y `main.rs` solo le pasa `LiveSystem`. Códigos de salida: 0 hecho (también si el
+programa está bloqueado), 1 no se pudo leer WFP, la copia o el registro, 2 uso incorrecto,
+3 hace falta administrador, 4 programa no encontrado y 5 programa ambiguo. `--details` añade
+la sección "Detalles" (claves, identificadores, pesos, pruebas y lo que decide cada subcapa) y,
+con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los detalles" como lo
+último de "Qué se puede hacer". `status` sale de `rewall_diag::status_report`.
+
 ### Servicio (fase 2)
 
 - Cuenta LocalSystem (ver D7). Se suscribe a los descartes con `FwpmNetEventSubscribe4`,
@@ -424,6 +433,9 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-19 | **D8**: ReWALL **se publicará**: un `.exe` para que lo use quien quiera, no solo el usuario. Requisito R41 | Decisión del usuario. Afecta a la firma (D3), el idioma (D9), la licencia y el repositorio (D13) |
 | 2026-12-19 | **D9**: la interfaz y los textos de ReWALL, en **español e inglés**, según el idioma de Windows. Requisito R42 | Decisión del usuario, por publicarlo (D8) |
 | 2026-12-20 | **R40** con la skill **`security-audit`** de Cloudflare: *diff review* de cada cambio, `scan-deps.cjs --advisories` (OSV) si cambia `Cargo.lock` y *unit review* (auditoría completa) al cerrar cada fase y antes de publicar, con `THREAT-MODEL.md` en la raíz. Sustituye a `/security-review` y `cargo audit` | Decisión del usuario: todas las búsquedas de vulnerabilidades y auditorías, con esa skill. Su revisión sacó un hallazgo medio en `install.ps1` que `/security-review` había dejado bajo su umbral |
+| 2026-12-20 | Argumentos de la CLI con un **analizador hecho a mano**, sin `clap` ni `lexopt` | Medido con la misma gramática y el perfil `release` del workspace: a mano 129 KiB, `lexopt` 147 KiB, `clap` (derive) 578 KiB. La gramática es pequeña, los mensajes salen en español (los de `clap` están en inglés) y no añade dependencias que revisar (prompt 13) |
+| 2026-12-20 | `rewall why <nombre>` busca el programa **como Windows**: primero el `PATH` (el primero que exista) y "App Paths"; solo si eso no da nada, las rutas `ALE_APP_ID` de las reglas y los descartes recientes. Varios en el mismo nivel: se listan y se pide la ruta (código 5). Los demás con el mismo nombre se citan en una nota, y uno elegido solo por las reglas o los descartes lleva un aviso para comprobar su ruta. En una copia, si sus reglas tienen el mismo programa en otro volumen, se usa la ruta de la copia | Con todos los niveles juntos, `rewall why curl` sería siempre ambiguo en un PC con Git; el `PATH` es lo que ejecuta la consola. Las reglas y los descartes los escriben otros (P1, P3 en `THREAT-MODEL.md`): de ahí el aviso (revisión de seguridad del prompt 13) |
+| 2026-12-20 | La CLI escribe en **UTF-8** y deja la consola a la biblioteca estándar de Rust, que escribe en UTF-16 (`WriteConsoleW`) cuando la salida es una consola; no cambia el código de página. Los textos de fuera se limpian antes de imprimirlos (`rewall_diag::display_text`, `json_for_terminal`) | Comprobado en PowerShell 5.1 (página 850) y en Windows Terminal. Cambiar el código de página afectaría a la consola del usuario después de salir; al redirigir, PowerShell 5.1 necesita `[Console]::OutputEncoding = UTF8` (lo dice la ayuda) |
 | 2026-12-20 | **R08**: importa un descarte con `appId` en `ALE_AUTH_CONNECT`, `ALE_AUTH_RECV_ACCEPT`, `ALE_RESOURCE_ASSIGNMENT` o `ALE_AUTH_LISTEN` (v4 y v6) o uno por capacidad con programa; es ruido, con su motivo, lo que no es un descarte, el *port scan*, el descubrimiento de la red local que entra (SSDP, mDNS, LLMNR, NetBIOS, WS-Discovery, multicast y broadcast), lo que no trae programa y lo que lo trae en otra capa; ante la duda, importa. Los repetidos se agrupan por programa, filtro y destino (el ruido, sin destino), y con la tabla llena sale el grupo visto hace más tiempo, primero el ruido (`rewall_diag::classify_event`, `DropGroups`) | Prompt 12 y su revisión de seguridad: en este PC el registro era casi todo *port scan* del Firewall de Windows, y un escaneo de puertos no puede esconder un descarte que importa |
 
 ## Fases

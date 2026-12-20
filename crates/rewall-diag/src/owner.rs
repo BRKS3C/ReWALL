@@ -41,6 +41,7 @@ use crate::diagnosis::{
     CategorySource, Evidence, InstallState, OwnerCategory, OwnerStatus, ProductKind, UninstallMatch,
 };
 use crate::known::{KnownCategory, KnownObject, known_provider, known_sublayer};
+use crate::text::display_text;
 
 /// Servicio del Firewall de Windows.
 const FIREWALL_SERVICE: &str = "mpssvc";
@@ -136,12 +137,14 @@ impl Identity {
 /// La entrada de la tabla del dueño: la de su proveedor o, si el filtro no tiene proveedor que
 /// responda, la de su subcapa. Lo de ReWALL y sus tests se reconoce solo por el proveedor: un
 /// filtro sin proveedor en la subcapa de ReWALL no se da por suyo.
-fn known_owner(snapshot: &WfpSnapshot, filter: &Filter) -> Option<&'static KnownObject> {
-    match snapshot.effective_provider(filter) {
+fn known_owner(
+    provider_key: Option<&Key>,
+    sublayer_key: Option<&Key>,
+) -> Option<&'static KnownObject> {
+    match provider_key {
         Some(key) => key.guid().and_then(known_provider),
-        None => filter
-            .sublayer_key
-            .guid()
+        None => sublayer_key
+            .and_then(Key::guid)
             .and_then(known_sublayer)
             .filter(|k| {
                 !matches!(
@@ -192,8 +195,15 @@ pub(crate) fn is_windows_sublayer(snapshot: &WfpSnapshot, sublayer: &SubLayer) -
             .is_some_and(|k| is_windows_provider_key(snapshot, k))
 }
 
-fn identify(snapshot: &WfpSnapshot, filter: &Filter, provider: Option<&Provider>) -> Identity {
-    if let Some(known) = known_owner(snapshot, filter) {
+/// Quién es el dueño de lo que responde `provider_key` (el proveedor que responde de un filtro o
+/// de una subcapa) o, si no hay proveedor, de lo que está en la subcapa `sublayer_key`.
+fn identify(
+    snapshot: &WfpSnapshot,
+    provider_key: Option<&Key>,
+    sublayer_key: Option<&Key>,
+    provider: Option<&Provider>,
+) -> Identity {
+    if let Some(known) = known_owner(provider_key, sublayer_key) {
         let (category, kind) = match known.category {
             KnownCategory::Rewall => (OwnerCategory::Rewall, None),
             KnownCategory::RewallTests => (OwnerCategory::RewallTests, None),
@@ -215,8 +225,8 @@ fn identify(snapshot: &WfpSnapshot, filter: &Filter, provider: Option<&Provider>
     if provider.is_some_and(is_firewall_provider) {
         return Identity::built_in(OwnerCategory::WindowsFirewall);
     }
-    let sublayer = snapshot.sublayer(&filter.sublayer_key);
-    let windows = match snapshot.effective_provider(filter) {
+    let sublayer = sublayer_key.and_then(|k| snapshot.sublayer(k));
+    let windows = match provider_key {
         Some(key) => is_windows_provider_key(snapshot, key),
         None => sublayer.is_some_and(|s| is_windows_sublayer(snapshot, s)),
     };
@@ -273,7 +283,54 @@ pub(crate) fn assess(
     provider: Option<&Provider>,
     probe: &dyn SystemProbe,
 ) -> OwnerStatus {
-    let identity = identify(snapshot, filter, provider);
+    assess_by(
+        snapshot,
+        snapshot.effective_provider(filter),
+        Some(&filter.sublayer_key),
+        provider,
+        probe,
+    )
+}
+
+/// Quién es el dueño de un proveedor y si sigue instalado (`rewall status`).
+pub(crate) fn assess_provider(
+    snapshot: &WfpSnapshot,
+    provider: &Provider,
+    probe: &dyn SystemProbe,
+) -> OwnerStatus {
+    assess_by(snapshot, Some(&provider.key), None, Some(provider), probe)
+}
+
+/// Quién es el dueño de una subcapa y si sigue instalado: el de su proveedor o, si no tiene,
+/// el que digan su clave y su nombre (`rewall status`).
+pub(crate) fn assess_sublayer(
+    snapshot: &WfpSnapshot,
+    sublayer: &SubLayer,
+    probe: &dyn SystemProbe,
+) -> OwnerStatus {
+    let provider = sublayer
+        .provider_key
+        .as_ref()
+        .and_then(|k| snapshot.provider(k));
+    assess_by(
+        snapshot,
+        sublayer.provider_key.as_ref(),
+        Some(&sublayer.key),
+        provider,
+        probe,
+    )
+}
+
+/// El dueño de lo que responde `provider_key` o, sin proveedor, de lo que está en la subcapa
+/// `sublayer_key`, y si sigue instalado.
+fn assess_by(
+    snapshot: &WfpSnapshot,
+    provider_key: Option<&Key>,
+    sublayer_key: Option<&Key>,
+    provider: Option<&Provider>,
+    probe: &dyn SystemProbe,
+) -> OwnerStatus {
+    let identity = identify(snapshot, provider_key, sublayer_key, provider);
     let name = match identity.category {
         OwnerCategory::Rewall => "ReWALL".to_owned(),
         OwnerCategory::RewallTests => "tests de ReWALL".to_owned(),
@@ -281,9 +338,12 @@ pub(crate) fn assess(
         OwnerCategory::Windows | OwnerCategory::ThirdParty => match (identity.known, provider) {
             (Some(known), _) => known.name.to_owned(),
             (None, Some(p)) => p.name.clone(),
-            (None, None) => snapshot
-                .sublayer(&filter.sublayer_key)
-                .map_or_else(|| filter.sublayer_key.to_string(), |s| s.name.clone()),
+            (None, None) => match sublayer_key {
+                Some(key) => snapshot
+                    .sublayer(key)
+                    .map_or_else(|| key.to_string(), |s| s.name.clone()),
+                None => provider_key.map_or_else(String::new, ToString::to_string),
+            },
         },
     };
     let evidence = match identity.category {
@@ -486,13 +546,10 @@ fn normalize(text: &str) -> String {
         .collect()
 }
 
-/// Un texto de fuera, apto para citarlo en una línea: sin caracteres de control y como mucho
-/// [`MAX_QUOTED_CHARS`] caracteres.
+/// Un texto de fuera, apto para citarlo en una línea: sin caracteres de control ni de dirección
+/// del texto ([`display_text`]) y como mucho [`MAX_QUOTED_CHARS`] caracteres.
 fn quoted(text: &str) -> String {
-    let clean: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let clean = display_text(text);
     let clean = clean.trim();
     if clean.chars().count() > MAX_QUOTED_CHARS {
         let cut: String = clean.chars().take(MAX_QUOTED_CHARS - 1).collect();

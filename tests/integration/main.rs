@@ -1,6 +1,7 @@
 //! Tests de integración de ReWALL: combinan varios módulos sin tocar la WFP real (ver
 //! `tests/README.md`). Los prompts siguientes añaden aquí sus módulos.
 
+mod cli;
 mod diag_amwall;
 mod golden;
 mod live_probe;

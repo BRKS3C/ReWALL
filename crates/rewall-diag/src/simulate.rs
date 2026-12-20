@@ -398,7 +398,7 @@ fn filter_ref(p: &Prepared<'_>, index: usize) -> FilterRef {
 }
 
 /// Nombre corto de un campo: `IP_REMOTE_ADDRESS`.
-fn field_name(key: &Key) -> String {
+pub(crate) fn field_name(key: &Key) -> String {
     key.guid()
         .and_then(known_name)
         .map(|n| n.strip_prefix("FWPM_CONDITION_").unwrap_or(n).to_owned())

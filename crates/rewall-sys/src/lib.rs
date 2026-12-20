@@ -4,7 +4,8 @@
 //! si existe un archivo, "Programas instalados", las carpetas de programas y las rutas NT a
 //! rutas normales (prompt 09); las mayúsculas reales de esas rutas, la conversión normal → NT y
 //! la identidad de un programa: versión y firma (prompt 10). Y [`wfp`]: el estado de WFP en vivo,
-//! de solo lectura (prompt 11). Llegarán los eventos de red (12). Reglas (`CLAUDE.md`,
+//! de solo lectura (prompt 11), con los eventos de red (12). Para la CLI (13): "App Paths"
+//! ([`LiveProbe::app_paths`]) y el aviso de Ctrl+C ([`console::CtrlC`]). Reglas (`CLAUDE.md`,
 //! "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
@@ -16,6 +17,7 @@
 //! Ninguna consulta de [`LiveProbe`] necesita administrador; leer WFP ([`wfp`]) sí.
 
 mod appid;
+pub mod console;
 mod files;
 mod identity;
 mod live;

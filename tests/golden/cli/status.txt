@@ -1,0 +1,58 @@
+Estado de WFP de la copia «state.xml».
+
+  ¡Atención! Hay 1 proveedor huérfano: sus reglas siguen activas aunque su
+  programa ya no está, y pueden dejar sin red a cualquier programa. Para
+  saber si bloquean a uno: rewall why <programa>.
+    - amwall (cortafuegos): 472 filtros (456 persistentes) en la subcapa
+      «amwall sublayer», de peso 0xFFFE, por encima de todas las de Windows.
+      Su programa NO está instalado (no tiene servicio, su carpeta ya no
+      existe y no aparece entre los programas instalados).
+
+  Subcapas, de más a menos peso (Windows las consulta en este orden)
+    Peso    Filtros  Subcapa                           Dueño
+  ! 0xFFFE      472  amwall sublayer                   amwall: NO instalado
+    0xC000        0  Subnivel de auditoría integrado…  Windows
+    0xA001        0  Microsoft Corporation             Firewall de Windows
+    0xA000        0  Subnivel de túnel IPsec integra…  Windows
+    0x9000        0  Subnivel de túnel de salida de…   Windows
+    0x8800        0  Subnivel de Protección IPsec co…  Windows
+    0x8000        0  Subnivel universal integrado de…  Windows
+    0x7FFF        0  Subnivel de IPsec heredado inte…  Windows
+    0x4000        0  Subcapa de sockets seguros inte…  Windows
+    0x3000        0  Subnivel de dominio kerberos de…  Windows
+    0x2200        0  Subnivel de plantillas TCP inte…  Windows
+    0x2000        0  Subnivel de descarga TCP Chimne…  Windows
+    0x0008        1  Edge traversal Teredo Authoriza…  Windows
+    0x0007       26  Subcapa de aislamiento de aplic…  Firewall de Windows
+    0x0006        0  Subcapa de restricciones de esp…  Firewall de Windows
+    0x0005        0  Subnivel de protección de datos…  Firewall de Windows
+    0x0004       22  Subnivel de cuarentena MPSSVC i…  Firewall de Windows
+    0x0003      156  Subnivel de refuerzo de servici…  Firewall de Windows
+    0x0002      315  Subnivel de Firewall de Windows…  Firewall de Windows
+    0x0001       96  Subnivel de cruce seguro del pe…  Windows
+    0x0000        6  Subnivel de inspección integrad…  Windows
+
+    La subcapa de Windows con más peso pesa 0xC000. Por encima: «amwall
+    sublayer» (0xFFFE). Un bloqueo duro en ella no lo puede anular ninguna
+    regla de Windows.
+
+  Proveedores de otros programas, por el peso de su subcapa más alta
+    Filtros  Proveedor                         Qué es y si sigue instalado
+  !     472  amwall                            cortafuegos: NO instalado
+
+    Y 14 proveedores de Windows y de su Firewall, con 622 filtros.
+
+    ! = huérfano: de un programa que ya no está instalado (o probablemente
+    no).
+
+  Empates de peso
+    Ninguno: cada subcapa tiene un peso distinto.
+
+  Recogida de eventos
+    No se comprueba en una copia: es algo de este PC. Ejecuta rewall status
+    sin --state en una consola de administrador.
+
+  Notas
+    - Es una copia, no el estado de este PC: si siguen instalados los dueños
+      se ha comprobado en este PC, así que, si la copia es de otro equipo,
+      puede no coincidir.

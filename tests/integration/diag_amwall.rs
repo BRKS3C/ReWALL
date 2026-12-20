@@ -29,7 +29,7 @@ use rewall_model::{
 
 use crate::golden::assert_golden;
 
-const FIXTURE: &str = concat!(
+pub(crate) const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/fixtures/wfp/2026-12-18-amwall/state.xml"
 );
@@ -38,14 +38,14 @@ const AMWALL_PROVIDER: &str = "{c6d7462a-f26f-4f18-9f35-5ed442a6d98e}";
 const AMWALL_SUBLAYER: &str = "{af715b16-1777-40d4-a7ca-3ed388fa5201}";
 
 /// `appId` inventado de `java.exe` (prompt 07).
-const JAVA_NT: &str = r"\device\harddiskvolume2\program files\java\jdk-21\bin\java.exe";
-const JAVA_DOS: &str = r"C:\Program Files\Java\jdk-21\bin\java.exe";
+pub(crate) const JAVA_NT: &str = r"\device\harddiskvolume2\program files\java\jdk-21\bin\java.exe";
+pub(crate) const JAVA_DOS: &str = r"C:\Program Files\Java\jdk-21\bin\java.exe";
 
-static SNAP: LazyLock<WfpSnapshot> =
+pub(crate) static SNAP: LazyLock<WfpSnapshot> =
     LazyLock::new(|| rewall_netsh::read_state_file(FIXTURE).expect("el fixture se lee"));
 
 /// `curl.exe` de Windows, con sus mayúsculas reales.
-const CURL_DOS: &str = r"C:\Windows\System32\curl.exe";
+pub(crate) const CURL_DOS: &str = r"C:\Windows\System32\curl.exe";
 
 /// Lo que existe en el PC falso, con sus mayúsculas reales.
 const EXISTING: [&str; 2] = [JAVA_DOS, CURL_DOS];
@@ -85,7 +85,7 @@ fn curl_identity() -> ProgramIdentity {
 /// El PC después de desinstalar amwall: `\device\harddiskvolume2` es `C:`, existen `java.exe` y
 /// `curl.exe` (con una identidad fija) y no existe nada de amwall (ni su servicio ni su
 /// carpeta). El Firewall de Windows (`mpssvc`) está en marcha.
-struct AfterUninstall;
+pub(crate) struct AfterUninstall;
 
 impl SystemProbe for AfterUninstall {
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
@@ -148,7 +148,7 @@ fn layer_id(layer: Guid) -> u16 {
         .layer_id
 }
 
-fn event(filter_id: u64, layer: Guid, direction: Direction) -> NetEvent {
+pub(crate) fn event(filter_id: u64, layer: Guid, direction: Direction) -> NetEvent {
     NetEvent {
         // La hora del fixture (`timeStamp`).
         time: UtcTime::from_unix_seconds(1_797_613_014),

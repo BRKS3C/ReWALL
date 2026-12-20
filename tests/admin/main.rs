@@ -8,10 +8,11 @@
 //! ```
 //!
 //! Claude los lanza con `tests/admin/run-admin-tests.ps1` y la tarea `\Claude\AdminRunner`.
-//! Solo `eventos_de_red` crea objetos en WFP, y siempre en una sesión dinámica con el proveedor
-//! y la subcapa de los tests (`rewall_sys::wfp::test_support`): Windows los borra al cerrar la
+//! Solo `eventos_de_red` y `cli` crean objetos en WFP, y siempre en una sesión dinámica con el
+//! proveedor y la subcapa de los tests (`rewall_sys::wfp::test_support`): Windows los borra al cerrar la
 //! sesión o si el proceso muere.
 
+mod cli;
 mod enlace_a_la_red;
 mod eventos_de_red;
 mod wfp_en_vivo;

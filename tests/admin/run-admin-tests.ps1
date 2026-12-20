@@ -3,7 +3,8 @@
 # Se lanza desde una consola normal con la tarea \Claude\AdminRunner (tests/README.md):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 #
-# 1. cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture
+# 1. cargo build -p rewall-cli (el test de why --watch lanza rewall.exe) y
+#    cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture
 #    La salida va a target\admin-tests.log.
 # 2. Restos: en una carpeta nueva de %TEMP% (fuera del repositorio), netsh wfp show filters
 #    verbose=on y netsh wfp show state, y se buscan los GUID del proveedor y de la subcapa de
@@ -22,7 +23,10 @@ Set-Location $repo
 New-Item -ItemType Directory -Force (Join-Path $repo 'target') | Out-Null
 $log = Join-Path $repo 'target\admin-tests.log'
 
-cmd /c "cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture > target\admin-tests.log 2>&1"
+# El test de "rewall why --watch" lanza target\debug\rewall.exe: se compila antes (sin cambios,
+# no hace nada).
+cmd /c "cargo build -p rewall-cli > target\admin-tests.log 2>&1"
+cmd /c "cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture >> target\admin-tests.log 2>&1"
 $testExit = $LASTEXITCODE
 
 # Proveedor y subcapa de los tests (CLAUDE.md). Nunca los de ReWALL.

@@ -22,6 +22,7 @@ rewall-model = { path = "crates/rewall-model" }
 rewall-netsh = { path = "crates/rewall-netsh" }
 rewall-diag = { path = "crates/rewall-diag" }
 rewall-sys = { path = "crates/rewall-sys" }
+rewall-cli = { path = "crates/rewall-cli" }
 
 # Lints compartidos: cada crate los hereda con `[lints] workspace = true`, así que esta sección
 # tiene que existir. Una dependencia declarada antes de que ningún crate la use no es un fallo.
