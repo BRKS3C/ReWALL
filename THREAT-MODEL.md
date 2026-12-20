@@ -1,9 +1,9 @@
 # Threat model: ReWALL
 <!-- threat-model-format: 1 -->
 
-Borrador del 2026-12-20 (prompt 10a). Lo que lleva `(assumed)` no lo ha confirmado aún el
-usuario; lo que queda por revisar está en `PROGRESS.md`. Los cambios de este archivo los revisa
-el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
+Borrador del 2026-12-20 (prompt 10a; I23–I27, del prompt 10b). Lo que lleva `(assumed)` no lo
+ha confirmado aún el usuario; lo que queda por revisar está en `PROGRESS.md`. Los cambios de este
+archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
 ## System
 ReWALL es un cortafuegos de aplicaciones para Windows 10 22H2 y 11, en Rust, sobre la Windows
@@ -160,9 +160,25 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     valores de `MAX_VALUE_BYTES` y textos de `MAX_TEXT_CHARS`. Enforced:
     `crates/rewall-sys/src/registry.rs` `uninstall_entries`, `RegKey::subkeys`, `RegKey::string`.
   - I11 Los handles de Windows se liberan con `Drop`. Enforced:
-    `crates/rewall-sys/src/services.rs` `ScHandle`, `crates/rewall-sys/src/registry.rs` `RegKey`.
-- sinks: toda apertura o consulta de un archivo por su ruta (y, desde el prompt 10, la lectura
-  de su versión y su firma), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`.
+    `crates/rewall-sys/src/services.rs` `ScHandle`, `crates/rewall-sys/src/registry.rs` `RegKey`,
+    `crates/rewall-sys/src/files.rs` `OwnedHandle`.
+  - I23 Cada ruta se abre elemento a elemento, relativo al handle del anterior, con
+    `FILE_OPEN_REPARSE_POINT` y `FILE_OPEN_NO_RECALL`; un punto de reanálisis o un elemento que
+    no está entero en el disco no se sigue. Enforced: `crates/rewall-sys/src/files.rs`
+    `LocalPath::open_no_follow`, `open_in`, `reparse_policy`.
+  - I24 Nada vuelve a abrir una ruta por su nombre: existencia, mayúsculas reales, ruta NT,
+    versión y firma se leen del handle. Enforced: `crates/rewall-sys/src/files.rs` `real_case`,
+    `crates/rewall-sys/src/appid.rs` `dos_to_nt_path`, `crates/rewall-sys/src/signature.rs`
+    `signature`.
+  - I25 El recurso de versión se lee con un lector propio en Rust seguro y con límites.
+    Enforced: `crates/rewall-sys/src/pe.rs` `version_resource`,
+    `crates/rewall-sys/src/version.rs` `parse_version`.
+  - I26 Un `.mui` solo se usa si él y el programa tienen firma válida del mismo firmante y la
+    misma suma MUI. Enforced: `crates/rewall-sys/src/identity.rs` `trusted_translation`.
+  - I27 Los textos de un archivo (versión, firmante) se limpian antes de mostrarlos. Enforced:
+    `crates/rewall-sys/src/lib.rs` `clean_text`.
+- sinks: toda apertura de un archivo (`CreateFileW`, `NtCreateFile`), la lectura de su versión
+  y su firma (`ReadFile`, `WinVerifyTrust`), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`.
 
 ### S3 Motor de diagnóstico
 - paths: `crates/rewall-diag/src/**`

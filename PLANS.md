@@ -22,7 +22,7 @@ versión 1) y **Deseable** (después). La fase es la de "Fases", más abajo.
 | --- | --- | --- | --- |
 | R01 | Explicar un descarte: programa, filtro, capa, subcapa con su peso, proveedor, tipo de bloqueo (duro, blando o callout) y una conclusión en lenguaje claro | Imprescindible | 1 |
 | R02 | Explicar **sin evento** (análisis estático): simular el arbitraje de WFP para un programa y decir qué filtro ganaría y por qué | Imprescindible | 1 |
-| R03 | Identificar el programa: nombre legible, ejecutable, ruta normal (no NT), editor y firma digital | Imprescindible | 1 |
+| R03 | Identificar el programa: nombre legible, ejecutable, ruta normal (no NT), editor y firma digital. **Hecho** (prompts 10 y 10b) | Imprescindible | 1 |
 | R04 | Decir de quién es el filtro y **si su dueño sigue instalado**, con las pruebas y el grado de certeza | Imprescindible | 1 |
 | R05 | No perderse los casos raros: filtros sin `providerKey` dentro de una subcapa ajena, filtros en capas `*_DISCARD`, callouts y filtros que ya no existen | Imprescindible | 1 |
 | R06 | Proponer las acciones posibles según el caso de arbitraje (en la fase 1 solo se describen) | Imprescindible | 1 |
@@ -496,4 +496,18 @@ tests en verde y su informe en `tests/reports/`.
   para comprobarla, se autenticaría ante ese servidor con la cuenta del equipo (retransmisión
   NTLM). Por eso `SystemProbe` nunca toca la red: con una ruta que no es de una unidad local
   responde que no lo sabe. `LiveProbe` (prompts 09 y 10) lo cumple con su test.
+  - **Y una ruta local puede llevar a la red** por un enlace en una de sus carpetas (con el
+    Modo de desarrollador, sin administrador). Desde el prompt 10b, `LiveProbe` abre cada ruta
+    elemento a elemento sin seguir enlaces (`files.rs`, `LocalPath::open_no_follow`), lo lee
+    todo de ese handle y no vuelve a abrirla por su nombre (ni con
+    `FwpmGetAppIdFromFileName0`). Un enlace, un archivo de la nube o uno que no está entero en
+    el disco dan "no se sabe".
+  - **Pendiente**: el test con un enlace simbólico de verdad a `\\192.0.2.1\recurso\x.exe`
+    (que responda en menos de 1 s) necesita el Modo de desarrollador o administrador, y este PC
+    no lo tiene: va con los primeros tests de administrador (prompt 11). Hasta entonces se prueba
+    con *junctions* a una carpeta local.
+- **Textos traducidos de un programa** (`<idioma>\<archivo>.mui`): los pone cualquiera que pueda
+  crear una carpeta junto al programa. Desde el prompt 10b solo se usan si el programa y el
+  `.mui` tienen firma válida del mismo firmante y la misma suma MUI; si no, salen los textos del
+  propio programa (en inglés en los de Windows). Los programas sin firma no salen traducidos.
 - **Malware con la cuenta del usuario** podría manejar la interfaz (D11).

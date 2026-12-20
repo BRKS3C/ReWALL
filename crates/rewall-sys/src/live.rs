@@ -14,10 +14,11 @@ use crate::{appid, files, identity, paths, registry, services};
 pub struct LiveProbe;
 
 impl LiveProbe {
-    /// Ruta NT de WFP (`\device\harddiskvolume2\…`, en minúsculas) de un archivo que existe en
-    /// una unidad local, con `FwpmGetAppIdFromFileName0`: la que usa la condición
-    /// `FWPM_CONDITION_ALE_APP_ID` de un filtro. No necesita administrador. Con una ruta que no
-    /// es de una unidad local, `ProbeError` sin abrirla.
+    /// Ruta NT de WFP (`\device\harddiskvolume2\…`, con las letras ASCII en minúsculas) de un
+    /// archivo que existe en una unidad local: la que usa la condición
+    /// `FWPM_CONDITION_ALE_APP_ID` de un filtro, la misma que da `FwpmGetAppIdFromFileName0`.
+    /// Sale del archivo abierto sin seguir enlaces (`appid.rs`). No necesita administrador. Con
+    /// una ruta que no es de una unidad local o que pasa por un enlace, `ProbeError`.
     pub fn dos_to_nt_path(&self, path: &Path) -> Result<String, ProbeError> {
         appid::dos_to_nt_path(path)
     }
@@ -62,7 +63,7 @@ mod tests {
         let tree = TempTree::new("ida-y-vuelta");
         let nt = LiveProbe
             .dos_to_nt_path(&tree.file)
-            .expect("FwpmGetAppIdFromFileName0 no necesita administrador");
+            .expect("se abre sin administrador ni enlaces");
         // WFP la da como ruta de dispositivo, con las letras ASCII en minúsculas: las demás
         // (`Ñ`) se quedan como están (comprobado en Windows 11, 2026-12-19).
         assert!(nt.starts_with(r"\device\"), "{nt}");
