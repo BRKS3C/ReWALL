@@ -93,8 +93,13 @@ imprime OK o FALLA por cada comprobación y sale con 0 o 1. Se lanza igual, con
 
 Los tests de administrador de Rust están comprobados desde el 2026-12-20 (prompt 11):
 `admin/wfp_en_vivo.rs` (la WFP real leída con `rewall_sys::wfp`, sola y frente a `netsh wfp
-show state`) y `admin/enlace_a_la_red.rs` (enlaces simbólicos a `\\192.0.2.1\recurso` que
-`LiveProbe` no sigue). Ninguno crea objetos en WFP. La receta, con lo que hay que saber, está
+show state`), `admin/enlace_a_la_red.rs` (enlaces simbólicos a `\\192.0.2.1\recurso` que
+`LiveProbe` no sigue) y, desde el prompt 12, `admin/eventos_de_red.rs` (la recogida, el
+registro y un descarte provocado que llega por la suscripción). Solo este último crea objetos
+en WFP, y lo hace con `rewall_sys::wfp::test_support` (feature `test-support`, que activa
+`admin-tests`): una sesión dinámica con el proveedor y la subcapa de los tests y un único
+bloqueo de TCP a `192.0.2.1:9` en `ALE_AUTH_CONNECT_V4`. Un test nuevo que necesite un
+filtro de prueba lo saca de ahí, sin crear otros a mano. La receta, con lo que hay que saber, está
 en `SKILLS.md`, "Tests de administrador de Rust (`tests/admin/`)".
 
 ## Los tests que crean filtros usan sesiones WFP dinámicas

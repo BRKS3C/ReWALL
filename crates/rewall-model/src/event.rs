@@ -146,6 +146,79 @@ pub struct NetEvent {
     pub package_sid: Option<String>,
 }
 
+/// Bits de `FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS` (`fwpmtypes.h`): qué registra WFP
+/// además de lo de siempre (de salida, todo; de entrada, solo unicast).
+pub mod keywords {
+    /// `FWPM_NET_EVENT_KEYWORD_INBOUND_MCAST`: descartes de multicast de entrada.
+    pub const INBOUND_MCAST: u32 = 0x1;
+    /// `FWPM_NET_EVENT_KEYWORD_INBOUND_BCAST`: descartes de broadcast de entrada.
+    pub const INBOUND_BCAST: u32 = 0x2;
+    /// `FWPM_NET_EVENT_KEYWORD_CAPABILITY_DROP`: descartes por capacidades de apps de la Store.
+    pub const CAPABILITY_DROP: u32 = 0x4;
+    /// `FWPM_NET_EVENT_KEYWORD_CAPABILITY_ALLOW`: permisos por capacidades.
+    pub const CAPABILITY_ALLOW: u32 = 0x8;
+    /// `FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW`: también lo que se permite.
+    pub const CLASSIFY_ALLOW: u32 = 0x10;
+    /// `FWPM_NET_EVENT_KEYWORD_PORT_SCANNING_DROP`: descartes contra el escaneo de puertos.
+    pub const PORT_SCANNING_DROP: u32 = 0x20;
+
+    /// Los bits conocidos con su nombre corto, en orden.
+    pub const NAMES: &[(u32, &str)] = &[
+        (INBOUND_MCAST, "INBOUND_MCAST"),
+        (INBOUND_BCAST, "INBOUND_BCAST"),
+        (CAPABILITY_DROP, "CAPABILITY_DROP"),
+        (CAPABILITY_ALLOW, "CAPABILITY_ALLOW"),
+        (CLASSIFY_ALLOW, "CLASSIFY_ALLOW"),
+        (PORT_SCANNING_DROP, "PORT_SCANNING_DROP"),
+    ];
+}
+
+/// Estado de la recogida de eventos de red de WFP (requisito R09), tal como lo dan las
+/// opciones del motor. Leerlo no cambia nada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventCollectionStatus {
+    /// `FWPM_ENGINE_COLLECT_NET_EVENTS`: 0 apagada; cualquier otro valor (1 por defecto),
+    /// activada. `None` si WFP no dio un `FWP_UINT32`.
+    pub collect_net_events: Option<u32>,
+    /// `FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS` ([`keywords`]): 0 por defecto. `None` si
+    /// WFP no dio un `FWP_UINT32`.
+    pub keywords: Option<u32>,
+}
+
+impl EventCollectionStatus {
+    /// `Some(true)` si WFP registra los descartes (lo normal), `Some(false)` si la recogida
+    /// está apagada y `None` si no se sabe.
+    pub fn is_collecting(&self) -> Option<bool> {
+        self.collect_net_events.map(|value| value != 0)
+    }
+
+    /// `true` si las palabras clave son las de fábrica (0).
+    pub fn has_default_keywords(&self) -> bool {
+        self.keywords == Some(0)
+    }
+
+    /// Los nombres de los bits de palabras clave activos; los que no se conocen salen como
+    /// `0x…`.
+    pub fn keyword_names(&self) -> Vec<String> {
+        let Some(value) = self.keywords else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        let mut known = 0;
+        for &(bit, name) in keywords::NAMES {
+            known |= bit;
+            if value & bit != 0 {
+                names.push(name.to_owned());
+            }
+        }
+        let unknown = value & !known;
+        if unknown != 0 {
+            names.push(format!("0x{unknown:X}"));
+        }
+        names
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +240,44 @@ mod tests {
             UtcTime::from_unix_seconds(1_709_164_800).to_string(),
             "2024-02-29 00:00:00 UTC"
         );
+    }
+
+    #[test]
+    fn estado_de_la_recogida() {
+        // Lo de fábrica: activada y sin palabras clave.
+        let default = EventCollectionStatus {
+            collect_net_events: Some(1),
+            keywords: Some(0),
+        };
+        assert_eq!(default.is_collecting(), Some(true));
+        assert!(default.has_default_keywords());
+        assert!(default.keyword_names().is_empty());
+
+        // Lo que se vio en este PC el 2026-12-18 (prompt 02): 0x23.
+        let seen = EventCollectionStatus {
+            collect_net_events: Some(1),
+            keywords: Some(0x23),
+        };
+        assert!(!seen.has_default_keywords());
+        assert_eq!(
+            seen.keyword_names(),
+            ["INBOUND_MCAST", "INBOUND_BCAST", "PORT_SCANNING_DROP"]
+        );
+
+        // Apagada, con un bit que el modelo no conoce, y sin saber nada.
+        let off = EventCollectionStatus {
+            collect_net_events: Some(0),
+            keywords: Some(0x104),
+        };
+        assert_eq!(off.is_collecting(), Some(false));
+        assert_eq!(off.keyword_names(), ["CAPABILITY_DROP", "0x100"]);
+        let unknown = EventCollectionStatus {
+            collect_net_events: None,
+            keywords: None,
+        };
+        assert_eq!(unknown.is_collecting(), None);
+        assert!(!unknown.has_default_keywords());
+        assert!(unknown.keyword_names().is_empty());
     }
 
     #[test]

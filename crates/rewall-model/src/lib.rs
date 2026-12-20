@@ -7,7 +7,8 @@
 //!   [`Filter`]), con sus condiciones ([`Condition`]), acciones ([`FilterAction`]) y flags
 //!   ([`flags`]).
 //! - Fuerza de una acción en el arbitraje ([`ActionStrength`]).
-//! - Eventos de red ([`NetEvent`]) y la foto del estado de WFP ([`WfpSnapshot`]).
+//! - Eventos de red ([`NetEvent`]), el estado de su recogida ([`EventCollectionStatus`]) y la
+//!   foto del estado de WFP ([`WfpSnapshot`]).
 //! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]), incluida la identidad de un
 //!   programa ([`ProgramIdentity`]: versión y firma).
 //! - La identidad fija de ReWALL en WFP: proveedor, subcapa y su peso ([`identity`]).
@@ -32,7 +33,7 @@ pub mod wellknown;
 
 pub use action::{ActionStrength, ActionType, FilterAction};
 pub use condition::{Condition, ConditionValue, MatchType};
-pub use event::{Direction, NetEvent, NetEventKind, UtcTime};
+pub use event::{Direction, EventCollectionStatus, NetEvent, NetEventKind, UtcTime};
 pub use flags::Flags;
 pub use guid::{Guid, GuidParseError};
 pub use key::{Key, known_guid, known_name};

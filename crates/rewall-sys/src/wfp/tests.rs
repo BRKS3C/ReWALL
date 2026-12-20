@@ -7,8 +7,8 @@ use std::ptr::null_mut;
 
 use rewall_model::flags::{filter, provider, sublayer};
 use rewall_model::{
-    ActionType, ConditionValue, Guid, Key, MatchType, Provider, RequestedWeight, action,
-    known_name, layer, wellknown as wk,
+    ActionType, ConditionValue, Direction, Guid, Key, MatchType, NetEvent, NetEventKind, Provider,
+    RequestedWeight, action, known_name, layer, wellknown as wk,
 };
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform as api;
@@ -1280,6 +1280,373 @@ fn sin_administrador_se_abre_el_motor_pero_leer_da_acceso_denegado() {
         (false, Ok(_)) => panic!("sin administrador no se debería poder leer WFP"),
         (true, result) => {
             result.expect("como administrador se leen los filtros");
+        }
+    }
+}
+
+// --- Eventos de red --------------------------------------------------------------------------
+
+/// Un evento hecho a mano, todo a cero: sin flags, sin tipo conocido y con punteros nulos.
+fn zeroed_event() -> api::FWPM_NET_EVENT5 {
+    // SAFETY: todo a cero es un valor válido de esta estructura: enteros a 0, punteros nulos y
+    // uniones de enteros y punteros.
+    unsafe { std::mem::zeroed() }
+}
+
+/// UTF-16LE con un cero al final, como el `appId` que da WFP.
+fn utf16le(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain(Some(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+fn byte_blob(bytes: &mut [u8]) -> FWP_BYTE_BLOB {
+    FWP_BYTE_BLOB {
+        size: bytes.len() as u32,
+        data: bytes.as_mut_ptr(),
+    }
+}
+
+/// Un SID con una sola subautoridad (`S-1-<autoridad>-<sub>`), en un búfer alineado a 4.
+fn one_sub_sid(authority: u8, sub: u8) -> [u32; 3] {
+    let raw: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, authority, sub, 0, 0, 0];
+    let mut sid: [u32; 3] = [0; 3];
+    // SAFETY: se copian 12 bytes en un búfer de 12 bytes alineado a 4, como pide `SID`.
+    unsafe { std::ptr::copy_nonoverlapping(raw.as_ptr(), sid.as_mut_ptr().cast::<u8>(), 12) };
+    sid
+}
+
+/// FILETIME de un instante Unix.
+fn filetime(unix_seconds: u64) -> windows::Win32::Foundation::FILETIME {
+    let ticks = (unix_seconds + 11_644_473_600) * 10_000_000;
+    windows::Win32::Foundation::FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    }
+}
+
+fn convert_event(e: &api::FWPM_NET_EVENT5) -> NetEvent {
+    // SAFETY: el evento se ha construido en el test, con punteros a datos vivos o nulos.
+    unsafe { convert::net_event(e, &mut budget()) }.expect("cabe en el presupuesto")
+}
+
+const ALL_HEADER_FLAGS: u32 = api::FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET
+    | api::FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET
+    | api::FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET
+    | api::FWPM_NET_EVENT_FLAG_LOCAL_PORT_SET
+    | api::FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET
+    | api::FWPM_NET_EVENT_FLAG_APP_ID_SET
+    | api::FWPM_NET_EVENT_FLAG_USER_ID_SET
+    | api::FWPM_NET_EVENT_FLAG_IP_VERSION_SET
+    | api::FWPM_NET_EVENT_FLAG_PACKAGE_ID_SET;
+
+const APP: &str = "\\device\\harddiskvolume3\\program files\\ejemplo\\ejemplo.exe";
+
+#[test]
+fn las_constantes_de_eventos_coinciden_con_las_del_crate_windows() {
+    use rewall_model::event::{
+        NET_EVENT_TYPE_CAPABILITY_DROP, NET_EVENT_TYPE_CLASSIFY_DROP, keywords,
+    };
+    assert_eq!(
+        NET_EVENT_TYPE_CLASSIFY_DROP,
+        api::FWPM_NET_EVENT_TYPE_CLASSIFY_DROP.0 as u32
+    );
+    assert_eq!(
+        NET_EVENT_TYPE_CAPABILITY_DROP,
+        api::FWPM_NET_EVENT_TYPE_CAPABILITY_DROP.0 as u32
+    );
+    let pairs = [
+        (
+            keywords::INBOUND_MCAST,
+            api::FWPM_NET_EVENT_KEYWORD_INBOUND_MCAST,
+        ),
+        (
+            keywords::INBOUND_BCAST,
+            api::FWPM_NET_EVENT_KEYWORD_INBOUND_BCAST,
+        ),
+        (
+            keywords::CAPABILITY_DROP,
+            api::FWPM_NET_EVENT_KEYWORD_CAPABILITY_DROP,
+        ),
+        (
+            keywords::CAPABILITY_ALLOW,
+            api::FWPM_NET_EVENT_KEYWORD_CAPABILITY_ALLOW,
+        ),
+        (
+            keywords::CLASSIFY_ALLOW,
+            api::FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW,
+        ),
+        (
+            keywords::PORT_SCANNING_DROP,
+            api::FWPM_NET_EVENT_KEYWORD_PORT_SCANNING_DROP,
+        ),
+    ];
+    for (model, windows) in pairs {
+        assert_eq!(model, windows);
+    }
+    assert_eq!(keywords::NAMES.len(), pairs.len());
+}
+
+/// Un descarte v4 con todos los campos de la cabecera: fecha UTC, IPv4 en orden de host,
+/// puertos, `appId` en UTF-16LE con su cero, y los SID del usuario y del paquete como texto.
+#[test]
+fn un_descarte_v4_completo() {
+    let mut app = utf16le(APP);
+    let mut user = one_sub_sid(5, 18);
+    let mut package = one_sub_sid(0, 0);
+    let mut drop = api::FWPM_NET_EVENT_CLASSIFY_DROP2 {
+        filterId: 90_255,
+        layerId: 48,
+        reauthReason: 2,
+        originalProfile: 1,
+        currentProfile: 4,
+        msFwpDirection: 0x3901,
+        isLoopback: false.into(),
+        ..Default::default()
+    };
+    let mut e = zeroed_event();
+    e.header.timeStamp = filetime(1_797_613_014);
+    e.header.flags = ALL_HEADER_FLAGS;
+    e.header.ipVersion = api::FWP_IP_VERSION_V4;
+    e.header.ipProtocol = 6;
+    e.header.Anonymous1.localAddrV4 = 0xC000_020A;
+    e.header.Anonymous2.remoteAddrV4 = 0xC000_0201;
+    e.header.localPort = 50_000;
+    e.header.remotePort = 9;
+    e.header.appId = byte_blob(&mut app);
+    e.header.userId = user.as_mut_ptr().cast::<SID>();
+    e.header.packageSid = package.as_mut_ptr().cast::<SID>();
+    e.r#type = api::FWPM_NET_EVENT_TYPE_CLASSIFY_DROP;
+    e.Anonymous.classifyDrop = &mut drop;
+
+    let event = convert_event(&e);
+    assert_eq!(event.time.to_string(), "2026-12-18 16:56:54 UTC");
+    assert_eq!(
+        event,
+        NetEvent {
+            time: event.time,
+            kind: NetEventKind::ClassifyDrop {
+                filter_id: 90_255,
+                layer_id: 48,
+                direction: Direction::Outbound,
+                is_loopback: false,
+                reauth_reason: 2,
+                original_profile: 1,
+                current_profile: 4,
+            },
+            ip_protocol: Some(6),
+            local_addr: Some(Ipv4Addr::new(192, 0, 2, 10).into()),
+            remote_addr: Some(Ipv4Addr::new(192, 0, 2, 1).into()),
+            local_port: Some(50_000),
+            remote_port: Some(9),
+            app_id: Some(APP.to_owned()),
+            user_sid: Some("S-1-5-18".to_owned()),
+            package_sid: Some("S-1-0-0".to_owned()),
+        }
+    );
+}
+
+/// Los campos que las flags no marcan no se leen, aunque traigan datos; y una dirección
+/// necesita también `IP_VERSION_SET` y una versión v4 o v6.
+#[test]
+fn solo_se_copian_los_campos_que_marcan_las_flags() {
+    let mut app = utf16le(APP);
+    let mut user = one_sub_sid(5, 18);
+    let mut e = zeroed_event();
+    e.header.timeStamp = filetime(0);
+    e.header.ipVersion = api::FWP_IP_VERSION_V4;
+    e.header.ipProtocol = 17;
+    e.header.Anonymous1.localAddrV4 = 0xC000_020A;
+    e.header.Anonymous2.remoteAddrV4 = 0xC000_0201;
+    e.header.localPort = 1;
+    e.header.remotePort = 2;
+    e.header.appId = byte_blob(&mut app);
+    e.header.userId = user.as_mut_ptr().cast::<SID>();
+    // Un `packageSid` basura: sin su flag, ni se mira.
+    e.header.packageSid = 0x10 as *mut SID;
+
+    let none = convert_event(&e);
+    assert_eq!(none.ip_protocol, None);
+    assert_eq!((none.local_addr, none.remote_addr), (None, None));
+    assert_eq!((none.local_port, none.remote_port), (None, None));
+    assert_eq!(none.app_id, None);
+    assert_eq!((none.user_sid, none.package_sid), (None, None));
+    assert_eq!(none.kind, NetEventKind::Other(0));
+    assert_eq!(none.time.to_string(), "1970-01-01 00:00:00 UTC");
+
+    // Direcciones marcadas, pero sin `IP_VERSION_SET`: no se sabe qué miembro leer.
+    e.header.flags =
+        api::FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET | api::FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET;
+    let without_version = convert_event(&e);
+    assert_eq!(
+        (without_version.local_addr, without_version.remote_addr),
+        (None, None)
+    );
+
+    // Con la versión marcada pero que no es v4 ni v6 (`FWP_IP_VERSION_NONE`), tampoco.
+    e.header.flags |= api::FWPM_NET_EVENT_FLAG_IP_VERSION_SET;
+    e.header.ipVersion = api::FWP_IP_VERSION_NONE;
+    let other_version = convert_event(&e);
+    assert_eq!(
+        (other_version.local_addr, other_version.remote_addr),
+        (None, None)
+    );
+
+    // Solo la remota.
+    e.header.flags =
+        api::FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET | api::FWPM_NET_EVENT_FLAG_IP_VERSION_SET;
+    e.header.ipVersion = api::FWP_IP_VERSION_V4;
+    let remote_only = convert_event(&e);
+    assert_eq!(remote_only.local_addr, None);
+    assert_eq!(
+        remote_only.remote_addr,
+        Some(Ipv4Addr::new(192, 0, 2, 1).into())
+    );
+}
+
+/// IPv6 (16 bytes en orden de red), descartes por capacidad, otros tipos y un descarte sin sus
+/// datos.
+#[test]
+fn ipv6_capacidades_y_otros_tipos_de_evento() {
+    let local = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x10);
+    let remote = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+    let mut capability = api::FWPM_NET_EVENT_CAPABILITY_DROP0 {
+        networkCapabilityId: api::FWPM_APPC_NETWORK_CAPABILITY_INTERNET_CLIENT,
+        filterId: 77,
+        isLoopback: true.into(),
+    };
+    let mut e = zeroed_event();
+    e.header.flags = api::FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET
+        | api::FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET
+        | api::FWPM_NET_EVENT_FLAG_IP_VERSION_SET;
+    e.header.ipVersion = api::FWP_IP_VERSION_V6;
+    e.header.Anonymous1.localAddrV6 = FWP_BYTE_ARRAY16 {
+        byteArray16: local.octets(),
+    };
+    e.header.Anonymous2.remoteAddrV6 = FWP_BYTE_ARRAY16 {
+        byteArray16: remote.octets(),
+    };
+    e.r#type = api::FWPM_NET_EVENT_TYPE_CAPABILITY_DROP;
+    e.Anonymous.capabilityDrop = &mut capability;
+
+    let event = convert_event(&e);
+    assert_eq!(event.local_addr, Some(local.into()));
+    assert_eq!(event.remote_addr, Some(remote.into()));
+    assert_eq!(
+        event.kind,
+        NetEventKind::CapabilityDrop {
+            capability: api::FWPM_APPC_NETWORK_CAPABILITY_INTERNET_CLIENT.0 as u32,
+            filter_id: 77,
+            is_loopback: true,
+        }
+    );
+
+    // Un descarte sin sus datos queda como otro tipo, con su número.
+    e.r#type = api::FWPM_NET_EVENT_TYPE_CLASSIFY_DROP;
+    e.Anonymous.classifyDrop = null_mut();
+    assert_eq!(convert_event(&e).kind, NetEventKind::Other(3));
+    e.r#type = api::FWPM_NET_EVENT_TYPE_CAPABILITY_DROP;
+    e.Anonymous.capabilityDrop = null_mut();
+    assert_eq!(convert_event(&e).kind, NetEventKind::Other(7));
+    // Un fallo de IKE (tipo 0) no se distingue: su puntero ni se mira.
+    e.r#type = api::FWPM_NET_EVENT_TYPE_IKEEXT_MM_FAILURE;
+    e.Anonymous.ikeMmFailure = 0x10 as *mut _;
+    assert_eq!(convert_event(&e).kind, NetEventKind::Other(0));
+}
+
+/// Un `appId` raro no rompe nada: sin cero final, con un byte suelto, con UTF-16 mal formado,
+/// vacío o sin datos.
+#[test]
+fn un_app_id_raro_no_rompe_nada() {
+    fn app_id(bytes: &mut [u8]) -> Option<String> {
+        let mut e = zeroed_event();
+        e.header.flags = api::FWPM_NET_EVENT_FLAG_APP_ID_SET;
+        e.header.appId = byte_blob(bytes);
+        convert_event(&e).app_id
+    }
+    // Sin cero final y con un byte de más.
+    let mut odd: Vec<u8> = "abc".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    odd.push(b'x');
+    assert_eq!(app_id(&mut odd).as_deref(), Some("abc"));
+    // Lo que va después del primer cero no cuenta.
+    let mut after_zero = utf16le("abc");
+    after_zero.extend(utf16le("def"));
+    assert_eq!(app_id(&mut after_zero).as_deref(), Some("abc"));
+    // Un sustituto suelto (0xD800) se cambia por `�`.
+    let mut lone: Vec<u8> = [0x61u16, 0xD800, 0x62, 0]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(app_id(&mut lone).as_deref(), Some("a\u{FFFD}b"));
+    // Vacío, solo un cero o sin datos: no hay programa.
+    assert_eq!(app_id(&mut []), None);
+    assert_eq!(app_id(&mut [0, 0]), None);
+    let mut e = zeroed_event();
+    e.header.flags = api::FWPM_NET_EVENT_FLAG_APP_ID_SET;
+    e.header.appId = FWP_BYTE_BLOB {
+        size: 1000,
+        data: null_mut(),
+    };
+    assert_eq!(convert_event(&e).app_id, None);
+}
+
+/// Lo que se copia de un evento se cobra de su presupuesto antes de copiarlo.
+#[test]
+fn un_evento_tiene_presupuesto() {
+    assert_eq!(super::MAX_EVENT_BYTES, 256 * 1024);
+    // 1000 caracteres y el cero: 1001 unidades UTF-16, hasta 3003 bytes en UTF-8.
+    let mut app = utf16le(&"x".repeat(1000));
+    let mut e = zeroed_event();
+    e.header.flags = api::FWPM_NET_EVENT_FLAG_APP_ID_SET;
+    e.header.appId = byte_blob(&mut app);
+    let cost = size_of::<NetEvent>() + 3003;
+    // SAFETY (los dos): evento hecho en el test, con punteros a datos vivos.
+    assert_eq!(
+        unsafe { convert::net_event(&e, &mut Budget::new(cost - 1)) },
+        Err(OverBudget)
+    );
+    let event = unsafe { convert::net_event(&e, &mut Budget::new(cost)) }.expect("cabe justo");
+    assert_eq!(event.app_id.map(|a| a.len()), Some(1000));
+}
+
+#[test]
+fn la_recogida_apagada_se_reconoce_en_el_error() {
+    let disabled = WfpError::Api {
+        call: "FwpmNetEventEnum5",
+        code: 0x8032_0013,
+    };
+    assert!(disabled.is_net_events_disabled());
+    assert!(!disabled.is_access_denied());
+    let text = disabled.to_string();
+    assert!(
+        text.starts_with("FwpmNetEventEnum5 devolvió 0x80320013"),
+        "{text}"
+    );
+    assert!(text.contains("recogida de eventos"), "{text}");
+    let denied = WfpError::Api {
+        call: "FwpmNetEventEnum5",
+        code: 5,
+    };
+    assert!(!denied.is_net_events_disabled());
+}
+
+/// Sin administrador, leer el estado de la recogida, el registro o suscribirse da "acceso
+/// denegado"; como administrador, funciona. No cambia nada en WFP.
+#[test]
+fn sin_administrador_los_eventos_dan_acceso_denegado() {
+    let engine = Engine::open().expect("cualquiera puede abrir el motor");
+    let status = engine.event_collection_status();
+    let events = engine.net_events();
+    let subscription = super::subscribe();
+    if is_elevated() {
+        status.expect("como administrador se lee la recogida");
+        events.expect("como administrador se lee el registro");
+        subscription.expect("como administrador se suscribe");
+    } else {
+        for error in [status.err(), events.err(), subscription.err()] {
+            let error = error.expect("sin administrador no se debería poder");
+            assert!(error.is_access_denied(), "{error}");
         }
     }
 }
