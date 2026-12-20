@@ -219,15 +219,26 @@ sin la aprobación explícita del usuario.
 
 Decisión del usuario (2026-12-18): **cada vez que se cambia el proyecto, si el cambio lo pide,
 se buscan vulnerabilidades** antes de darlo por bueno. Claude decide si hace falta con esta
-guía, y el resultado va al informe de `tests/reports/` (filas "`cargo audit`" y "Revisión de
+guía, y el resultado va al informe de `tests/reports/` (filas "Dependencias" y "Revisión de
 seguridad" de la plantilla).
+
+**Todas las búsquedas de vulnerabilidades y auditorías se hacen con la skill
+`security-audit`** de Cloudflare (decisión del usuario, 2026-12-20; aquí y en ProDOCS). Está
+instalada en `~\.claude\skills\security-audit` y sustituye a `/security-review` y a
+`cargo audit`. Receta en `SKILLS.md`, "Revisión de seguridad con la skill `security-audit`".
 
 - **No hace falta** en cambios solo de documentación ni en los que no tocan código,
   dependencias ni scripts.
-- **`cargo audit`** (avisos de RustSec sobre las dependencias) siempre que cambie
-  `Cargo.lock`: dependencia nueva, actualizada o quitada. Receta en `SKILLS.md`.
-- **Revisión del cambio** (el diff de la rama, con la skill `/security-review` de Claude Code
-  y esta lista) si toca alguno de estos puntos:
+- **Dependencias**, siempre que cambie `Cargo.lock` (dependencia nueva, actualizada o
+  quitada): `deps/scan-deps.cjs --advisories --yes` de la skill. Consulta OSV, que incluye
+  los avisos de RustSec. El usuario aprobó (2026-12-20), de forma permanente, que envíe a
+  `api.osv.dev` los nombres y versiones de los crates públicos sin preguntar; los crates del
+  workspace nunca se envían.
+- **Revisión del cambio**: el modo *diff review* de la skill sobre el diff de la rama (pedir
+  *"security review of this branch against main"*). Claude construye el paquete con
+  `build-packet.cjs`, hace él mismo la revisión de solo lectura que pide el paquete y pasa
+  `gate.cjs`. Toca si el cambio afecta a alguno de estos puntos, que el revisor mira además
+  de lo que diga el paquete:
   - `unsafe` o `rewall-sys`: `// SAFETY:` correcto, tamaños y punteros de la API comprobados,
     memoria y handles liberados con `Drop`.
   - Datos que llegan de fuera: XML de netsh, eventos de WFP, mensajes del named pipe,
@@ -238,8 +249,17 @@ seguridad" de la plantilla).
   - Escribir o borrar objetos de WFP, sobre todo ajenos.
   - Scripts que se ejecutan como administrador (`\Claude\AdminRunner`, `tests\admin\`).
   - Secretos o datos personales que pudieran acabar en el repositorio.
+- **Auditoría completa** (modo *unit review*): al cerrar cada fase y antes de publicar una
+  versión, o cuando el usuario la pida. Lanza decenas de agentes: antes se enseña al usuario
+  lo que calcula `advise.cjs` (agentes, tiempo y coste) y se espera su aprobación.
+- **Modelo de amenazas**: `THREAT-MODEL.md` en la raíz, que la skill lee en cada revisión. Lo
+  escribe el usuario o un borrador que él revisa; los cambios en él los revisa el usuario.
+- **Lo que sale de la skill se queda en el PC**: paquetes, respuestas e informes van a
+  `%LOCALAPPDATA%\security-audit\ReWALL\<fecha>-<rama>\`, nunca al repositorio (pueden
+  describir fallos sin arreglar). Al informe de `tests/reports/` va el resumen.
 - **Si se encuentra algo**, es un bug: test que lo reproduzca, arreglo y nueva revisión. No se
-  fusiona hasta que esté resuelto, salvo que el usuario lo acepte de forma explícita.
+  fusiona hasta que esté resuelto, salvo que el usuario lo acepte de forma explícita. Cuenta
+  todo hallazgo de la skill, bloquee el `gate` o no (el `gate` solo bloquea desde `high`).
 - **El arreglo va en el programa**, nunca en la prueba: no se suaviza el test que reproduce
   el fallo, ni se quita un punto de esta lista, ni se rebaja un hallazgo para darlo por
   resuelto (ver "Se adapta el programa a los tests, no los tests al programa").
@@ -286,6 +306,9 @@ seguridad" de la plantilla).
   termina su proceso, solo el del perfil `.cache\chrome-devtools-mcp`. Receta en `SKILLS.md`.
 - **Administrador sin UAC**: lo que necesite administrador se lanza con la tarea
   `\Claude\AdminRunner`, nunca con `Start-Process -Verb RunAs` (ver "Entorno").
+- **Seguridad**: toda búsqueda de vulnerabilidades o auditoría, con la skill
+  **`security-audit`** (ver "Revisión de seguridad de cada cambio"), no con `/security-review`
+  ni `cargo audit`.
 
 ## Estructura del repositorio
 

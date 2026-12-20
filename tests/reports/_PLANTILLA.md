@@ -17,8 +17,8 @@ Copia este archivo como `tests/reports/AAAA-MM-DD-<rama>.md` y rellénalo antes 
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ / ❌ | |
 | `cargo test --workspace` | ✅ / ❌ | N pasan, N fallan |
 | Tests de administrador (`admin/`) | ✅ / ❌ / no aplica | N pasan, N fallan. Motivo si no aplica |
-| `cargo audit` | ✅ / ❌ / no aplica | avisos de RustSec en las dependencias. No aplica si no cambió `Cargo.lock` |
-| Revisión de seguridad del cambio | ✅ / ❌ / no aplica | qué se revisó (`/security-review` y la lista de `CLAUDE.md`, "Revisión de seguridad de cada cambio") y qué salió. No aplica si no toca ninguno de sus puntos |
+| Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | ✅ / ❌ / no aplica | avisos de OSV (incluye RustSec) en las dependencias. No aplica si no cambió `Cargo.lock` |
+| Revisión de seguridad del cambio (`security-audit`, *diff review*) | ✅ / ❌ / no aplica | código del `gate`, cada hallazgo con su severidad (bloquee o no) y qué se hizo con él, y los puntos de la lista de `CLAUDE.md`, "Revisión de seguridad de cada cambio", que tocaba. No aplica si no toca ninguno |
 | Sin restos de los tests en WFP | ✅ / ❌ / no aplica | coincidencias del GUID del proveedor de los tests en `netsh wfp show filters` (debe ser 0) |
 | Prueba manual | ✅ / ❌ / no aplica | qué se probó y cómo |
 

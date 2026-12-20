@@ -28,9 +28,34 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Copia del ejecutor de administrador**: fusionada en `main` (prompt 10c).
   `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
   `C:\ProgramData\ClaudeAdmin` ya existe; el instalado no se usa para nada.
-- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
+- **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
+  con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). Su
+  primera revisión sacó un hallazgo medio en `install.ps1` que se arregla en el prompt 10c.
+- **Siguiente paso**: `prompts/10a-modelo-de-amenazas.md`; después, el 10b y el 10c.
 
 ## Historial
+
+### 2026-12-20 — Skill `security-audit` para toda la seguridad (sin prompt)
+
+- **Hecho**:
+  - Instalada la skill de Cloudflare (`github.com/cloudflare/security-audit-skill`, MIT,
+    commit `ff8913c`) en `~\.claude\skills\security-audit`, a nivel de usuario (sirve
+    también en ProDOCS). Antes se revisaron sus scripts: solo usan la red para OSV y los
+    registros de paquetes, y lanzan los CLI de los agentes.
+  - Decisión del usuario: **todas las búsquedas de vulnerabilidades y auditorías, con esa
+    skill**, en lugar de `/security-review` y `cargo audit`. Dependencias con
+    `scan-deps.cjs --advisories`, con su aprobación permanente para enviar a OSV los crates
+    públicos. Regla en `CLAUDE.md`, R40 y decisión en `PLANS.md`, `MEMORY.md`, receta en
+    `SKILLS.md`, plantilla de informes, prompts 10b y 14, y lo mismo en ProDOCS.
+  - Prompts nuevos: 10a (borrador de `THREAT-MODEL.md`, antes del 10b) y 10c (crear la
+    carpeta del ejecutor de forma atómica).
+  - Además, en ReWALL y ProDOCS: cada prompt se borra en cuanto deja de servir, y
+    `prompts/README.md` dice cuál es el siguiente.
+- **Tests**: la skill, probada en Windows: `advise.cjs` (9 unidades), `scan-deps.cjs` (28
+  crates públicos, 0 avisos) y un *diff review* completo del cambio del 10c, con `gate.cjs`
+  en 0 y un hallazgo medio, que no bloquea: la carrera de `install.ps1`. El usuario decidió
+  arreglarlo (prompt 10c).
+- **Siguiente paso**: `prompts/10a-modelo-de-amenazas.md`.
 
 ### 2026-12-20 — Prompt 10c: copia del ejecutor de administrador, terminada
 

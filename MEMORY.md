@@ -33,8 +33,13 @@ se borra.
   segundo plano; aquí y en ProDOCS. (2026-12-18)
 - Tiene otro proyecto Rust, **ProDOCS** (`..\ProDOCS`), con la misma organización.
   (2026-12-18)
-- **Tras cada cambio, si hace falta, pruebas de vulnerabilidades** (`cargo audit` y revisión
+- **Tras cada cambio, si hace falta, pruebas de vulnerabilidades** (dependencias y revisión
   del cambio). Regla en `CLAUDE.md`, "Revisión de seguridad de cada cambio". (2026-12-18)
+- **Todas las búsquedas de vulnerabilidades y auditorías, con la skill `security-audit`** de
+  Cloudflare (`~\.claude\skills\security-audit`), no con `/security-review` ni
+  `cargo audit`. Aquí y en ProDOCS. Aprobó de forma permanente que su comprobación de
+  dependencias envíe a OSV los nombres y versiones de los crates públicos sin preguntar.
+  (2026-12-20)
 - **La interfaz de ReWALL tiene que verse lo más moderna posible**, que no quede fea.
   Requisito R39 en `PLANS.md`. (2026-12-18)
 - **ReWALL se publicará como `.exe` para que lo use quien quiera**, no solo el usuario: todo

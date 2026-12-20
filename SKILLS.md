@@ -553,6 +553,62 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   carpeta que ya existe con `Todos:(OI)(CI)F` y con un junction; con una carpeta nueva
   instala con los permisos correctos). Antes del arreglo, ese test fallaba.
 
+### Revisión de seguridad con la skill `security-audit`
+- **Cuándo**: toda búsqueda de vulnerabilidades o auditoría (`CLAUDE.md`, "Revisión de
+  seguridad de cada cambio"). Aquí y en ProDOCS.
+- **Qué es**: la skill de Cloudflare (`github.com/cloudflare/security-audit-skill`, licencia
+  MIT), commit `ff8913c`, copiada (no enlazada) en `~\.claude\skills\security-audit`, con su
+  `LICENSE` y `VERSION-INSTALADA.txt`. Son instrucciones en Markdown y scripts de Node sin
+  dependencias (Node 18 o superior; aquí, v22). Tres modos: *diff review* (un cambio, un solo
+  revisor, que es Claude), *unit review* (auditoría completa: un agente por unidad de unos 12
+  archivos y pasadas posteriores) y la auditoría de seis fases (con sandbox; no se usa).
+- **Cómo, revisión de un cambio** (Git Bash, en la raíz del repositorio, en la rama):
+  ```bash
+  S=~/.claude/skills/security-audit
+  OUT="$LOCALAPPDATA/security-audit/ReWALL/$(date +%F)-<rama>"
+  node "$S/diff-review/build-packet.cjs" --base main --head HEAD \
+    --out "$OUT/review-packet.md" --meta "$OUT/review-meta.json"
+  ```
+  1. Salida 0: paquete listo (una línea dice cuántos archivos entran y si hay modelo de
+     amenazas). 10: nada que revisar (solo documentación, tests o lockfiles). 2: error.
+  2. Claude lee `review-packet.md` entero y hace de revisor como dice: solo leer archivos,
+     sin ejecutar nada ni lanzar subagentes. Su respuesta JSON va a `$OUT/review-output.txt`.
+  3. `node "$S/diff-review/gate.cjs" --input "$OUT/review-output.txt" --meta "$OUT/review-meta.json" --repo . --markdown "$OUT/review-comment.md" --json "$OUT/review-result.json"`.
+     Salida 0: pasa; 1: bloquea (desde `high`); 2: la revisión no se hizo (nunca es "sin
+     hallazgos"); 4: el paquete no tenía todo el cambio (es un fallo).
+  4. Al informe de `tests/reports/`: el código del `gate` y cada hallazgo, bloquee o no.
+  - Trabajo sin commit: `--head WORKTREE`.
+- **Cómo, dependencias**: `node "$S/deps/scan-deps.cjs" --repo . --out "$OUT" --advisories --yes`,
+  y leer `$OUT/deps.md`. Un aviso no es aún un hallazgo: si sale alguno, se decide si el
+  código de ReWALL llega a lo afectado; si llega, es un bug.
+- **Cómo, auditoría completa**: pedir *"security audit this codebase"*. La skill ejecuta
+  `advise.cjs --repo .`, enseña los agentes, el tiempo y sus preguntas, y espera la aprobación
+  del usuario; después sigue su `UNIT-REVIEW.md`. Los subagentes, de tipo `general-purpose`
+  con el modelo explícito, no `Explore`.
+- **Ojo**:
+  - Recomienda un contenedor o VM y arrancar el agente fuera del repositorio. Aquí se usa en
+    el PC y dentro del repositorio porque el código es nuestro; `advise.cjs` avisa de que no
+    ve un contenedor, y se sigue. Dentro del repositorio, el revisor ve `CLAUDE.md`: no lo
+    toma como instrucciones sobre qué reportar.
+  - `build-packet.cjs` lee `THREAT-MODEL.md` de la **base** del cambio (la merge-base con
+    `main`): una rama creada antes de que existiera no lo usa hasta que se fusiona `main` en
+    ella. Un cambio del modelo no cuenta en su propia revisión.
+  - `OUT` siempre fuera del repositorio: con `--head WORKTREE`, un archivo nuevo dentro sería
+    parte del cambio, y los informes pueden describir fallos sin arreglar.
+  - Envía datos fuera en dos casos: `scan-deps.cjs --advisories` (nombres y versiones de los
+    crates públicos a OSV; aprobado sin preguntar) y `--outdated` o `--fetch-sources`
+    (descargas de los registros; no aprobado: preguntar antes).
+  - Actualizarla: clonar con `git clone --depth 1` en una carpeta nueva y vacía del
+    scratchpad, mirar qué ha cambiado (sobre todo red y procesos en los `.cjs`) y copiar de
+    nuevo: `rm -rf ~/.claude/skills/security-audit && cp -rL <clon>/skills/security-audit ~/.claude/skills/security-audit`,
+    más `LICENSE` y `VERSION-INSTALADA.txt`.
+- **Comprobado**: 2026-12-20. Claude Code la lista como `security-audit`. En ReWALL:
+  `advise.cjs` (9 unidades y 58 archivos; una auditoría completa serían unos 31 agentes y
+  0,7 h a esfuerzo *medium*), `scan-deps.cjs --advisories --yes` (28 crates públicos, 0
+  avisos) y un *diff review* completo del cambio del prompt 10c: paquete de 46 KB, revisión
+  en la sesión y `gate.cjs` con código 0 y un hallazgo medio, que no bloquea (la carrera de
+  `install.ps1`; se arregla en el prompt 10c).
+
 ### Cerrar el navegador del MCP de Helium
 - **Cuándo**: siempre, en cuanto se deja de usar el navegador. El usuario no quiere que se
   quede en segundo plano (ocupaba 9 procesos y unos 600 MB).
@@ -677,8 +733,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     usuario, SID y nombre del equipo): nunca se sube (`CLAUDE.md`, "Datos personales"). Su
     versión anonimizada está en `tests\fixtures\`. Para conservar el original, copiarlo
     aparte (USB o nube personal).
-  - La configuración global de Claude Code (`~\.claude\`: `CLAUDE.md` global, la skill de
-    graphify y el MCP de Helium), que no es del proyecto.
+  - La configuración global de Claude Code (`~\.claude\`: `CLAUDE.md` global, las skills de
+    graphify y `security-audit` y el MCP de Helium), que no es del proyecto.
 - **Cómo**:
   1. Instalar git, gh (`gh auth login` con la cuenta `BRKS3C`), Rust 1.100.1 (MSVC) y Visual
      Studio 2022 Build Tools (MSVC 14.44). Detalle en el `SKILLS.md` de ProDOCS, "Rust".
@@ -699,6 +755,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
      "Ejecutar como administrador sin aviso de UAC") y repetir. Después, probarlo con un
      script de `jobs\` y con `tests\admin\claude-admin-install.ps1`.
   6. graphify: instalar `uv` y `uv tool install graphifyy`, y seguir la receta "graphify".
+  7. Skill `security-audit`: instalar Node.js 18 o superior y copiarla como dice la receta
+     "Revisión de seguridad con la skill `security-audit`" ("Actualizarla").
 - **Ojo**:
   - `install.ps1` crea la tarea a nombre de `$env:USERNAME`. Si la cuenta de Windows no es
     administradora y el aviso de UAC pide otra cuenta, la tarea y `%LOCALAPPDATA%` serían los
@@ -814,38 +872,11 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   error, pero ensucian la salida.
 - **Comprobado**: 2026-12-18 con cargo 1.100.1.
 
-### Revisar las dependencias con `cargo audit`
-- **Cuándo**: siempre que cambie `Cargo.lock` (dependencia nueva, actualizada o quitada),
-  antes de fusionar; el resultado va a la fila "`cargo audit`" del informe de
-  `tests/reports/` ("Revisión de seguridad de cada cambio" en `CLAUDE.md`). Conviene repetirlo
-  de vez en cuando en `main`: salen avisos nuevos sobre versiones que ya estaban.
-- **Cómo**: `cargo audit` en la raíz del repositorio. Descarga o actualiza la base de avisos
-  de RustSec (un repositorio git en `%USERPROFILE%\.cargo\advisory-db`), actualiza el índice
-  de crates.io y revisa `Cargo.lock`; tarda unos 5 s. Variantes:
-  - `cargo audit --deny warnings`: falla también con avisos (*unmaintained*, *unsound*,
-    *yanked*).
-  - `cargo audit --json`: resumen exacto (`vulnerabilities.count`, `warnings` y la versión
-    de la base en `database`).
-  - `cargo audit --no-fetch`: sin red, con la copia local de la base.
-  - Instalación, si falta: `cargo install cargo-audit --locked`.
-- **Ojo**:
-  - Código de salida: 1 si hay alguna vulnerabilidad; 0 si solo hay avisos (comprobado con
-    uno *unmaintained*, que sale como `warning: 1 allowed warning found`). Para que también
-    fallen, `--deny warnings`.
-  - Solo mira `Cargo.lock`: una dependencia de `[workspace.dependencies]` que nadie usa
-    (ahora `windows`) no está en el lock y no se audita hasta que un crate la use.
-  - Cada aviso trae `Crate`, `Version`, `Title`, `ID` (`RUSTSEC-…`) y `Solution` (versión
-    que lo arregla o "No fixed upgrade is available!").
-  - Si sale algo, no se arregla de paso: rama `fix/…`, `cargo update -p <crate>` (o subir la
-    versión en `Cargo.toml` si el arreglo sale de su rango), comprobaciones de la regla de
-    oro e informe. `--ignore RUSTSEC-…` solo con el visto bueno del usuario.
-  - `cargo audit --version` escribe `cargo-audit-audit 0.23.0`, con el nombre repetido: es
-    normal.
-- **Comprobado**: 2026-12-19 (prompt 04a), cargo-audit 0.23.0 y base de 1662 avisos. En
-  ReWALL: 0 vulnerabilidades y 0 avisos en los 19 paquetes de `Cargo.lock`; `--deny warnings`,
-  `--json` y `--no-fetch` devuelven 0. Con un proyecto desechable (`smallvec` 1.6.0 y
-  `ansi_term` 0.12.1): sale `RUSTSEC-2021-0003` y devuelve 1; dejando solo el aviso
-  *unmaintained* (`RUSTSEC-2021-0139`) devuelve 0, y con `--deny warnings`, 1.
+### Revisar las dependencias (antes con `cargo audit`)
+- **Desde el 2026-12-20 no se usa `cargo audit`**: las dependencias se revisan con la skill
+  `security-audit` (`scan-deps.cjs --advisories`, que consulta OSV, con los avisos de
+  RustSec). Receta en "Revisión de seguridad con la skill `security-audit`".
+- **Comprobado**: 2026-12-20 (decisión del usuario).
 
 ### Regenerar la tabla de GUID conocidos de WFP
 - **Cuándo**: si cambia el Windows SDK o falta un nombre de `fwpmu.h` en

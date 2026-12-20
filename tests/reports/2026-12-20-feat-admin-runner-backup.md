@@ -83,3 +83,22 @@ cambiar `runner.ps1` y conseguir administrador a través de la tarea.
 **Se fusiona**, porque el test que reproducía el fallo pasa tras el arreglo, la nueva revisión
 de seguridad no deja hallazgos, `scripts\check.ps1` está en verde y la copia coincide con lo
 instalado salvo el `install.ps1` corregido.
+
+## Revisión posterior con `security-audit` (2026-12-20, tras la fusión)
+
+Desde este día, todas las búsquedas de vulnerabilidades se hacen con la skill
+`security-audit` (decisión del usuario). Para probarla, se pasó su *diff review* sobre este
+mismo cambio ya fusionado (base: el primer padre de la fusión; cabeza: la punta de la rama),
+sin modelo de amenazas. Paquete de 46 KB con los diffs de `install.ps1`, `runner.ps1`,
+`Invoke-Admin.ps1` y `CLAUDE.md`. Revisión en la sesión y `gate.cjs` con código 0: **un
+hallazgo medio, que no bloquea** (el `gate` bloquea desde `high`).
+
+- **Hallazgo** (medio, confianza media, CWE-367): la carrera entre la comprobación y la
+  creación de la carpeta, la misma que la revisión anterior dejó por debajo de su umbral (ver
+  "Problemas encontrados"). Si otra cuenta sin administrador la gana, se queda con un handle
+  con `WRITE_DAC` que los `icacls` y las comprobaciones con `Get-Acl` no ven. Tras la
+  instalación, podría cambiar `runner.ps1` y conseguir administrador.
+- **Decisión del usuario**: arreglarlo. Va en el prompt 10c (`fix/admin-install-atomic`):
+  crear la carpeta con `CreateDirectoryW` y el descriptor protegido desde el primer momento.
+- Comprobación de dependencias de la skill (`scan-deps.cjs --advisories --yes`) sobre ReWALL:
+  28 crates públicos, 0 avisos.
