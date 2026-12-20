@@ -649,9 +649,17 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     puede crearla antes y darse permisos que `icacls /grant:r` no quita. El instalado ya no
     se usa para nada; para reinstalar, siempre el de la copia.
   - El `install.ps1` corregido **se niega si `C:\ProgramData\ClaudeAdmin` ya existe** (o es
-    un enlace): para reinstalar, desinstalar antes (los dos pasos de arriba). Pone los
-    permisos antes de copiar, comprueba con `Get-Acl` que solo hay SYSTEM y Administradores
-    con control total y Usuarios sin escritura, y sale con 1 si algo falla.
+    un enlace): para reinstalar, desinstalar antes (los dos pasos de arriba). Comprueba con
+    `Get-Acl` que solo hay SYSTEM y Administradores con control total y Usuarios sin
+    escritura, y sale con 1 si algo falla.
+  - **La carpeta se crea de forma atómica y con sus permisos desde el primer momento**
+    (2026-12-20, prompt 10c): `CreateDirectoryW` por P/Invoke (`Add-Type`) con un
+    `SECURITY_ATTRIBUTES` que ya lleva el descriptor protegido
+    (`O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)`). Falla con 183 si ya
+    hay algo con ese nombre, y no hay comprobación previa: ninguna cuenta puede colarse entre
+    comprobar y crear ni abrirla mientras hereda los permisos de `C:\ProgramData`. No sirven
+    `New-Item` ni `Directory.CreateDirectory`, ni siquiera con un `DirectorySecurity`: dan por
+    buena una carpeta que ya existe.
   - Su test, `tests\admin\claude-admin-install.ps1`, instala en `%TEMP%` con
     `-InstallDir <carpeta> -NoTask` (no toca la instalación real ni la tarea) y se lanza con
     `Invoke-Admin.ps1 -Script tests\admin\claude-admin-install.ps1 -TimeoutSec 300`.
@@ -660,7 +668,11 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   modificar sin elevar, y `wfp-read` leyó WFP a través de la tarea. 2026-12-20: el
   `install.ps1` corregido pasa `tests\admin\claude-admin-install.ps1` (se niega con una
   carpeta que ya existe con `Todos:(OI)(CI)F` y con un junction; con una carpeta nueva
-  instala con los permisos correctos). Antes del arreglo, ese test fallaba.
+  instala con los permisos correctos). Antes del arreglo, ese test fallaba. 2026-12-20
+  (prompt 10c): su caso D, un vigilante en paralelo (un *runspace*) que lee en bucle la ACL
+  de la carpeta mientras `install.ps1` la crea, vio la carpeta heredando permisos en 3 de 3
+  ejecuciones con `New-Item`; con `CreateDirectoryW`, en 3 de 3 solo vio el descriptor
+  protegido (más de 3000 lecturas cada vez), y A, B y C siguen en verde.
 
 ### Revisión de seguridad con la skill `security-audit`
 - **Cuándo**: toda búsqueda de vulnerabilidades o auditoría (`CLAUDE.md`, "Revisión de
@@ -728,7 +740,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   0,7 h a esfuerzo *medium*), `scan-deps.cjs --advisories --yes` (28 crates públicos, 0
   avisos) y un *diff review* completo del cambio del prompt 10c: paquete de 46 KB, revisión
   en la sesión y `gate.cjs` con código 0 y un hallazgo medio, que no bloquea (la carrera de
-  `install.ps1`; se arregla en el prompt 10c).
+  `install.ps1`, arreglada en el prompt 10c: informe
+  `tests/reports/2026-12-20-fix-admin-install-atomic.md`).
 
 ### Cerrar el navegador del MCP de Helium
 - **Cuándo**: siempre, en cuanto se deja de usar el navegador. El usuario no quiere que se
