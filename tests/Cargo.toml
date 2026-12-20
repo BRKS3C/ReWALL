@@ -15,6 +15,15 @@ rewall-diag.workspace = true
 rewall-sys.workspace = true
 serde_json.workspace = true
 
+[features]
+# Tests de administrador (admin/): sin esta feature ni se compilan (ver README.md).
+admin-tests = []
+
 [[test]]
 name = "integration"
 path = "integration/main.rs"
+
+[[test]]
+name = "admin"
+path = "admin/main.rs"
+required-features = ["admin-tests"]

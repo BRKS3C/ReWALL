@@ -224,12 +224,15 @@ fn read_condition(item: Node<'_, '_>, filter_ctx: Ctx<'_>) -> Result<Condition, 
     })
 }
 
-/// Nombre y descripción de `<displayData>`; vacíos si faltan.
+/// Nombre y descripción de `<displayData>`; vacíos si faltan. Tal cual, sin recortar: netsh los
+/// escribe en una línea, y algunos llevan espacios a los lados que la API de WFP también da (en
+/// Windows 11, «Nivel MAC nativo de salida rápido »).
 fn display_data(item: Node<'_, '_>) -> (String, String) {
     let data = child(item, "displayData");
     let get = |name| {
         data.and_then(|d| child(d, name))
-            .map_or("", text)
+            .and_then(|n| n.text())
+            .unwrap_or("")
             .to_owned()
     };
     (get("name"), get("description"))

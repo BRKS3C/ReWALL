@@ -209,6 +209,19 @@ mod tests {
         parse_state_str(xml).unwrap()
     }
 
+    /// Los nombres y descripciones se guardan tal cual, con sus espacios: Windows 11 tiene una
+    /// capa que se llama «Nivel MAC nativo de salida rápido » (con un espacio al final) y la API
+    /// de WFP la da así (test de administrador `snapshot_coincide_con_netsh_wfp_show_state`).
+    #[test]
+    fn names_keep_their_spaces() {
+        let body = "<displayData><name>Nivel MAC nativo de salida rápido </name>\
+                    <description>  con espacios  </description></displayData>";
+        let snap = parse(&sample(&filter_xml("<filterId>7</filterId>", body)));
+        let f = snap.filter_by_id(7).unwrap();
+        assert_eq!(f.name, "Nivel MAC nativo de salida rápido ");
+        assert_eq!(f.description, "  con espacios  ");
+    }
+
     #[test]
     fn reads_every_section() {
         let snap = parse(&sample(CATCH_ALL));
