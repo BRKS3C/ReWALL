@@ -86,7 +86,9 @@ try {
 
     # 1. La carpeta tiene que ser nueva. Si ya existe (o es un enlace, aunque este roto), otra
     #    cuenta pudo crearla y darse permisos que icacls /grant:r no quita. New-Item sin
-    #    -Force falla si ya hay algo con ese nombre.
+    #    -Force falla si ya hay algo con ese nombre. No es atomico: una carpeta creada justo
+    #    entre Test-Path y New-Item (microsegundos) se aceptaria; la comprobacion del paso 3
+    #    detecta sus permisos, pero no un handle que otra cuenta tuviera ya abierto.
     if (Test-Path -LiteralPath $dir) {
         throw ($dir + ' ya existe. Para reinstalar, desinstala antes (ver la cabecera de install.ps1) y borra esa carpeta.')
     }
