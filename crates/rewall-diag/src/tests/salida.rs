@@ -235,3 +235,63 @@ fn status_dice_si_la_recogida_de_eventos_esta_apagada() {
     // En vivo no hay nota de copia.
     assert!(!render_status_text(&report).contains("Notas"));
 }
+
+/// Revisión de seguridad del prompt 13 (hallazgo 1): `status` no hace consultas sin límite por
+/// muchos proveedores que haya (W5). "Programas instalados" se lee una vez, y solo un número
+/// fijo de dueños se comprueba con consultas al sistema: los demás quedan "no se sabe" (nunca
+/// "no instalado", que llevaría a ofrecer borrarlos) y el informe dice cuántos son.
+#[test]
+fn status_no_hace_consultas_sin_limite_con_muchos_proveedores() {
+    const MANY: usize = 2000;
+    let mut parts = orphan_snapshot().into_parts();
+    for i in 0..MANY {
+        let key = Guid::from_u128(0x0e00_0000_0000_4000_8000_0000_0000_0000 | i as u128);
+        parts.providers.push(provider(
+            key,
+            &format!("Relleno{i}"),
+            Some(&format!("relleno{i}")),
+        ));
+    }
+    let snap = WfpSnapshot::new(parts);
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let report = status_report(&snap, &probe, StateSource::Live);
+
+    assert!(
+        probe.uninstall_reads.get() <= 1,
+        "«Programas instalados» se leyó {} veces",
+        probe.uninstall_reads.get()
+    );
+    assert!(
+        report.unchecked_owners > 0,
+        "con {MANY} proveedores hay tope"
+    );
+    assert!(report.unchecked_owners < MANY + 2);
+    // El que tiene filtros (ViejoWall) va primero y se comprueba: sigue siendo huérfano.
+    let viejo = report
+        .providers
+        .iter()
+        .find(|p| p.name == "ViejoWall")
+        .unwrap();
+    assert!(viejo.orphan, "{:?}", viejo.owner);
+    // Los que no se comprobaron lo dicen en sus pruebas y nunca salen «no instalado».
+    let not_checked: Vec<_> = report
+        .providers
+        .iter()
+        .filter(|p| {
+            p.owner.evidence.iter().any(|e| {
+                matches!(e, Evidence::ServiceUnchecked { error, .. } if error.contains("demasiados"))
+            })
+        })
+        .collect();
+    assert_eq!(not_checked.len(), report.unchecked_owners);
+    for p in not_checked {
+        assert_ne!(
+            p.owner.state,
+            InstallState::NotInstalled,
+            "{}: sin comprobar no puede salir «no instalado»",
+            p.name
+        );
+    }
+    let text = render_status_text(&report);
+    assert!(text.contains("no se comprobaron"), "{text}");
+}

@@ -17,6 +17,11 @@ use rewall_model::{NetEvent, WfpSnapshot, wellknown as wk};
 
 use crate::system::System;
 
+/// Como mucho se recogen estos programas de las reglas y de los descartes con el mismo nombre:
+/// un estado o una copia con miles no deben provocar miles de consultas ni una lista sin fin
+/// (revisión de seguridad del prompt 13). Los que no caben solo se cuentan.
+pub(crate) const MAX_CANDIDATES: usize = 32;
+
 /// Dónde se encontró un programa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Origin {
@@ -42,6 +47,23 @@ impl Origin {
             Self::Rules => "de las reglas de WFP",
             Self::RecentDrops => "de los descartes recientes",
         }
+    }
+
+    /// "el PATH", "las reglas de WFP"…
+    pub(crate) fn name_text(self) -> &'static str {
+        match self {
+            Self::Given => "la ruta indicada",
+            Self::Path => "el PATH",
+            Self::AppPaths => "App Paths",
+            Self::Rules => "las reglas de WFP",
+            Self::RecentDrops => "los descartes recientes",
+        }
+    }
+
+    /// `true` si el origen lo controla otro: las reglas de WFP (otros programas) o los
+    /// descartes recientes (cualquier programa que intente conectarse).
+    pub(crate) fn is_foreign(self) -> bool {
+        matches!(self, Self::Rules | Self::RecentDrops)
     }
 
     /// "en el PATH", "en las reglas de WFP"…
@@ -85,11 +107,15 @@ pub(crate) enum Resolution {
     One {
         chosen: Candidate,
         others: Vec<Candidate>,
+        /// Otros con el mismo nombre que no se recogieron ([`MAX_CANDIDATES`]).
+        more: usize,
     },
-    /// Varios programas con ese nombre: hay que elegir con la ruta.
+    /// Varios programas con ese nombre: hay que elegir con la ruta. `more`: los que no se
+    /// recogieron ([`MAX_CANDIDATES`]).
     Ambiguous {
         name: String,
         candidates: Vec<Candidate>,
+        more: usize,
     },
     /// Ninguno.
     NotFound {
@@ -183,6 +209,7 @@ pub(crate) fn resolve(
                 local_nt_path: None,
             },
             others: Vec::new(),
+            more: 0,
         };
     }
 
@@ -211,6 +238,7 @@ pub(crate) fn resolve(
         return Resolution::One {
             chosen: in_copy(chosen, &rules, copy),
             others: Vec::new(),
+            more: 0,
         };
     }
 
@@ -270,33 +298,42 @@ pub(crate) fn resolve(
         );
     }
 
-    // 2. Los programas de las reglas y de los descartes recientes.
+    // 2. Los programas de las reglas y de los descartes recientes, como mucho MAX_CANDIDATES.
     let mut seen: Vec<Candidate> = Vec::new();
-    let recent = events
+    let mut skipped: BTreeSet<String> = BTreeSet::new();
+    let recent: BTreeSet<String> = events
         .iter()
         .filter_map(|e| e.app_id.as_deref())
         .map(|p| p.trim_end_matches('\0').to_lowercase())
-        .filter(|p| is_nt_path(p));
+        .filter(|p| is_nt_path(p))
+        .collect();
     let listed = rules
         .iter()
-        .cloned()
         .map(|p| (p, Origin::Rules))
-        .chain(recent.map(|p| (p, Origin::RecentDrops)));
+        .chain(recent.iter().map(|p| (p, Origin::RecentDrops)));
     for (nt_path, origin) in listed {
-        if !same_name(&nt_path) {
+        if !same_name(nt_path) {
             continue;
         }
-        let path = probe.nt_to_dos_path(&nt_path).ok().flatten();
-        add(
-            &mut seen,
-            Candidate {
-                nt_path,
-                path,
-                origins: vec![origin],
-                local_nt_path: None,
-            },
-        );
+        if let Some(existing) = seen.iter_mut().find(|c| &c.nt_path == nt_path) {
+            if !existing.origins.contains(&origin) {
+                existing.origins.push(origin);
+            }
+            continue;
+        }
+        if seen.len() >= MAX_CANDIDATES {
+            skipped.insert(nt_path.clone());
+            continue;
+        }
+        let path = probe.nt_to_dos_path(nt_path).ok().flatten();
+        seen.push(Candidate {
+            nt_path: nt_path.clone(),
+            path,
+            origins: vec![origin],
+            local_nt_path: None,
+        });
     }
+    let more = skipped.len();
 
     let (primary, rest) = if windows.is_empty() {
         (seen, Vec::new())
@@ -317,6 +354,7 @@ pub(crate) fn resolve(
             Resolution::One {
                 chosen,
                 others: all,
+                more,
             }
         }
         _ => {
@@ -327,6 +365,7 @@ pub(crate) fn resolve(
             Resolution::Ambiguous {
                 name,
                 candidates: all,
+                more,
             }
         }
     }
@@ -398,6 +437,140 @@ impl ProgramFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::ffi::OsString;
+
+    use rewall_model::{
+        ActionType, Condition, ConditionValue, EventCollectionStatus, Filter, FilterAction, Flags,
+        Guid, Key, KnownFolder, MatchType, ProbeError, ProgramIdentity, RequestedWeight,
+        ServiceState, SnapshotParts, SystemProbe, UninstallEntry,
+    };
+
+    use crate::system::{EventSource, SystemError};
+
+    /// Un PC en el que no existe nada y que cuenta las traducciones de rutas NT.
+    #[derive(Default)]
+    struct Counting {
+        nt_calls: Cell<usize>,
+    }
+
+    impl SystemProbe for Counting {
+        fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
+            Ok(false)
+        }
+        fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+            self.nt_calls.set(self.nt_calls.get() + 1);
+            Ok(Some(PathBuf::from(nt_path)))
+        }
+        fn service_state(&self, _: &str) -> Result<ServiceState, ProbeError> {
+            Ok(ServiceState::Missing)
+        }
+        fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+            Ok(Vec::new())
+        }
+        fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(None)
+        }
+        fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+            Ok(None)
+        }
+    }
+
+    #[derive(Default)]
+    struct Sys {
+        probe: Counting,
+    }
+
+    impl System for Sys {
+        fn probe(&self) -> &dyn SystemProbe {
+            &self.probe
+        }
+        fn is_elevated(&self) -> bool {
+            false
+        }
+        fn env_var(&self, _: &str) -> Option<OsString> {
+            None
+        }
+        fn current_dir(&self) -> Option<PathBuf> {
+            None
+        }
+        fn app_paths(&self, _: &str) -> Vec<PathBuf> {
+            Vec::new()
+        }
+        fn dos_to_nt_path(&self, _: &Path) -> Option<String> {
+            None
+        }
+        fn snapshot(&self) -> Result<WfpSnapshot, SystemError> {
+            Err(SystemError::AccessDenied)
+        }
+        fn event_collection(&self) -> Result<EventCollectionStatus, SystemError> {
+            Err(SystemError::AccessDenied)
+        }
+        fn net_events(&self) -> Result<Vec<NetEvent>, SystemError> {
+            Ok(Vec::new())
+        }
+        fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
+            Err(SystemError::AccessDenied)
+        }
+        fn watch_interrupt(&self) -> bool {
+            false
+        }
+        fn interrupted(&self) -> bool {
+            false
+        }
+    }
+
+    fn app_filter(id: u64, path: &str) -> Filter {
+        let mut blob: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        blob.extend_from_slice(&[0, 0]);
+        Filter {
+            filter_id: id,
+            key: Key::Guid(Guid::from_u128(u128::from(id))),
+            name: format!("Allow {id}"),
+            description: String::new(),
+            flags: Flags::default(),
+            provider_key: None,
+            layer_key: Key::Guid(wk::FWPM_LAYER_ALE_AUTH_CONNECT_V4),
+            sublayer_key: Key::Guid(Guid::from_u128(1)),
+            weight: RequestedWeight::Range(8),
+            effective_weight: 0,
+            action: FilterAction::new(ActionType::Permit),
+            conditions: vec![Condition {
+                field: Key::Guid(wk::FWPM_CONDITION_ALE_APP_ID),
+                match_type: MatchType::Equal,
+                value: ConditionValue::Blob(blob),
+            }],
+        }
+    }
+
+    /// Revisión de seguridad del prompt 13 (hallazgo 2): una copia o un estado con muchísimas
+    /// rutas que se llaman igual no provoca una consulta por ruta ni una lista sin fin (W5).
+    #[test]
+    fn muchos_programas_con_el_mismo_nombre_tienen_tope() {
+        const MANY: u64 = 500;
+        let filters = (0..MANY)
+            .map(|i| app_filter(i + 1, &format!(r"\device\harddiskvolume2\dir{i}\x.exe")))
+            .collect();
+        let snapshot = WfpSnapshot::new(SnapshotParts {
+            filters,
+            ..SnapshotParts::default()
+        });
+        let sys = Sys::default();
+        match resolve(OsStr::new("x.exe"), &sys, &snapshot, &[], true) {
+            Resolution::Ambiguous {
+                candidates, more, ..
+            } => {
+                assert_eq!(candidates.len(), MAX_CANDIDATES);
+                assert_eq!(more, MANY as usize - MAX_CANDIDATES);
+            }
+            other => panic!("debería ser ambiguo: {other:?}"),
+        }
+        assert!(
+            sys.probe.nt_calls.get() <= MAX_CANDIDATES,
+            "{} traducciones",
+            sys.probe.nt_calls.get()
+        );
+    }
 
     #[test]
     fn rutas_nombres_y_volumenes() {

@@ -20,7 +20,8 @@ use std::time::Duration;
 use rewall_cli::{EventSource, Next, System, SystemError, exit, run};
 use rewall_diag::{Case, Diagnosis, StatusReport, Verdict};
 use rewall_model::{
-    Direction, EventCollectionStatus, NetEvent, SystemProbe, WfpSnapshot, wellknown,
+    Direction, EventCollectionStatus, KnownFolder, NetEvent, ProbeError, ProgramIdentity,
+    ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
 };
 
 use crate::diag_amwall::{AfterUninstall, FIXTURE, JAVA_NT, SNAP, event};
@@ -35,6 +36,7 @@ const STATE: &str = "fixtures/wfp/2026-12-18-amwall/state.xml";
 /// del registro `events` y una suscripción que da `watch` y después "pulsa" Ctrl+C.
 #[derive(Default)]
 struct FakeSystem {
+    probe: CountingProbe,
     elevated: bool,
     events: Vec<NetEvent>,
     watch: RefCell<Vec<NetEvent>>,
@@ -50,6 +52,35 @@ impl FakeSystem {
             collecting: Some(true),
             ..Self::default()
         }
+    }
+}
+
+/// El PC de `diag_amwall`, contando las lecturas de "Programas instalados" (las más caras: se
+/// recorre el registro).
+#[derive(Default)]
+struct CountingProbe {
+    uninstall_reads: Cell<usize>,
+}
+
+impl SystemProbe for CountingProbe {
+    fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
+        AfterUninstall.file_exists(path)
+    }
+    fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        AfterUninstall.nt_to_dos_path(nt_path)
+    }
+    fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
+        AfterUninstall.service_state(name)
+    }
+    fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+        self.uninstall_reads.set(self.uninstall_reads.get() + 1);
+        AfterUninstall.uninstall_entries()
+    }
+    fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+        AfterUninstall.known_folder(folder)
+    }
+    fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+        AfterUninstall.program_identity(path)
     }
 }
 
@@ -83,7 +114,7 @@ impl Drop for FakeEvents {
 
 impl System for FakeSystem {
     fn probe(&self) -> &dyn SystemProbe {
-        &AfterUninstall
+        &self.probe
     }
 
     fn is_elevated(&self) -> bool {
@@ -604,4 +635,59 @@ fn status_en_vivo_dice_la_recogida_de_eventos() {
     };
     let r = rewall(&sys, &["status"]);
     assert!(r.out.contains("APAGADA"), "{}", r.out);
+}
+
+/// Revisión de seguridad del prompt 13 (hallazgo 3): con `--watch`, un grupo nuevo no vuelve a
+/// recorrer el registro. Si cada descarte a un destino distinto costara una lectura de
+/// "Programas instalados", otra cuenta (P1) podría retrasar la vigilancia hasta que se perdieran
+/// los descartes de otros programas.
+#[test]
+fn why_watch_no_repite_las_consultas_caras_en_cada_grupo() {
+    let sys = FakeSystem::admin();
+    let drops: Vec<NetEvent> = (0..40u16)
+        .map(|i| {
+            let mut e = java_drop();
+            e.remote_port = Some(1000 + i);
+            e
+        })
+        .collect();
+    sys.watch.replace(drops);
+    let r = rewall(&sys, &["why", "--watch", "--json"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert_eq!(r.out.lines().count(), 40, "40 destinos, 40 grupos");
+    assert!(
+        sys.probe.uninstall_reads.get() <= 1,
+        "«Programas instalados» se leyó {} veces",
+        sys.probe.uninstall_reads.get()
+    );
+}
+
+/// Revisión de seguridad del prompt 13 (hallazgo 4): un programa elegido por su nombre solo
+/// entre los descartes recientes (que provoca cualquiera) o las rutas de las reglas se dice, para
+/// que el usuario compruebe la ruta antes de darle paso.
+#[test]
+fn un_programa_elegido_por_los_descartes_recientes_se_avisa() {
+    let mut drop = java_drop();
+    drop.app_id = Some(r"\device\harddiskvolume2\users\public\tool.exe".into());
+    let sys = FakeSystem {
+        events: vec![drop],
+        ..FakeSystem::admin()
+    };
+    let r = rewall(&sys, &["why", "tool"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let text = flat(&r.out);
+    assert!(text.contains(r"C:\users\public\tool.exe"), "{}", r.out);
+    assert!(
+        text.contains("Se eligió por su nombre entre los descartes recientes"),
+        "{}",
+        r.out
+    );
+    assert!(text.contains("comprueba que la ruta"), "{}", r.out);
+    // Uno del PATH no lleva el aviso.
+    let r = rewall(&FakeSystem::default(), &["why", "java", "--state", STATE]);
+    assert!(
+        !flat(&r.out).contains("Se eligió por su nombre"),
+        "{}",
+        r.out
+    );
 }

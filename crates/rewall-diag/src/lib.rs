@@ -22,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cache;
 mod diagnosis;
 mod eval;
 mod explain;
@@ -34,6 +35,7 @@ mod simulate;
 mod status;
 mod text;
 
+pub use cache::CachedProbe;
 pub use diagnosis::{
     Action, Arbitration, BlockStrength, Case, CategorySource, Connection, Diagnosis, Evidence,
     ExceptionGroup, ExceptionReason, FilterRef, FilterSummary, IdentityStatus, InstallState,

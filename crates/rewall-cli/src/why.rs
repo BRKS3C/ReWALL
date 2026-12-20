@@ -6,9 +6,9 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{
-    Diagnosis, DropGroup, DropGroups, EventClass, Grouped, NoiseReason, Query, TextOptions,
-    classify_event, display_text, explain_event, explain_program, group_events, json_for_terminal,
-    render_json, render_text_with,
+    CachedProbe, Diagnosis, DropGroup, DropGroups, EventClass, Grouped, NoiseReason, Query,
+    TextOptions, classify_event, display_text, explain_event, explain_program, group_events,
+    json_for_terminal, render_json, render_text_with,
 };
 use rewall_model::{NetEvent, NetEventKind, UtcTime, WfpSnapshot};
 use serde::Serialize;
@@ -27,6 +27,10 @@ const POLL: Duration = Duration::from_millis(250);
 /// `--watch` vuelve a leer el estado de WFP, si llega un descarte de un filtro que no conoce,
 /// como mucho una vez en este tiempo: los eventos los provoca cualquiera y leer WFP cuesta.
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
+
+/// `--watch` recuerda las respuestas del sistema (servicios, archivos, "Programas instalados")
+/// durante este tiempo.
+const CACHE_TTL: Duration = Duration::from_secs(60);
 
 pub(crate) fn run(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) -> u8 {
     let result = match args.mode {
@@ -90,12 +94,23 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         }
     };
 
-    let (chosen, others) = match resolve(arg, sys, &snapshot, &events, copy.is_some()) {
-        Resolution::One { chosen, others } => (chosen, others),
-        Resolution::Ambiguous { name, candidates } => {
+    let (chosen, others, hidden) = match resolve(arg, sys, &snapshot, &events, copy.is_some()) {
+        Resolution::One {
+            chosen,
+            others,
+            more,
+        } => (chosen, others, more),
+        Resolution::Ambiguous {
+            name,
+            candidates,
+            more,
+        } => {
             let mut text = format!("rewall: hay varios programas que se llaman {name}:\n");
             for c in &candidates {
                 text.push_str(&format!("  {}  ({})\n", c.display(), origins_text(c)));
+            }
+            if more > 0 {
+                text.push_str(&format!("  ... y {more} más con el mismo nombre\n"));
             }
             if let Some(first) = candidates.first() {
                 text.push_str(&format!(
@@ -146,13 +161,21 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
             chosen.nt_path
         ));
     }
-    if !others.is_empty() {
+    if chosen.origins.iter().all(|o| o.is_foreign()) {
+        let from: Vec<&str> = chosen.origins.iter().map(|o| o.name_text()).collect();
+        diagnosis.notes.push(format!(
+            "Se eligió por su nombre entre {}, no en el PATH ni en App Paths: comprueba que la \
+             ruta es la del programa que buscas antes de darle paso.",
+            from.join(" y ")
+        ));
+    }
+    if !others.is_empty() || hidden > 0 {
         let listed: Vec<String> = others
             .iter()
             .take(MAX_OTHERS)
             .map(|c| format!("{} ({})", c.display(), origins_text(c)))
             .collect();
-        let more = others.len().saturating_sub(listed.len());
+        let more = others.len().saturating_sub(listed.len()) + hidden;
         let more = if more > 0 {
             format!(" y {more} más")
         } else {
@@ -406,9 +429,11 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     relevant.sort_by_key(|g| Reverse(g.last_seen));
     let mut noise: Vec<&DropGroup> = groups.noise().collect();
     noise.sort_by_key(|g| (Reverse(g.count), Reverse(g.last_seen)));
+    // Las respuestas del sistema se recuerdan entre un grupo y otro.
+    let probe = CachedProbe::new(sys.probe());
     let diagnoses: Vec<Diagnosis> = relevant
         .iter()
-        .map(|g| explain_event(&snapshot, &g.latest, sys.probe()))
+        .map(|g| explain_event(&snapshot, &g.latest, &probe))
         .collect();
 
     if args.json {
@@ -556,6 +581,10 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
 
     let mut groups = DropGroups::new();
     let mut last_refresh = Instant::now();
+    // Las respuestas del sistema se recuerdan durante CACHE_TTL: un grupo nuevo cuesta buscar
+    // en la foto, no recorrer el registro (revisión de seguridad del prompt 13).
+    let mut probe = CachedProbe::new(sys.probe());
+    let mut probe_since = Instant::now();
     let (mut relevant, mut noise) = (0u64, 0u64);
     let options = TextOptions {
         details: args.details,
@@ -595,7 +624,11 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
             relevant += 1;
             match (grouped, group) {
                 (Grouped::New(_), _) => {
-                    let diagnosis = explain_event(&snapshot, &event, sys.probe());
+                    if probe_since.elapsed() >= CACHE_TTL {
+                        probe = CachedProbe::new(sys.probe());
+                        probe_since = Instant::now();
+                    }
+                    let diagnosis = explain_event(&snapshot, &event, &probe);
                     if args.json {
                         let line = RelevantJson {
                             count: 1,

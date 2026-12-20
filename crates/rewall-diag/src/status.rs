@@ -13,9 +13,19 @@ use std::fmt::Write as _;
 use rewall_model::{Key, SubLayer, SystemProbe, WfpSnapshot};
 use serde::{Deserialize, Serialize};
 
+use crate::cache::{CachedProbe, Unchecked};
 use crate::diagnosis::{InstallState, OwnerCategory, OwnerStatus, ProductKind};
 use crate::owner::{assess_provider, assess_sublayer, evidence_phrase, is_windows_sublayer};
 use crate::text::{display_text, json_for_terminal};
+
+/// Como mucho se comprueban con consultas al sistema los dueños de estos proveedores y subcapas
+/// sin proveedor (los que tienen más filtros, primero); los demás quedan "no se sabe". Un PC
+/// normal tiene unas decenas; un estado con miles no debe provocar miles de consultas (revisión
+/// de seguridad del prompt 13).
+pub const MAX_CHECKED_OWNERS: usize = 256;
+
+/// Por qué no se comprobó un dueño.
+const UNCHECKED_REASON: &str = "no se comprueba: hay demasiados proveedores y subcapas";
 
 /// Ancho total del texto, como el del diagnóstico.
 const TEXT_WIDTH: usize = 76;
@@ -61,6 +71,9 @@ pub struct StatusReport {
     pub top_windows_weight: Option<u16>,
     /// Si WFP registra los descartes; `None` si nadie lo ha comprobado.
     pub events: Option<EventCollection>,
+    /// Dueños que no se comprobaron por pasar de [`MAX_CHECKED_OWNERS`].
+    #[serde(default)]
+    pub unchecked_owners: usize,
 }
 
 /// Un proveedor: quién responde de unos objetos de WFP.
@@ -148,6 +161,21 @@ pub fn status_report(
         .map(|s| s.weight)
         .max();
 
+    // Las respuestas del sistema se recuerdan durante el informe, y solo se comprueban
+    // MAX_CHECKED_OWNERS dueños: primero los proveedores con más filtros, después las subcapas
+    // sin proveedor que tengan filtros.
+    let cached = CachedProbe::new(probe);
+    let unchecked = Unchecked(UNCHECKED_REASON);
+    let mut by_filters: Vec<&rewall_model::Provider> = snapshot.providers().iter().collect();
+    by_filters
+        .sort_by_key(|p| std::cmp::Reverse(filters_by_provider.get(&p.key).map_or(0, |c| c.0)));
+    let checked: Vec<&Key> = by_filters
+        .iter()
+        .take(MAX_CHECKED_OWNERS)
+        .map(|p| &p.key)
+        .collect();
+    let mut budget = MAX_CHECKED_OWNERS.saturating_sub(checked.len());
+    let mut unchecked_owners = 0usize;
     let mut providers: Vec<ProviderStatus> = snapshot
         .providers()
         .iter()
@@ -159,7 +187,12 @@ pub fn status_report(
                 .collect();
             let (filters, persistent_filters) =
                 filters_by_provider.get(&p.key).copied().unwrap_or_default();
-            let owner = assess_provider(snapshot, p, probe);
+            let owner = if checked.contains(&&p.key) {
+                assess_provider(snapshot, p, &cached)
+            } else {
+                unchecked_owners += 1;
+                assess_provider(snapshot, p, &unchecked)
+            };
             ProviderStatus {
                 key: p.key.clone(),
                 name: p.name.clone(),
@@ -189,7 +222,18 @@ pub fn status_report(
                 .provider_key
                 .as_ref()
                 .and_then(|k| providers.iter().find(|p| &p.key == k))
-                .map_or_else(|| assess_sublayer(snapshot, s, probe), |p| p.owner.clone());
+                .map_or_else(
+                    || {
+                        if budget > 0 {
+                            budget -= 1;
+                            assess_sublayer(snapshot, s, &cached)
+                        } else {
+                            unchecked_owners += 1;
+                            assess_sublayer(snapshot, s, &unchecked)
+                        }
+                    },
+                    |p| p.owner.clone(),
+                );
             let windows = is_windows_sublayer(snapshot, s);
             SubLayerStatus {
                 key: s.key.clone(),
@@ -229,6 +273,7 @@ pub fn status_report(
         ties,
         top_windows_weight,
         events: None,
+        unchecked_owners,
     }
 }
 
@@ -619,14 +664,26 @@ pub fn render_status_text(report: &StatusReport) -> String {
     };
     paragraph(&mut out, "    ", &events);
 
+    let mut notes: Vec<String> = Vec::new();
     if let StateSource::Copy { .. } = report.source {
-        heading(&mut out, "Notas");
-        paragraph(
-            &mut out,
-            "    - ",
+        notes.push(
             "Es una copia, no el estado de este PC: si siguen instalados los dueños se ha \
-             comprobado en este PC, así que, si la copia es de otro equipo, puede no coincidir.",
+             comprobado en este PC, así que, si la copia es de otro equipo, puede no coincidir."
+                .to_owned(),
         );
+    }
+    if report.unchecked_owners > 0 {
+        notes.push(format!(
+            "{} no se comprobaron: hay más de {MAX_CHECKED_OWNERS} proveedores y subcapas, y \
+             solo se comprueban los que tienen más filtros. Salen como «no se sabe».",
+            plural(report.unchecked_owners, "1 dueño", "{} dueños")
+        ));
+    }
+    if !notes.is_empty() {
+        heading(&mut out, "Notas");
+        for note in &notes {
+            paragraph(&mut out, "    - ", note);
+        }
     }
     out
 }
