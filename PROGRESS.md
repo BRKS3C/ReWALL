@@ -25,10 +25,34 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - más de 8 programas propios.
 
   Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
-- **Siguiente paso**: `prompts/10c-respaldo-ejecutor-admin.md` y después
-  `prompts/10b-rutas-sin-enlaces.md`.
+- **Copia del ejecutor de administrador**: fusionada en `main` (prompt 10c).
+  `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
+  `C:\ProgramData\ClaudeAdmin` ya existe; el instalado no se usa para nada.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
 
 ## Historial
+
+### 2026-12-20 — Prompt 10c: copia del ejecutor de administrador, terminada
+
+- **Hecho**:
+  - `tests/admin/claude-admin-install.ps1`: prueba `install.ps1` en `%TEMP%` con
+    `-InstallDir` y `-NoTask` (casos A: carpeta que ya existe con `Todos:(OI)(CI)F`; B:
+    carpeta nueva y sus permisos; C: junction). Falló antes del arreglo (A y C).
+  - `install.ps1` corregido: se niega si la carpeta ya existe o es un enlace, pone los
+    permisos antes de copiar, comprueba `$LASTEXITCODE` de cada `icacls`, revisa con
+    `Get-Acl` la carpeta y cada archivo antes de registrar la tarea y sale con 0 o 1.
+  - `SKILLS.md` ("Ejecutar como administrador sin aviso de UAC" y "Restaurar el proyecto en
+    un PC nuevo") y `tests/README.md` al día. Rama `feat/admin-runner-backup` fusionada y
+    borrada.
+  - Decisión del usuario: cada prompt se borra en cuanto deja de servir, sin esperar, y
+    `prompts/README.md` dice siempre cuál es el siguiente (`CLAUDE.md`, reglas 4 y 6;
+    `MEMORY.md`). Por eso se borró también el prompt 10, que ya estaba hecho y lo que le
+    faltaba está en el 10b.
+- **Tests**: `scripts\check.ps1` en verde (216). Test de administrador nuevo, 23 OK. Nueva
+  revisión de seguridad sin hallazgos; uno por debajo del umbral (la comprobación de carpeta
+  nueva no es atómica, confianza 0,5), anotado en el informe
+  `tests/reports/2026-12-20-feat-admin-runner-backup.md` como endurecimiento opcional.
+- **Siguiente paso**: `prompts/10b-rutas-sin-enlaces.md`.
 
 ### 2026-12-19 — Copia del ejecutor de administrador (sin terminar, sin prompt)
 
