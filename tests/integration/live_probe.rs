@@ -573,3 +573,23 @@ fn un_programa_comprimido_con_wof_se_lee() {
         identity.signature
     );
 }
+
+#[test]
+fn un_archivo_que_no_esta_en_el_disco_no_se_abre() {
+    // FILE_ATTRIBUTE_OFFLINE (`attrib +O`, sin privilegios): sus datos están en otro sitio y
+    // leerlo los traería. Como un archivo de OneDrive que no se ha descargado.
+    let tree = LinkTree::new("fuera-de-linea");
+    let path = tree.root.join(r"destino\Programa.EXE");
+    let status = std::process::Command::new("attrib")
+        .arg("+O")
+        .arg(&path)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("se ejecuta attrib");
+    assert!(status.success());
+    let err = LiveProbe
+        .program_identity(&path)
+        .expect_err("no está entero en el disco: no se sabe");
+    assert!(err.reason.contains("no está entero en el disco"), "{err}");
+    assert!(LiveProbe.file_exists(&path).is_err());
+}

@@ -310,8 +310,13 @@ pub(crate) fn version_info(opened: &OpenedPath, file_name: Option<&[u16]>) -> Op
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// El idioma de la interfaz, como texto, para los tests de otros módulos.
+    pub(crate) fn ui_language_name() -> Option<String> {
+        ui_language().and_then(|name| String::from_utf16(&name).ok())
+    }
 
     #[test]
     fn las_traducciones_se_leen_en_orden_y_sin_repetir() {
