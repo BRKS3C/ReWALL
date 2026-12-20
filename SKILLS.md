@@ -352,9 +352,14 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   4. Anotar de dónde sale en la cabecera de `known.rs`.
 - **Ojo**:
   - El GUID del proveedor "Microsoft Windows edge traversal socket option authorization
-    provider" **cambia entre arranques**: `18fd6e34…` en el fixture del 2026-12-18 y
-    `301856d8…` en este PC el 2026-12-19. Están los dos; si aparece otro, se añade. Un GUID de
-    Microsoft que no está en `fwpmu.h` puede no ser fijo.
+    provider" **cambia en cada arranque**: `18fd6e34…` en el fixture del 2026-12-18,
+    `301856d8…` el 2026-12-19 y `0170acd2…` el 2026-12-20. **No se añaden más GUID**: desde el
+    prompt 14 lo reconoce la tabla `VOLATILE` de `known.rs` por su nombre y su descripción
+    exactos, y solo si no declara servicio, no es proveedor de ninguna subcapa y todos sus
+    filtros están en la subcapa de edge traversal (`owner.rs`,
+    `volatile_windows_provider`; `CategorySource::Description`). Otro proveedor de Microsoft
+    sin GUID fijo se añade igual a `VOLATILE`, con su subcapa de Windows. Un GUID de Microsoft
+    que no está en `fwpmu.h` puede no ser fijo.
   - El programa de las pistas es solo dónde se instala el producto **por defecto**. Si un
     programa de los filtros del proveedor no se pudo comprobar, que falte ahí no cuenta
     (`owner.rs`, prompt 09b): un simplewall portable o de Scoop no está en `Program Files`.
@@ -750,6 +755,23 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     como de otro fabricante: no está en la tabla de proveedores conocidos.
 - **Comprobado**: 2026-12-20 (prompt 13): 18 tests de integración, 4 de administrador (también
   `--watch` real con Ctrl+Break) y prueba a mano con `java.exe` real y el fixture.
+
+### Medir el tiempo y la memoria de `rewall` (CA6)
+- **Cuándo**: comprobar R35 o CA6 (cada diagnóstico, menos de 1 s) y vigilar la memoria.
+- **Cómo**: compilar `cargo build --release -p rewall-cli` y lanzar, con la tarea
+  `\Claude\AdminRunner`, un trabajo de `jobs\` que ejecute cada orden 7 veces con
+  `System.Diagnostics.Process` (salida redirigida en UTF-8, leída con `ReadToEndAsync`), mida
+  con `Stopwatch` del `Start()` al `WaitForExit()` y, con el proceso ya terminado, lea
+  `PeakWorkingSetSize` y `PeakPagefileUsage` (privada) con `GetProcessMemoryInfo` (`Add-Type`)
+  sobre `$p.Handle`, tomado justo después de `Start()`: el handle abierto mantiene el proceso
+  consultable. Las salidas y la copia de `show state` van a
+  `%LOCALAPPDATA%\ReWALL-aceptacion\<fecha>\`, nunca al repositorio.
+- **Ojo**: `Process.PeakWorkingSet64` ya no se puede leer cuando el proceso ha salido; por eso
+  `GetProcessMemoryInfo`, con el `PMC` pasado por `ref` y `cb` rellenado antes.
+- **Comprobado**: 2026-12-20 (prompt 14), WFP de este PC (622 filtros) y 113 eventos. Mediana:
+  `why <programa>` 86 ms, `why --last` 108 ms, `status` 64 ms en vivo; con `--state`, 35-64 ms
+  (copia de este PC y fixture amwall). Pico de *working set*: 8-17 MiB en vivo, 22-27 MiB con
+  `--state`. Binario `release`: 1 382 KiB. Detalle: `tests/reports/2026-12-20-feat-fase1-aceptacion.md`.
 
 ## Claude: herramientas para trabajar mejor
 

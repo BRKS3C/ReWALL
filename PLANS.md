@@ -462,6 +462,9 @@ tests en verde y su informe en `tests/reports/`.
   limitados, y comandos de desarrollo para instalar y quitar el servicio.
 - Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
   y la bandeja cumplen R35 (medido).
+- Visto en la aceptación de la fase 1 (prompt 14): `why --last` agrupa por filtro, así que
+  los descartes de filtros dinámicos ya cerrados (caso G) del mismo programa y destino salen
+  en bloques iguales, uno por filtro. Los avisos agrupados de esta fase deben juntarlos.
 
 ### Fase 3 — Reglas propias
 
