@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`10a-modelo-de-amenazas.md`](10a-modelo-de-amenazas.md).
+**Siguiente**: [`10b-rutas-sin-enlaces.md`](10b-rutas-sin-enlaces.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 10a | [Borrador del modelo de amenazas (`THREAT-MODEL.md`)](10a-modelo-de-amenazas.md) | pendiente; va antes del 10b |
 | 10b | [Abrir rutas sin seguir enlaces y cerrar el prompt 10](10b-rutas-sin-enlaces.md) | pendiente |
 | 10c | [Ejecutor de administrador: crear su carpeta de forma atómica](10c-carpeta-atomica-ejecutor.md) | pendiente |
 | 11 | [Leer el estado de WFP en vivo y primeros tests de administrador](11-wfp-en-vivo.md) | pendiente |
