@@ -46,6 +46,11 @@ Sin --state, rewall lee WFP de este PC y necesita una consola de administrador. 
 una copia (en una consola de administrador, fuera de la carpeta del proyecto):
   netsh wfp show state file=C:\\ruta\\state.xml
 
+En una consola, el texto se escribe en UTF-16 y los acentos se ven bien. Si se redirige a un
+archivo o a otro programa, va en UTF-8: en PowerShell 5.1, antes de redirigirlo o guardarlo en
+una variable, [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 (si no, los acentos
+salen mal).
+
 Códigos de salida:
   0  Hecho (también si el programa está bloqueado: lo dice el texto).
   1  No se pudo leer WFP, la copia o el registro de eventos.
