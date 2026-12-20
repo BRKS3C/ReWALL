@@ -11,6 +11,8 @@
 //!   (`FwpmTransactionAbort0`) y todo lo que reserva WFP (`FwpmFreeMemory0`).
 //! - [`Engine::snapshot`] lo lee todo dentro de una transacción de solo lectura: la foto es
 //!   coherente aunque otro programa cambie WFP mientras tanto.
+//! - Lo que se copia tiene un tope, [`MAX_SNAPSHOT_BYTES`] por lectura: los datos los escriben
+//!   otros productos y no pueden inflar sin límite la memoria del lector.
 //! - Ningún puntero de WFP sale de este módulo: hacia fuera solo hay tipos de `rewall-model`.
 
 mod convert;
@@ -23,6 +25,7 @@ use std::ffi::c_void;
 use std::fmt;
 use std::ptr::null_mut;
 
+use convert::{Budget, OverBudget};
 use rewall_model::{Filter, LayerInfo, Provider, SnapshotParts, SubLayer, WfpSnapshot};
 use windows::Win32::Foundation::{
     E_ACCESSDENIED, ERROR_ACCESS_DENIED, FWP_E_FILTER_NOT_FOUND, HANDLE, WIN32_ERROR,
@@ -41,33 +44,55 @@ use windows::core::{HRESULT, PCWSTR};
 
 pub use token::is_elevated;
 
-/// Error de una llamada a WFP: qué función falló y con qué código.
+/// Lo más que se copia de WFP en una lectura ([`Engine::snapshot`], una enumeración o
+/// [`Engine::filter_by_id`]): 256 MiB, lo mismo que se deja leer de una copia de netsh
+/// (`rewall_netsh::MAX_STATE_BYTES`). Se cobra lo que ocupa cada objeto en el modelo más sus
+/// textos y blobs; el estado de este PC (622 filtros) se queda muy lejos.
+pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
+
+/// Error al leer WFP.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WfpError {
-    /// La función de la API (`FwpmFilterEnum0`…).
-    pub call: &'static str,
-    /// Lo que devolvió: un error de Win32 (`5`, acceso denegado) o un `HRESULT`
-    /// (`0x80320003`, `FWP_E_FILTER_NOT_FOUND`).
-    pub code: u32,
+pub enum WfpError {
+    /// Una llamada a la API falló.
+    Api {
+        /// La función de la API (`FwpmFilterEnum0`…).
+        call: &'static str,
+        /// Lo que devolvió: un error de Win32 (`5`, acceso denegado) o un `HRESULT`
+        /// (`0x80320003`, `FWP_E_FILTER_NOT_FOUND`).
+        code: u32,
+    },
+    /// Lo que hay en WFP pasa de `limit` bytes ([`MAX_SNAPSHOT_BYTES`]): no se copia entero.
+    TooLarge { limit: usize },
 }
 
 impl WfpError {
     /// `true` si falló por falta de permisos (hace falta ser administrador).
     pub fn is_access_denied(&self) -> bool {
-        self.code == ERROR_ACCESS_DENIED.0 || self.code == E_ACCESSDENIED.0 as u32
+        matches!(self, Self::Api { code, .. }
+            if *code == ERROR_ACCESS_DENIED.0 || *code == E_ACCESSDENIED.0 as u32)
     }
 }
 
 impl fmt::Display for WfpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} devolvió 0x{:08X}", self.call, self.code)?;
+        let (call, code) = match self {
+            Self::Api { call, code } => (call, *code),
+            Self::TooLarge { limit } => {
+                return write!(
+                    f,
+                    "el estado de WFP pasa de {} MiB y no se lee entero (MAX_SNAPSHOT_BYTES)",
+                    limit / (1024 * 1024)
+                );
+            }
+        };
+        write!(f, "{call} devolvió 0x{code:08X}")?;
         if self.is_access_denied() {
             return f.write_str(" (acceso denegado: leer WFP exige ser administrador)");
         }
         // Los errores de Win32 son números pequeños; los demás ya son un HRESULT.
-        let hresult = match u16::try_from(self.code) {
-            Ok(_) => WIN32_ERROR(self.code).to_hresult(),
-            Err(_) => HRESULT(self.code as i32),
+        let hresult = match u16::try_from(code) {
+            Ok(_) => WIN32_ERROR(code).to_hresult(),
+            Err(_) => HRESULT(code as i32),
         };
         let message = hresult.message();
         let message = message.trim();
@@ -81,11 +106,19 @@ impl fmt::Display for WfpError {
 
 impl std::error::Error for WfpError {}
 
+impl From<OverBudget> for WfpError {
+    fn from(_: OverBudget) -> Self {
+        Self::TooLarge {
+            limit: MAX_SNAPSHOT_BYTES,
+        }
+    }
+}
+
 fn check(call: &'static str, code: u32) -> Result<(), WfpError> {
     if code == 0 {
         Ok(())
     } else {
-        Err(WfpError { call, code })
+        Err(WfpError::Api { call, code })
     }
 }
 
@@ -213,11 +246,13 @@ impl Engine {
         Ok(Self { handle })
     }
 
-    /// Recorre una enumeración por páginas y convierte cada entrada al modelo.
+    /// Recorre una enumeración por páginas y convierte cada entrada al modelo, cobrando lo que
+    /// copia de `budget`.
     fn enumerate<T, R>(
         &self,
         api: &EnumApi<T>,
-        convert: unsafe fn(&T) -> R,
+        convert: unsafe fn(&T, &mut Budget) -> Result<R, OverBudget>,
+        budget: &mut Budget,
     ) -> Result<Vec<R>, WfpError> {
         let mut handle = HANDLE::default();
         // SAFETY: motor abierto y una salida válida (contrato de `EnumApi::create`).
@@ -249,7 +284,7 @@ impl Engine {
                 // SAFETY: cada puntero es nulo o apunta a una entrada de WFP viva (está dentro
                 // de `_page`), con sus propios punteros válidos o nulos: contrato de `convert`.
                 if let Some(entry) = unsafe { entry.as_ref() } {
-                    out.push(unsafe { convert(entry) });
+                    out.push(unsafe { convert(entry, budget) }?);
                 }
             }
             if returned < PAGE {
@@ -260,21 +295,21 @@ impl Engine {
     }
 
     pub fn providers(&self) -> Result<Vec<Provider>, WfpError> {
-        self.enumerate(&PROVIDERS, convert::provider)
+        self.enumerate(&PROVIDERS, convert::provider, &mut full_budget())
     }
 
     pub fn sublayers(&self) -> Result<Vec<SubLayer>, WfpError> {
-        self.enumerate(&SUBLAYERS, convert::sublayer)
+        self.enumerate(&SUBLAYERS, convert::sublayer, &mut full_budget())
     }
 
     /// Todas las capas, con su clave y su `layerId` numérico (el que trae un descarte).
     pub fn layers(&self) -> Result<Vec<LayerInfo>, WfpError> {
-        self.enumerate(&LAYERS, convert::layer)
+        self.enumerate(&LAYERS, convert::layer, &mut full_budget())
     }
 
     /// Todos los filtros de todas las capas (también las `*_DISCARD`), con sus condiciones.
     pub fn filters(&self) -> Result<Vec<Filter>, WfpError> {
-        self.enumerate(&FILTERS, convert::filter)
+        self.enumerate(&FILTERS, convert::filter, &mut full_budget())
     }
 
     /// El filtro con ese `filterId` (el que trae un descarte), en este momento. `Ok(None)` si
@@ -291,7 +326,13 @@ impl Engine {
         check("FwpmFilterGetById0", code)?;
         // SAFETY: WFP devolvió un filtro (o nulo) que vive hasta que se libere `_memory`, con
         // sus punteros válidos o nulos.
-        Ok(unsafe { filter.as_ref() }.map(|f| unsafe { convert::filter(f) }))
+        let Some(filter) = (unsafe { filter.as_ref() }) else {
+            return Ok(None);
+        };
+        // SAFETY: igual que arriba.
+        Ok(Some(unsafe {
+            convert::filter(filter, &mut full_budget())
+        }?))
     }
 
     /// Abre una transacción de solo lectura: mientras dure, lo que se lea es coherente.
@@ -307,14 +348,21 @@ impl Engine {
     /// transacción de solo lectura.
     pub fn snapshot(&self) -> Result<WfpSnapshot, WfpError> {
         let _transaction = self.begin_read()?;
+        // Un solo presupuesto para toda la foto.
+        let budget = &mut full_budget();
         let parts = SnapshotParts {
-            providers: self.providers()?,
-            sublayers: self.sublayers()?,
-            layers: self.layers()?,
-            filters: self.filters()?,
+            providers: self.enumerate(&PROVIDERS, convert::provider, budget)?,
+            sublayers: self.enumerate(&SUBLAYERS, convert::sublayer, budget)?,
+            layers: self.enumerate(&LAYERS, convert::layer, budget)?,
+            filters: self.enumerate(&FILTERS, convert::filter, budget)?,
         };
         Ok(WfpSnapshot::new(parts))
     }
+}
+
+/// El presupuesto de una lectura: [`MAX_SNAPSHOT_BYTES`].
+fn full_budget() -> Budget {
+    Budget::new(MAX_SNAPSHOT_BYTES)
 }
 
 /// Abre el motor y saca una foto del estado de WFP ([`Engine::snapshot`]). Exige administrador.

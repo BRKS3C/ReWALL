@@ -4,6 +4,10 @@
 //! conoce se guarda como desconocido y nunca hace fallar, igual que `rewall-netsh` con el XML:
 //! una acción o una comparación nuevas quedan en `Unknown` con su número, y un valor que no se
 //! puede leer, en [`ConditionValue::Unknown`] con el nombre de su tipo.
+//!
+//! Lo que se copia se cobra antes de un [`Budget`]: los datos los escriben otros productos (P3
+//! en `THREAT-MODEL.md`), y un nombre, un blob o una lista de condiciones enormes no pueden
+//! inflar sin tope la memoria del lector.
 
 use std::ffi::c_void;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -32,6 +36,35 @@ use windows::Win32::Security::{
 };
 use windows::core::{GUID, PWSTR};
 
+/// Bytes que quedan por copiar en una lectura de WFP. Cada objeto, condición, texto y blob se
+/// cobra **antes** de copiarlo.
+#[derive(Debug)]
+pub(super) struct Budget {
+    left: usize,
+}
+
+/// Se acabó el presupuesto: lo que queda no se copia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct OverBudget;
+
+type Converted<T> = Result<T, OverBudget>;
+
+impl Budget {
+    pub(super) const fn new(bytes: usize) -> Self {
+        Self { left: bytes }
+    }
+
+    pub(super) fn take(&mut self, bytes: usize) -> Converted<()> {
+        self.left = self.left.checked_sub(bytes).ok_or(OverBudget)?;
+        Ok(())
+    }
+
+    /// Lo que ocupan en el modelo `count` objetos de tipo `T`.
+    pub(super) fn take_items<T>(&mut self, count: usize) -> Converted<()> {
+        self.take(count.checked_mul(size_of::<T>()).ok_or(OverBudget)?)
+    }
+}
+
 pub(super) fn guid(g: &GUID) -> Guid {
     Guid::from_u128(g.to_u128())
 }
@@ -51,12 +84,15 @@ unsafe fn key_opt(p: *const GUID) -> Option<Key> {
 ///
 /// # Safety
 /// `p` es nulo o apunta a una cadena UTF-16 terminada en cero que sigue viva.
-unsafe fn text(p: PWSTR) -> String {
+unsafe fn text(p: PWSTR, budget: &mut Budget) -> Converted<String> {
     if p.is_null() {
-        return String::new();
+        return Ok(String::new());
     }
-    // SAFETY: lo garantiza quien llama.
-    String::from_utf16_lossy(unsafe { p.as_wide() })
+    // SAFETY: lo garantiza quien llama. `as_wide` solo busca el cero final: no copia nada.
+    let wide = unsafe { p.as_wide() };
+    // En UTF-8, cada unidad UTF-16 ocupa como mucho 3 bytes.
+    budget.take(wide.len().saturating_mul(3))?;
+    Ok(String::from_utf16_lossy(wide))
 }
 
 /// Copia un valor al que apunta WFP.
@@ -68,7 +104,7 @@ unsafe fn copied<T: Copy>(p: *const T) -> Option<T> {
     unsafe { p.as_ref() }.copied()
 }
 
-/// Los bytes de un *blob* de WFP (vacío si no tiene datos).
+/// Los bytes de un *blob* de WFP (vacío si no tiene datos), sin copiarlos.
 ///
 /// # Safety
 /// `b.data` es nulo o apunta a `b.size` bytes que siguen vivos.
@@ -82,9 +118,15 @@ unsafe fn blob_bytes(b: &FWP_BYTE_BLOB) -> &[u8] {
 
 /// # Safety
 /// `p` es nulo o apunta a un `FWP_BYTE_BLOB` válido (ver [`blob_bytes`]).
-unsafe fn blob(p: *const FWP_BYTE_BLOB) -> Option<Vec<u8>> {
+unsafe fn blob(p: *const FWP_BYTE_BLOB, budget: &mut Budget) -> Converted<Option<Vec<u8>>> {
     // SAFETY: lo garantiza quien llama.
-    unsafe { p.as_ref().map(|b| blob_bytes(b).to_vec()) }
+    let Some(b) = (unsafe { p.as_ref() }) else {
+        return Ok(None);
+    };
+    // SAFETY: lo garantiza quien llama.
+    let bytes = unsafe { blob_bytes(b) };
+    budget.take(bytes.len())?;
+    Ok(Some(bytes.to_vec()))
 }
 
 /// Una cadena que reservó Windows con `LocalAlloc`; se libera con `LocalFree` al soltarla.
@@ -101,45 +143,56 @@ impl Drop for LocalString {
     }
 }
 
-/// Un SID como texto (`S-1-5-18`). `None` si no es válido.
+/// Un SID como texto (`S-1-5-18`). `Ok(None)` si no es válido.
 ///
 /// # Safety
 /// `p` es nulo o apunta a un SID de WFP: al menos sus 8 bytes de cabecera y las
 /// subautoridades que dice tener.
-unsafe fn sid_text(p: *const SID) -> Option<String> {
+unsafe fn sid_text(p: *const SID, budget: &mut Budget) -> Converted<Option<String>> {
     if p.is_null() {
-        return None;
+        return Ok(None);
     }
     let sid = PSID(p.cast_mut().cast());
     // SAFETY: `IsValidSid` lee la cabecera y comprueba la revisión y el número de
     // subautoridades (como mucho 15: 68 bytes); WFP da el SID entero.
     if !unsafe { IsValidSid(sid) }.as_bool() {
-        return None;
+        return Ok(None);
     }
     let mut out = LocalString(PWSTR::null());
     // SAFETY: SID válido y una salida válida, que libera `out`.
-    unsafe { ConvertSidToStringSidW(sid, &mut out.0) }.ok()?;
+    if unsafe { ConvertSidToStringSidW(sid, &mut out.0) }.is_err() {
+        return Ok(None);
+    }
     // SAFETY: si tuvo éxito, `out` es una cadena terminada en cero.
-    Some(unsafe { text(out.0) })
+    unsafe { text(out.0, budget) }.map(Some)
 }
 
 /// Un descriptor de seguridad (un *blob* en formato autorrelativo) como SDDL
-/// (`O:LSD:(A;;CC;;;…)`). `None` si no es válido.
+/// (`O:LSD:(A;;CC;;;…)`). `Ok(None)` si no es válido.
 ///
 /// # Safety
 /// `p` es nulo o apunta a un `FWP_BYTE_BLOB` válido (ver [`blob_bytes`]).
-unsafe fn security_descriptor_text(p: *const FWP_BYTE_BLOB) -> Option<String> {
+unsafe fn security_descriptor_text(
+    p: *const FWP_BYTE_BLOB,
+    budget: &mut Budget,
+) -> Converted<Option<String>> {
     // SAFETY: lo garantiza quien llama.
-    let bytes = unsafe { blob_bytes(p.as_ref()?) };
-    let len = u32::try_from(bytes.len()).ok()?;
+    let Some(b) = (unsafe { p.as_ref() }) else {
+        return Ok(None);
+    };
+    // SAFETY: lo garantiza quien llama.
+    let bytes = unsafe { blob_bytes(b) };
+    let Ok(len) = u32::try_from(bytes.len()) else {
+        return Ok(None);
+    };
     if len == 0 {
-        return None;
+        return Ok(None);
     }
     let sd = PSECURITY_DESCRIPTOR(bytes.as_ptr().cast_mut().cast::<c_void>());
     // SAFETY: comprueba que el descriptor y todo lo que señala (propietario, grupo y ACL) caben
     // en los `len` bytes del blob; solo lee dentro de ellos.
     if unsafe { RtlValidRelativeSecurityDescriptor(sd, len, 0) } == 0 {
-        return None;
+        return Ok(None);
     }
     let what = OWNER_SECURITY_INFORMATION
         | GROUP_SECURITY_INFORMATION
@@ -147,7 +200,7 @@ unsafe fn security_descriptor_text(p: *const FWP_BYTE_BLOB) -> Option<String> {
         | SACL_SECURITY_INFORMATION;
     let mut out = LocalString(PWSTR::null());
     // SAFETY: descriptor validado arriba y una salida válida, que libera `out`.
-    unsafe {
+    let converted = unsafe {
         ConvertSecurityDescriptorToStringSecurityDescriptorW(
             sd,
             SDDL_REVISION_1,
@@ -155,10 +208,12 @@ unsafe fn security_descriptor_text(p: *const FWP_BYTE_BLOB) -> Option<String> {
             &mut out.0,
             None,
         )
+    };
+    if converted.is_err() {
+        return Ok(None);
     }
-    .ok()?;
     // SAFETY: si tuvo éxito, `out` es una cadena terminada en cero.
-    Some(unsafe { text(out.0) })
+    unsafe { text(out.0, budget) }.map(Some)
 }
 
 /// Nombres de `FWP_DATA_TYPE` (`fwptypes.h`), para los valores que no se pueden leer.
@@ -208,10 +263,10 @@ fn unknown(data_type: FWP_DATA_TYPE) -> ConditionValue {
 
 /// Lee los miembros que comparten las uniones de `FWP_VALUE0` y `FWP_CONDITION_VALUE0`: las dos
 /// tienen los mismos campos, salvo las máscaras de dirección y el rango, que solo están en la de
-/// las condiciones. Se expande dentro de un bloque `unsafe` y solo lee el miembro que indica el
-/// tipo.
+/// las condiciones. Se expande dentro de un bloque `unsafe` de una función que devuelve
+/// `Converted<_>` (el `?` sale con `OverBudget`) y solo lee el miembro que indica el tipo.
 macro_rules! common_value {
-    ($data_type:expr, $union:expr) => {{
+    ($data_type:expr, $union:expr, $budget:expr) => {{
         let u = &$union;
         match $data_type {
             FWP_EMPTY => Some(ConditionValue::Empty),
@@ -231,13 +286,13 @@ macro_rules! common_value {
             FWP_BYTE_ARRAY6_TYPE => {
                 copied(u.byteArray6).map(|a| ConditionValue::ByteArray6(a.byteArray6))
             }
-            FWP_BYTE_BLOB_TYPE => blob(u.byteBlob).map(ConditionValue::Blob),
-            FWP_SID => sid_text(u.sid).map(ConditionValue::Sid),
+            FWP_BYTE_BLOB_TYPE => blob(u.byteBlob, $budget)?.map(ConditionValue::Blob),
+            FWP_SID => sid_text(u.sid, $budget)?.map(ConditionValue::Sid),
             FWP_SECURITY_DESCRIPTOR_TYPE => {
-                security_descriptor_text(u.sd).map(ConditionValue::SecurityDescriptor)
+                security_descriptor_text(u.sd, $budget)?.map(ConditionValue::SecurityDescriptor)
             }
-            FWP_UNICODE_STRING_TYPE => {
-                (!u.unicodeString.is_null()).then(|| ConditionValue::String(text(u.unicodeString)))
+            FWP_UNICODE_STRING_TYPE if !u.unicodeString.is_null() => {
+                Some(ConditionValue::String(text(u.unicodeString, $budget)?))
             }
             _ => None,
         }
@@ -249,17 +304,20 @@ macro_rules! common_value {
 /// # Safety
 /// `v` viene de WFP: el miembro de la unión que indica `type` es el válido, y sus punteros son
 /// válidos o nulos.
-unsafe fn value0(v: &FWP_VALUE0) -> ConditionValue {
+unsafe fn value0(v: &FWP_VALUE0, budget: &mut Budget) -> Converted<ConditionValue> {
     // SAFETY: solo se lee el miembro que indica `type` (contrato de la función).
-    let value = unsafe { common_value!(v.r#type, v.Anonymous) };
-    value.unwrap_or_else(|| unknown(v.r#type))
+    let value = unsafe { common_value!(v.r#type, v.Anonymous, budget) };
+    Ok(value.unwrap_or_else(|| unknown(v.r#type)))
 }
 
 /// El valor de una condición.
 ///
 /// # Safety
 /// Igual que [`value0`].
-pub(super) unsafe fn condition_value(v: &FWP_CONDITION_VALUE0) -> ConditionValue {
+pub(super) unsafe fn condition_value(
+    v: &FWP_CONDITION_VALUE0,
+    budget: &mut Budget,
+) -> Converted<ConditionValue> {
     let u = &v.Anonymous;
     // SAFETY: solo se lee el miembro que indica `type` (contrato de la función).
     let value = unsafe {
@@ -274,14 +332,20 @@ pub(super) unsafe fn condition_value(v: &FWP_CONDITION_VALUE0) -> ConditionValue
                     addr: Ipv6Addr::from(m.addr),
                     prefix_len: m.prefixLength,
                 }),
-            FWP_RANGE_TYPE => u.rangeValue.as_ref().map(|r| ConditionValue::Range {
-                low: Box::new(value0(&r.valueLow)),
-                high: Box::new(value0(&r.valueHigh)),
-            }),
-            other => common_value!(other, *u),
+            FWP_RANGE_TYPE => match u.rangeValue.as_ref() {
+                Some(r) => {
+                    budget.take_items::<ConditionValue>(2)?;
+                    Some(ConditionValue::Range {
+                        low: Box::new(value0(&r.valueLow, budget)?),
+                        high: Box::new(value0(&r.valueHigh, budget)?),
+                    })
+                }
+                None => None,
+            },
+            other => common_value!(other, *u, budget),
         }
     };
-    value.unwrap_or_else(|| unknown(v.r#type))
+    Ok(value.unwrap_or_else(|| unknown(v.r#type)))
 }
 
 fn match_type(m: FWP_MATCH_TYPE) -> MatchType {
@@ -290,13 +354,13 @@ fn match_type(m: FWP_MATCH_TYPE) -> MatchType {
 
 /// # Safety
 /// Igual que [`condition_value`].
-unsafe fn condition(c: &FWPM_FILTER_CONDITION0) -> Condition {
-    Condition {
+unsafe fn condition(c: &FWPM_FILTER_CONDITION0, budget: &mut Budget) -> Converted<Condition> {
+    Ok(Condition {
         field: key(&c.fieldKey),
         match_type: match_type(c.matchType),
         // SAFETY: lo garantiza quien llama.
-        value: unsafe { condition_value(&c.conditionValue) },
-    }
+        value: unsafe { condition_value(&c.conditionValue, budget) }?,
+    })
 }
 
 /// Peso pedido: `FWP_EMPTY` (lo calcula BFE), `FWP_UINT8` (rango) o `FWP_UINT64` (exacto).
@@ -346,65 +410,70 @@ fn action(a: &FWPM_ACTION0) -> FilterAction {
 
 /// # Safety
 /// `p` viene de WFP (`FwpmProviderEnum0`) y sigue viva: sus punteros son válidos o nulos.
-pub(super) unsafe fn provider(p: &FWPM_PROVIDER0) -> Provider {
-    // SAFETY: lo garantiza quien llama.
-    let service = unsafe { text(p.serviceName) };
-    Provider {
+pub(super) unsafe fn provider(p: &FWPM_PROVIDER0, budget: &mut Budget) -> Converted<Provider> {
+    budget.take_items::<Provider>(1)?;
+    // SAFETY (los tres bloques): lo garantiza quien llama.
+    let service = unsafe { text(p.serviceName, budget) }?;
+    Ok(Provider {
         key: key(&p.providerKey),
-        // SAFETY: lo garantiza quien llama.
-        name: unsafe { text(p.displayData.name) },
-        // SAFETY: lo garantiza quien llama.
-        description: unsafe { text(p.displayData.description) },
+        name: unsafe { text(p.displayData.name, budget) }?,
+        description: unsafe { text(p.displayData.description, budget) }?,
         flags: Flags::new(p.flags),
         service_name: (!service.is_empty()).then_some(service),
-    }
+    })
 }
 
 /// # Safety
 /// `s` viene de WFP (`FwpmSubLayerEnum0`) y sigue viva: sus punteros son válidos o nulos.
-pub(super) unsafe fn sublayer(s: &FWPM_SUBLAYER0) -> SubLayer {
+pub(super) unsafe fn sublayer(s: &FWPM_SUBLAYER0, budget: &mut Budget) -> Converted<SubLayer> {
+    budget.take_items::<SubLayer>(1)?;
     // SAFETY (los tres bloques): lo garantiza quien llama.
-    SubLayer {
+    Ok(SubLayer {
         key: key(&s.subLayerKey),
-        name: unsafe { text(s.displayData.name) },
-        description: unsafe { text(s.displayData.description) },
+        name: unsafe { text(s.displayData.name, budget) }?,
+        description: unsafe { text(s.displayData.description, budget) }?,
         flags: Flags::new(s.flags),
         provider_key: unsafe { key_opt(s.providerKey) },
         weight: s.weight,
-    }
+    })
 }
 
 /// # Safety
 /// `l` viene de WFP (`FwpmLayerEnum0`) y sigue viva: sus punteros son válidos o nulos.
-pub(super) unsafe fn layer(l: &FWPM_LAYER0) -> LayerInfo {
-    LayerInfo {
+pub(super) unsafe fn layer(l: &FWPM_LAYER0, budget: &mut Budget) -> Converted<LayerInfo> {
+    budget.take_items::<LayerInfo>(1)?;
+    Ok(LayerInfo {
         key: key(&l.layerKey),
         layer_id: l.layerId,
         // SAFETY: lo garantiza quien llama.
-        name: unsafe { text(l.displayData.name) },
-    }
+        name: unsafe { text(l.displayData.name, budget) }?,
+    })
 }
 
 /// # Safety
 /// `f` viene de WFP (`FwpmFilterEnum0` o `FwpmFilterGetById0`) y sigue viva: sus punteros son
 /// válidos o nulos, y `filterCondition` tiene `numFilterConditions` condiciones.
-pub(super) unsafe fn filter(f: &FWPM_FILTER0) -> Filter {
+pub(super) unsafe fn filter(f: &FWPM_FILTER0, budget: &mut Budget) -> Converted<Filter> {
+    budget.take_items::<Filter>(1)?;
     let conditions = if f.filterCondition.is_null() || f.numFilterConditions == 0 {
         Vec::new()
     } else {
+        let count = f.numFilterConditions as usize;
+        // Se cobran antes de mirar el array: un número absurdo para aquí.
+        budget.take_items::<Condition>(count)?;
         // SAFETY: lo garantiza quien llama.
-        let list = unsafe {
-            std::slice::from_raw_parts(f.filterCondition, f.numFilterConditions as usize)
-        };
-        // SAFETY: cada condición viene de WFP y vive con el filtro.
-        list.iter().map(|c| unsafe { condition(c) }).collect()
+        let list = unsafe { std::slice::from_raw_parts(f.filterCondition, count) };
+        list.iter()
+            // SAFETY: cada condición viene de WFP y vive con el filtro.
+            .map(|c| unsafe { condition(c, budget) })
+            .collect::<Converted<Vec<_>>>()?
     };
     // SAFETY (los bloques de abajo): lo garantiza quien llama.
-    Filter {
+    Ok(Filter {
         filter_id: f.filterId,
         key: key(&f.filterKey),
-        name: unsafe { text(f.displayData.name) },
-        description: unsafe { text(f.displayData.description) },
+        name: unsafe { text(f.displayData.name, budget) }?,
+        description: unsafe { text(f.displayData.description, budget) }?,
         flags: Flags::new(f.flags.0),
         provider_key: unsafe { key_opt(f.providerKey) },
         layer_key: key(&f.layerKey),
@@ -413,5 +482,5 @@ pub(super) unsafe fn filter(f: &FWPM_FILTER0) -> Filter {
         effective_weight: unsafe { effective_weight(&f.effectiveWeight) },
         action: action(&f.action),
         conditions,
-    }
+    })
 }

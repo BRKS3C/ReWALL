@@ -7,8 +7,8 @@ use std::ptr::null_mut;
 
 use rewall_model::flags::{filter, provider, sublayer};
 use rewall_model::{
-    ActionType, ConditionValue, Guid, Key, MatchType, RequestedWeight, action, known_name, layer,
-    wellknown as wk,
+    ActionType, ConditionValue, Guid, Key, MatchType, Provider, RequestedWeight, action,
+    known_name, layer, wellknown as wk,
 };
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform as api;
@@ -24,7 +24,8 @@ use windows::Win32::Security::Authorization::{
 use windows::Win32::Security::{GetSecurityDescriptorLength, PSECURITY_DESCRIPTOR, SID};
 use windows::core::{GUID, PCWSTR, PWSTR};
 
-use super::{Engine, WfpError, convert, is_elevated};
+use super::convert::{Budget, OverBudget};
+use super::{Engine, MAX_SNAPSHOT_BYTES, WfpError, convert, is_elevated};
 
 // --- Constantes del modelo frente a las del crate `windows` ---------------------------------
 
@@ -494,6 +495,11 @@ fn api_guid(value: u128) -> GUID {
     GUID::from_u128(value)
 }
 
+/// El presupuesto entero de una lectura.
+fn budget() -> Budget {
+    Budget::new(MAX_SNAPSHOT_BYTES)
+}
+
 fn model_key(value: u128) -> Key {
     Key::Guid(Guid::from_u128(value))
 }
@@ -505,7 +511,7 @@ fn condition_value(data_type: FWP_DATA_TYPE, value: FWP_CONDITION_VALUE0_0) -> C
     };
     // SAFETY: el valor se ha construido aquí con el miembro que indica el tipo, y sus punteros
     // apuntan a datos vivos del test.
-    unsafe { convert::condition_value(&v) }
+    unsafe { convert::condition_value(&v, &mut budget()).expect("cabe en el presupuesto") }
 }
 
 /// Un descriptor de seguridad autorrelativo hecho por Windows a partir de su SDDL.
@@ -951,7 +957,7 @@ fn un_filtro_completo() {
         ..FWPM_FILTER0::default()
     };
     // SAFETY: todos los punteros apuntan a datos vivos de este test.
-    let model = unsafe { convert::filter(&f) };
+    let model = unsafe { convert::filter(&f, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(model.filter_id, 90255);
     assert_eq!(model.key, model_key(FILTER_KEY));
     assert_eq!(model.name, "Bloquear x.exe");
@@ -997,7 +1003,7 @@ fn pesos_callouts_y_campos_vacios_de_un_filtro() {
         ..FWPM_FILTER0::default()
     };
     // SAFETY: sin punteros (nombres, proveedor y condiciones nulos).
-    let model = unsafe { convert::filter(&base) };
+    let model = unsafe { convert::filter(&base, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(model.name, "");
     assert_eq!(model.description, "");
     assert_eq!(model.provider_key, None);
@@ -1023,7 +1029,7 @@ fn pesos_callouts_y_campos_vacios_de_un_filtro() {
         ..base
     };
     // SAFETY: sin punteros.
-    let model = unsafe { convert::filter(&ranged) };
+    let model = unsafe { convert::filter(&ranged, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(model.weight, RequestedWeight::Range(8));
     assert_eq!(
         model.action.action_type,
@@ -1041,7 +1047,7 @@ fn pesos_callouts_y_campos_vacios_de_un_filtro() {
         ..base
     };
     // SAFETY: sin punteros.
-    let model = unsafe { convert::filter(&odd) };
+    let model = unsafe { convert::filter(&odd, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(
         model.weight,
         RequestedWeight::Unknown("FWP_UINT32".to_owned())
@@ -1054,7 +1060,7 @@ fn pesos_callouts_y_campos_vacios_de_un_filtro() {
         ..base
     };
     // SAFETY: el único puntero es nulo.
-    let model = unsafe { convert::filter(&null) };
+    let model = unsafe { convert::filter(&null, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(
         model.weight,
         RequestedWeight::Unknown("FWP_UINT64".to_owned())
@@ -1076,7 +1082,7 @@ fn proveedor_subcapa_y_capa() {
         ..FWPM_PROVIDER0::default()
     };
     // SAFETY: punteros a datos vivos del test o nulos.
-    let model = unsafe { convert::provider(&p) };
+    let model = unsafe { convert::provider(&p, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(model.key, model_key(PROVIDER_KEY));
     assert_eq!(model.name, "Proveedor de prueba");
     assert_eq!(model.description, "");
@@ -1089,7 +1095,11 @@ fn proveedor_subcapa_y_capa() {
         ..p
     };
     // SAFETY: igual que arriba.
-    assert_eq!(unsafe { convert::provider(&without) }.service_name, None);
+    assert_eq!(
+        unsafe { convert::provider(&without, &mut budget()).expect("cabe en el presupuesto") }
+            .service_name,
+        None
+    );
 
     // Un UTF-16 mal formado (un sustituto suelto) no hace fallar: se cambia por `�`.
     let mut broken: Vec<u16> = vec![0x0041, 0xD800, 0x0042, 0];
@@ -1106,7 +1116,7 @@ fn proveedor_subcapa_y_capa() {
         ..FWPM_SUBLAYER0::default()
     };
     // SAFETY: igual que arriba.
-    let model = unsafe { convert::sublayer(&s) };
+    let model = unsafe { convert::sublayer(&s, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(model.key, model_key(SUBLAYER_KEY));
     assert_eq!(model.name, "A\u{FFFD}B");
     assert_eq!(model.weight, 0x7FFF);
@@ -1117,7 +1127,11 @@ fn proveedor_subcapa_y_capa() {
         ..s
     };
     // SAFETY: igual que arriba.
-    assert_eq!(unsafe { convert::sublayer(&orphan) }.provider_key, None);
+    assert_eq!(
+        unsafe { convert::sublayer(&orphan, &mut budget()).expect("cabe en el presupuesto") }
+            .provider_key,
+        None
+    );
 
     let mut layer_name = wide("ALE Connect v4 Layer");
     let l = FWPM_LAYER0 {
@@ -1130,17 +1144,101 @@ fn proveedor_subcapa_y_capa() {
         ..FWPM_LAYER0::default()
     };
     // SAFETY: igual que arriba.
-    let model = unsafe { convert::layer(&l) };
+    let model = unsafe { convert::layer(&l, &mut budget()).expect("cabe en el presupuesto") };
     assert_eq!(model.key, wk::FWPM_LAYER_ALE_AUTH_CONNECT_V4);
     assert_eq!(model.layer_id, 48);
     assert_eq!(model.name, "ALE Connect v4 Layer");
+}
+
+// --- Presupuesto de lo que se copia de WFP ------------------------------------------------
+
+/// Revisión de seguridad del prompt 11: sin presupuesto, un producto que escribe en WFP (P3)
+/// podía inflar sin tope la memoria del lector con nombres, blobs o condiciones enormes. Cada
+/// texto, blob y condición se cobra antes de copiarlo.
+#[test]
+fn lo_que_se_copia_de_wfp_tiene_un_presupuesto() {
+    use FWP_CONDITION_VALUE0_0 as U;
+
+    // Igual que lo que se deja leer de una copia de netsh (`rewall_netsh::MAX_STATE_BYTES`).
+    assert_eq!(MAX_SNAPSHOT_BYTES, 256 * 1024 * 1024);
+
+    // Un proveedor cuesta lo que ocupa en el modelo más sus textos: un nombre de 100 caracteres,
+    // hasta 300 bytes en UTF-8. Con un byte menos, no cabe.
+    let cost = size_of::<Provider>() + 300;
+    let mut name = wide(&"x".repeat(100));
+    let p = FWPM_PROVIDER0 {
+        providerKey: api_guid(PROVIDER_KEY),
+        displayData: FWPM_DISPLAY_DATA0 {
+            name: pwstr(&mut name),
+            description: PWSTR::null(),
+        },
+        ..FWPM_PROVIDER0::default()
+    };
+    // SAFETY: punteros a datos vivos del test o nulos.
+    assert_eq!(
+        unsafe { convert::provider(&p, &mut Budget::new(cost - 1)) },
+        Err(OverBudget)
+    );
+    // SAFETY: igual que arriba.
+    assert!(unsafe { convert::provider(&p, &mut Budget::new(cost)) }.is_ok());
+
+    // Un blob de 1000 bytes no cabe en 999.
+    let mut data = vec![7u8; 1000];
+    let mut blob = FWP_BYTE_BLOB {
+        size: 1000,
+        data: data.as_mut_ptr(),
+    };
+    let value = FWP_CONDITION_VALUE0 {
+        r#type: api::FWP_BYTE_BLOB_TYPE,
+        Anonymous: U {
+            byteBlob: &mut blob,
+        },
+    };
+    // SAFETY: el blob apunta a 1000 bytes vivos.
+    assert_eq!(
+        unsafe { convert::condition_value(&value, &mut Budget::new(999)) },
+        Err(OverBudget)
+    );
+    // SAFETY: igual que arriba.
+    assert!(unsafe { convert::condition_value(&value, &mut Budget::new(1000)) }.is_ok());
+
+    // Lo que se cobra se descuenta: dos blobs de 1000 no caben en 1999.
+    let mut budget = Budget::new(1999);
+    // SAFETY: igual que arriba.
+    assert!(unsafe { convert::condition_value(&value, &mut budget) }.is_ok());
+    // SAFETY: igual que arriba.
+    assert_eq!(
+        unsafe { convert::condition_value(&value, &mut budget) },
+        Err(OverBudget)
+    );
+
+    // Las condiciones se cobran antes de leerlas: un filtro que dice tener 4 294 967 295 no se
+    // lee (se para antes de mirar el array, que aquí solo tiene una).
+    let mut conditions = [FWPM_FILTER_CONDITION0::default()];
+    let huge = FWPM_FILTER0 {
+        numFilterConditions: u32::MAX,
+        filterCondition: conditions.as_mut_ptr(),
+        ..FWPM_FILTER0::default()
+    };
+    // SAFETY: el presupuesto se agota antes de crear la vista del array (ver arriba).
+    assert_eq!(
+        unsafe { convert::filter(&huge, &mut Budget::new(MAX_SNAPSHOT_BYTES)) },
+        Err(OverBudget)
+    );
+
+    // Y desde fuera es un error que lo dice.
+    let error = WfpError::TooLarge {
+        limit: MAX_SNAPSHOT_BYTES,
+    };
+    assert!(!error.is_access_denied());
+    assert!(error.to_string().contains("256 MiB"), "{error}");
 }
 
 // --- Errores y permisos -------------------------------------------------------------------
 
 #[test]
 fn los_errores_dicen_que_funcion_fallo_y_por_que() {
-    let denied = WfpError {
+    let denied = WfpError::Api {
         call: "FwpmFilterEnum0",
         code: 5,
     };
@@ -1151,13 +1249,13 @@ fn los_errores_dicen_que_funcion_fallo_y_por_que() {
         "{text}"
     );
     assert!(text.contains("administrador"), "{text}");
-    let denied_hresult = WfpError {
+    let denied_hresult = WfpError::Api {
         call: "FwpmEngineGetOption0",
         code: 0x8007_0005,
     };
     assert!(denied_hresult.is_access_denied());
 
-    let not_found = WfpError {
+    let not_found = WfpError::Api {
         call: "FwpmFilterGetById0",
         code: 0x8032_0003,
     };
