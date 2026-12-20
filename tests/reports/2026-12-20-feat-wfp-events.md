@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `feat/wfp-events` (prompt 12)
-- **Commit probado**: `09188ba` (último commit de código; después solo hay documentación)
+- **Commit probado**: `0bb7903` (último commit de código; después solo hay documentación)
 - **Qué cambia**: `rewall-sys` lee el estado de la recogida de eventos de red, el registro de
   WFP y se suscribe a los descartes en tiempo real (R09); `rewall-diag` separa el ruido de lo
   que importa y agrupa los descartes repetidos (R08). Con la feature `test-support`, una sesión
