@@ -9,11 +9,14 @@
 //!   ([`eval_filter`], [`Truth`]).
 //! - El programa ([`Program`]) lleva su identidad ([`IdentityStatus`]): nombre legible, editor
 //!   y firma digital, que da el sistema.
-//! - [`render_text`] lo pinta en español para el usuario y [`render_json`], como JSON para los
-//!   tests y el servicio.
+//! - [`render_text`] lo pinta en español para el usuario (con detalles, [`render_text_with`]) y
+//!   [`render_json`], como JSON para los tests y el servicio. Los textos de fuera se limpian
+//!   antes de imprimirlos ([`display_text`]).
 //! - El dueño del filtro ([`OwnerStatus`]) sale de la tabla de proveedores conocidos
 //!   ([`known_objects`]) y de las pruebas que da el sistema (servicio, programas, "Programas
 //!   instalados" y pistas de la tabla).
+//! - [`status_report`] dice qué cortafuegos tienen objetos en WFP, por peso, y avisa de los
+//!   huérfanos y de los empates (`rewall status`, R10); [`render_status_text`] lo pinta.
 //! - [`classify_event`] separa el ruido de los descartes que importan (requisito R08), y
 //!   [`DropGroups`] agrupa los repetidos (mismo programa, filtro y destino).
 
@@ -28,6 +31,8 @@ mod owner;
 mod query;
 mod render;
 mod simulate;
+mod status;
+mod text;
 
 pub use diagnosis::{
     Action, Arbitration, BlockStrength, Case, CategorySource, Connection, Diagnosis, Evidence,
@@ -47,8 +52,13 @@ pub use noise::{
     NoiseReason, classify_event, group_events,
 };
 pub use query::{NULL_SID, Query, Truth};
-pub use render::{render_json, render_text};
+pub use render::{TextOptions, render_json, render_text, render_text_with};
 pub use simulate::simulate_layer;
+pub use status::{
+    EventCollection, ProviderStatus, StateSource, StatusReport, SubLayerStatus, WeightTie,
+    render_status_json, render_status_text, status_report,
+};
+pub use text::{display_text, json_for_terminal};
 
 #[cfg(test)]
 mod tests;

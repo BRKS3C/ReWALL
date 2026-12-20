@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+# La lógica vive en la biblioteca (`run`), para testearla desde rewall-tests con un sistema
+# falso; `main.rs` solo la llama con el sistema real.
+[lib]
+name = "rewall_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "rewall"
 path = "src/main.rs"
@@ -12,3 +18,9 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+rewall-model.workspace = true
+rewall-netsh.workspace = true
+rewall-diag.workspace = true
+rewall-sys.workspace = true
+serde.workspace = true
+serde_json.workspace = true

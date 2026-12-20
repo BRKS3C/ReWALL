@@ -16,6 +16,10 @@ use crate::diagnosis::{
 };
 use crate::owner::evidence_phrase;
 use crate::query::Query;
+use crate::text::{display_text, json_for_terminal};
+
+mod details;
+use details::details;
 
 /// Ancho de la columna de etiquetas, sin la sangría.
 const LABEL_WIDTH: usize = 12;
@@ -27,13 +31,32 @@ const INDENT: &str = "  ";
 /// Ancho total del texto.
 const TEXT_WIDTH: usize = 76;
 
-/// El diagnóstico como JSON legible (con sangría), sin salto de línea al final.
+/// El diagnóstico como JSON legible (con sangría), sin salto de línea al final. Los caracteres
+/// que podrían engañar a una consola van escapados ([`json_for_terminal`]): se lee igual.
 pub fn render_json(diagnosis: &Diagnosis) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(diagnosis)
+    serde_json::to_string_pretty(diagnosis).map(|json| json_for_terminal(&json))
 }
 
-/// El diagnóstico como texto en español, terminado en salto de línea.
+/// Opciones del texto de [`render_text_with`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextOptions {
+    /// Añade la sección "Detalles": claves, identificadores, pesos, las pruebas del dueño una
+    /// a una y, sin evento, lo que decide cada subcapa.
+    pub details: bool,
+    /// La orden que enseña los detalles (`rewall why java --details`): se ofrece como lo último
+    /// de "Qué se puede hacer" si no van ya en el texto.
+    pub details_command: Option<String>,
+}
+
+/// El diagnóstico como texto en español, terminado en salto de línea. Los textos de fuera
+/// (nombres de filtros, rutas…) salen sin caracteres de control ni de dirección
+/// ([`crate::display_text`]).
 pub fn render_text(diagnosis: &Diagnosis) -> String {
+    render_text_with(diagnosis, &TextOptions::default())
+}
+
+/// Como [`render_text`], con opciones: los detalles y la orden que los enseña.
+pub fn render_text_with(diagnosis: &Diagnosis, options: &TextOptions) -> String {
     let mut out = String::new();
     let program = program_name(diagnosis);
 
@@ -60,7 +83,7 @@ pub fn render_text(diagnosis: &Diagnosis) -> String {
         (_, true) => format!("{who} no puede recibir conexiones."),
         (_, false) => format!("{who} no tiene internet."),
     };
-    out.push_str(&headline);
+    out.push_str(&display_text(&headline));
     out.push_str("\n\n");
 
     row(&mut out, "Programa", &program_lines(diagnosis, &program));
@@ -122,7 +145,26 @@ pub fn render_text(diagnosis: &Diagnosis) -> String {
             &action_text(action, &program),
         );
     }
+    if let Some(command) = options
+        .details_command
+        .as_deref()
+        .filter(|_| !options.details)
+    {
+        let marker = if diagnosis.actions.is_empty() {
+            "-".to_owned()
+        } else {
+            format!("{}.", diagnosis.actions.len() + 1)
+        };
+        list_item(
+            &mut out,
+            &marker,
+            &format!("Ver los detalles: {}", display_text(command)),
+        );
+    }
     notes(&mut out, &diagnosis.notes);
+    if options.details {
+        details(&mut out, diagnosis);
+    }
     out
 }
 
@@ -872,8 +914,10 @@ fn notes(out: &mut String, notes: &[String]) {
 }
 
 /// Parte un texto en líneas de como mucho `width` caracteres, por los espacios. Una palabra
-/// más larga (una ruta) va sola en su línea.
+/// más larga (una ruta) va sola en su línea. Antes lo limpia ([`display_text`]): todo lo que
+/// se escribe en filas y listas pasa por aquí.
 fn wrap(text: &str, width: usize) -> Vec<String> {
+    let text = display_text(text);
     let mut lines = Vec::new();
     let mut line = String::new();
     let mut len = 0;

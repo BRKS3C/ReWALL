@@ -35,6 +35,14 @@ dependencies = [
 [[package]]
 name = "rewall-cli"
 version = "0.1.0"
+dependencies = [
+ "rewall-diag",
+ "rewall-model",
+ "rewall-netsh",
+ "rewall-sys",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rewall-diag"
@@ -76,6 +84,7 @@ dependencies = [
 name = "rewall-tests"
 version = "0.1.0"
 dependencies = [
+ "rewall-cli",
  "rewall-diag",
  "rewall-model",
  "rewall-netsh",

@@ -1,0 +1,677 @@
+//! `rewall why`: un programa sin evento, los descartes del registro (`--last`) o los descartes en
+//! el momento (`--watch`).
+
+use std::cmp::Reverse;
+use std::ffi::OsString;
+use std::time::{Duration, Instant};
+
+use rewall_diag::{
+    Diagnosis, DropGroup, DropGroups, EventClass, Grouped, NoiseReason, Query, TextOptions,
+    classify_event, display_text, explain_event, explain_program, group_events, json_for_terminal,
+    render_json, render_text_with,
+};
+use rewall_model::{NetEvent, NetEventKind, UtcTime, WfpSnapshot};
+use serde::Serialize;
+
+use crate::args::{Protocol, WhyArgs, WhyMode};
+use crate::resolve::{Candidate, NotFoundReason, ProgramFilter, Resolution, resolve};
+use crate::system::{Next, System};
+use crate::{Io, copy_name, exit, read_copy, read_live, system_error};
+
+/// Como mucho se citan estos programas con el mismo nombre en una nota.
+const MAX_OTHERS: usize = 5;
+
+/// `--watch` espera eventos de este tiempo en este tiempo, para ver enseguida Ctrl+C.
+const POLL: Duration = Duration::from_millis(250);
+
+/// `--watch` vuelve a leer el estado de WFP, si llega un descarte de un filtro que no conoce,
+/// como mucho una vez en este tiempo: los eventos los provoca cualquiera y leer WFP cuesta.
+const REFRESH_EVERY: Duration = Duration::from_secs(5);
+
+pub(crate) fn run(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) -> u8 {
+    let result = match args.mode {
+        WhyMode::Program => program(args, raw, io, sys),
+        WhyMode::Last => last(args, io, sys),
+        WhyMode::Watch => watch(args, io, sys),
+    };
+    result.unwrap_or_else(|code| code)
+}
+
+/// Un argumento tal como habría que escribirlo en la consola.
+fn quote(arg: &str) -> String {
+    if arg.is_empty() || arg.contains(char::is_whitespace) {
+        format!("\"{arg}\"")
+    } else {
+        arg.to_owned()
+    }
+}
+
+/// La misma orden con `--details`.
+fn details_command(raw: &[OsString]) -> String {
+    let mut parts = vec!["rewall".to_owned()];
+    parts.extend(raw.iter().map(|a| quote(&a.to_string_lossy())));
+    parts.push("--details".to_owned());
+    parts.join(" ")
+}
+
+/// El nombre del ejecutable de una ruta NT.
+fn exe_of(nt_path: &str) -> &str {
+    nt_path.rsplit('\\').next().unwrap_or(nt_path)
+}
+
+/// "en las reglas de WFP y en los descartes recientes".
+fn origins_text(candidate: &Candidate) -> String {
+    let parts: Vec<String> = candidate
+        .origins
+        .iter()
+        .map(|o| o.in_text().to_owned())
+        .collect();
+    match parts.as_slice() {
+        [rest @ .., last] if !rest.is_empty() => format!("{} y {last}", rest.join(", ")),
+        _ => parts.join(""),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// why <programa>
+// ---------------------------------------------------------------------------------------------
+
+fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
+    let Some(arg) = &args.program else {
+        io.fail("falta el programa");
+        return Err(exit::USAGE);
+    };
+    let (snapshot, events, copy) = match &args.state {
+        Some(path) => (read_copy(path, io)?, Vec::new(), Some(copy_name(path))),
+        None => {
+            let snapshot = read_live(sys, io)?;
+            // Los descartes recientes ayudan a encontrar el programa; sin ellos, se sigue.
+            (snapshot, sys.net_events().unwrap_or_default(), None)
+        }
+    };
+
+    let (chosen, others) = match resolve(arg, sys, &snapshot, &events, copy.is_some()) {
+        Resolution::One { chosen, others } => (chosen, others),
+        Resolution::Ambiguous { name, candidates } => {
+            let mut text = format!("rewall: hay varios programas que se llaman {name}:\n");
+            for c in &candidates {
+                text.push_str(&format!("  {}  ({})\n", c.display(), origins_text(c)));
+            }
+            if let Some(first) = candidates.first() {
+                text.push_str(&format!(
+                    "Elige uno con su ruta, por ejemplo:\n  rewall why {}\n",
+                    quote(&first.display())
+                ));
+            }
+            io.err(&display_text_lines(&text));
+            return Err(exit::AMBIGUOUS);
+        }
+        Resolution::NotFound { name, reason } => {
+            let text = match reason {
+                NotFoundReason::Nowhere => format!(
+                    "no se encontró ningún programa que se llame {name}: no está en el PATH ni en \
+                     App Paths, ni en las reglas de WFP ni en los descartes recientes. Pasa su \
+                     ruta: rewall why \"C:\\ruta\\{name}\""
+                ),
+                NotFoundReason::MissingPath => format!(
+                    "«{name}» no existe en este PC (o es una ruta de red, que ReWALL no consulta)"
+                ),
+            };
+            io.fail(&text);
+            if copy.is_some() {
+                io.err(
+                    "Con --state también puedes pasar la ruta NT que sale en la copia \
+                     (\\device\\harddiskvolume2\\...).\n",
+                );
+            }
+            return Err(exit::NOT_FOUND);
+        }
+    };
+
+    let mut query = Query::outbound_tcp(chosen.nt_path.clone());
+    if args.protocol == Some(Protocol::Udp) {
+        query.ip_protocol = Some(17);
+    }
+    if let Some(target) = args.to {
+        query.remote_addr = Some(target.addr);
+        query.remote_port = target.port;
+        query.loopback = Some(target.addr.is_loopback());
+    }
+    let mut diagnosis = explain_program(&snapshot, &query, sys.probe());
+
+    if let Some(local) = &chosen.local_nt_path {
+        diagnosis.notes.push(format!(
+            "En la copia, este programa está en {}, y en este PC en {local}: se usa la ruta de \
+             la copia, que es la que comparan sus reglas.",
+            chosen.nt_path
+        ));
+    }
+    if !others.is_empty() {
+        let listed: Vec<String> = others
+            .iter()
+            .take(MAX_OTHERS)
+            .map(|c| format!("{} ({})", c.display(), origins_text(c)))
+            .collect();
+        let more = others.len().saturating_sub(listed.len());
+        let more = if more > 0 {
+            format!(" y {more} más")
+        } else {
+            String::new()
+        };
+        diagnosis.notes.push(format!(
+            "Este es el {} {}. Hay otros con el mismo nombre: {}{more}. Para explicar uno de \
+             ellos, pasa su ruta: rewall why \"<ruta>\".",
+            exe_of(&chosen.nt_path),
+            chosen
+                .origins
+                .first()
+                .map_or("de la ruta indicada", |o| o.source_text()),
+            listed.join("; ")
+        ));
+    }
+    let recent = events
+        .iter()
+        .filter(|e| {
+            e.app_id.as_deref().is_some_and(|a| {
+                a.trim_end_matches('\0')
+                    .eq_ignore_ascii_case(&chosen.nt_path)
+            })
+        })
+        .filter(|e| classify_event(e, &snapshot).is_relevant())
+        .count();
+    if recent > 0 {
+        diagnosis.notes.push(format!(
+            "En el registro de WFP hay {} de este programa: rewall why --last {} los explica \
+             con el filtro que lo bloqueó de verdad.",
+            if recent == 1 {
+                "1 descarte reciente".to_owned()
+            } else {
+                format!("{recent} descartes recientes")
+            },
+            quote(&arg.to_string_lossy())
+        ));
+    }
+    if let Some(file) = &copy {
+        diagnosis.notes.push(format!(
+            "Se ha analizado una copia del estado de WFP («{file}»), no el de este PC. Quién es \
+             el dueño de cada filtro y si sigue instalado se ha comprobado en este PC: si la \
+             copia es de otro equipo, puede no coincidir."
+        ));
+    }
+
+    if args.json {
+        print_json(&render_json(&diagnosis), io)?;
+    } else {
+        io.out(&render_text_with(
+            &diagnosis,
+            &TextOptions {
+                details: args.details,
+                details_command: Some(details_command(raw)),
+            },
+        ));
+    }
+    Ok(exit::OK)
+}
+
+/// Limpia cada línea de un texto que lleva rutas o nombres de fuera, sin tocar los saltos de
+/// línea.
+fn display_text_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| match line.strip_suffix('\n') {
+            Some(body) => format!("{}\n", display_text(body)),
+            None => display_text(line),
+        })
+        .collect()
+}
+
+fn print_json(json: &Result<String, serde_json::Error>, io: &mut Io<'_>) -> Result<(), u8> {
+    match json {
+        Ok(json) => {
+            io.out(&format!("{json}\n"));
+            Ok(())
+        }
+        Err(e) => {
+            io.fail(&format!("no se pudo escribir el JSON: {e}"));
+            Err(exit::ERROR)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// why --last y why --watch
+// ---------------------------------------------------------------------------------------------
+
+/// El filtro de programa de `--last` y `--watch`, si se dio.
+fn program_filter(
+    args: &WhyArgs,
+    io: &mut Io<'_>,
+    sys: &dyn System,
+) -> Result<Option<ProgramFilter>, u8> {
+    let Some(arg) = &args.program else {
+        return Ok(None);
+    };
+    match ProgramFilter::new(arg, sys) {
+        Some(filter) => Ok(Some(filter)),
+        None => {
+            io.fail(&format!(
+                "«{}» no existe en este PC: pasa su nombre (por ejemplo, java.exe) para ver los \
+                 descartes de cualquier programa que se llame así",
+                arg.to_string_lossy()
+            ));
+            Err(exit::NOT_FOUND)
+        }
+    }
+}
+
+fn filter_id(event: &NetEvent) -> Option<u64> {
+    match event.kind {
+        NetEventKind::ClassifyDrop { filter_id, .. }
+        | NetEventKind::CapabilityDrop { filter_id, .. } => Some(filter_id),
+        NetEventKind::Other(_) => None,
+    }
+}
+
+fn noise_text(reason: NoiseReason) -> &'static str {
+    match reason {
+        NoiseReason::NotADrop => "no es un descarte",
+        NoiseReason::PortScan => {
+            "escaneo de puertos (Windows descarta lo que llega a puertos cerrados)"
+        }
+        NoiseReason::LocalDiscovery => {
+            "descubrimiento de la red local (SSDP, mDNS, LLMNR, NetBIOS, WS-Discovery, multicast \
+             y broadcast)"
+        }
+        NoiseReason::InboundWithoutApp => "de entrada y sin programa",
+        NoiseReason::WithoutApp => "sin programa",
+        NoiseReason::OtherLayer => "en una capa que no decide conexiones",
+    }
+}
+
+/// "1 descarte" / "3 descartes".
+fn drops(n: u64) -> String {
+    if n == 1 {
+        "1 descarte".to_owned()
+    } else {
+        format!("{n} descartes")
+    }
+}
+
+/// "el 2026-12-20 10:00:01 UTC" o "del … al …".
+fn when(first: UtcTime, last: UtcTime) -> String {
+    if first == last {
+        format!("el {last}")
+    } else {
+        format!("del {first} al {last}")
+    }
+}
+
+/// Una línea de un grupo de ruido.
+fn noise_line(group: &DropGroup, snapshot: &WfpSnapshot) -> String {
+    let reason = match group.class() {
+        EventClass::Noise(reason) => noise_text(reason),
+        EventClass::Relevant => "importa",
+    };
+    let mut text = format!("{} × {reason}", group.count);
+    if let Some(app) = &group.key.app_id {
+        text.push_str(&format!(", {}", exe_of(app)));
+    }
+    if let Some(id) = group.key.filter_id {
+        match snapshot.filter_by_id(id) {
+            Some(f) => text.push_str(&format!(", filtro «{}» (id {id})", f.name)),
+            None => text.push_str(&format!(", filtro {id}")),
+        }
+    }
+    text.push_str(&format!(", {}.", when(group.first_seen, group.last_seen)));
+    text
+}
+
+/// Un párrafo con sangría francesa, limpio y partido a 76 columnas.
+fn paragraph(lead: &str, text: &str) -> String {
+    let width = 76usize.saturating_sub(lead.chars().count());
+    let text = display_text(text);
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let len = line.chars().count();
+        if len > 0 && len + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    let pad = " ".repeat(lead.chars().count());
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| format!("{}{l}\n", if i == 0 { lead } else { &pad }))
+        .collect()
+}
+
+#[derive(Serialize)]
+struct RelevantJson<'a> {
+    count: u64,
+    first_seen: UtcTime,
+    last_seen: UtcTime,
+    diagnosis: &'a Diagnosis,
+}
+
+#[derive(Serialize)]
+struct NoiseJson<'a> {
+    count: u64,
+    first_seen: UtcTime,
+    last_seen: UtcTime,
+    class: EventClass,
+    filter_id: Option<u64>,
+    app_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct LastJson<'a> {
+    /// Eventos del registro (antes de filtrar por programa).
+    events: usize,
+    relevant: Vec<RelevantJson<'a>>,
+    noise: Vec<NoiseJson<'a>>,
+    /// Eventos que no cupieron en los grupos.
+    dropped: u64,
+}
+
+fn noise_json(group: &DropGroup) -> NoiseJson<'_> {
+    NoiseJson {
+        count: group.count,
+        first_seen: group.first_seen,
+        last_seen: group.last_seen,
+        class: group.class(),
+        filter_id: group.key.filter_id,
+        app_id: group.key.app_id.as_deref(),
+    }
+}
+
+fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
+    let filter = program_filter(args, io, sys)?;
+    let snapshot = read_live(sys, io)?;
+    let events = sys
+        .net_events()
+        .map_err(|e| system_error(&e, "el registro de eventos de WFP", io))?;
+    let total = events.len();
+    let events = events
+        .into_iter()
+        .filter(|e| filter.as_ref().is_none_or(|f| f.matches(e)));
+    let groups = group_events(events, &snapshot);
+    let mut relevant: Vec<&DropGroup> = groups.relevant().collect();
+    relevant.sort_by_key(|g| Reverse(g.last_seen));
+    let mut noise: Vec<&DropGroup> = groups.noise().collect();
+    noise.sort_by_key(|g| (Reverse(g.count), Reverse(g.last_seen)));
+    let diagnoses: Vec<Diagnosis> = relevant
+        .iter()
+        .map(|g| explain_event(&snapshot, &g.latest, sys.probe()))
+        .collect();
+
+    if args.json {
+        let report = LastJson {
+            events: total,
+            relevant: relevant
+                .iter()
+                .zip(&diagnoses)
+                .map(|(g, d)| RelevantJson {
+                    count: g.count,
+                    first_seen: g.first_seen,
+                    last_seen: g.last_seen,
+                    diagnosis: d,
+                })
+                .collect(),
+            noise: noise.iter().map(|g| noise_json(g)).collect(),
+            dropped: groups.dropped(),
+        };
+        print_json(
+            &serde_json::to_string_pretty(&report).map(|j| json_for_terminal(&j)),
+            io,
+        )?;
+        return Ok(exit::OK);
+    }
+
+    let relevant_count: u64 = relevant.iter().map(|g| g.count).sum();
+    let noise_count: u64 = noise.iter().map(|g| g.count).sum();
+    let who = args
+        .program
+        .as_ref()
+        .map(|p| format!(" de {}", p.to_string_lossy()))
+        .unwrap_or_default();
+    let mut out = paragraph(
+        "",
+        &format!(
+            "Registro de WFP: {total} eventos. {}{who} que importan y {} de ruido.",
+            drops(relevant_count),
+            drops(noise_count)
+        ),
+    );
+    if relevant.is_empty() {
+        out.push('\n');
+        out.push_str(&paragraph(
+            "  ",
+            &format!(
+                "Ningún descarte{who} que explicar: o no ha habido, o ya no están en el registro."
+            ),
+        ));
+    }
+    for (group, diagnosis) in relevant.iter().zip(&diagnoses) {
+        out.push('\n');
+        out.push_str(&format!(
+            "── {}, {} ──\n\n",
+            drops(group.count),
+            when(group.first_seen, group.last_seen)
+        ));
+        out.push_str(&render_text_with(
+            diagnosis,
+            &TextOptions {
+                details: args.details,
+                details_command: None,
+            },
+        ));
+    }
+    if !noise.is_empty() {
+        out.push('\n');
+        if args.details {
+            out.push_str("  Ruido, agrupado\n");
+            for group in &noise {
+                out.push_str(&paragraph("    - ", &noise_line(group, &snapshot)));
+            }
+        } else {
+            let mut reasons: Vec<&str> = Vec::new();
+            for group in &noise {
+                if let EventClass::Noise(reason) = group.class() {
+                    let text = noise_text(reason);
+                    let short = text.split(" (").next().unwrap_or(text);
+                    if !reasons.contains(&short) {
+                        reasons.push(short);
+                    }
+                }
+            }
+            out.push_str(&paragraph(
+                "  ",
+                &format!(
+                    "Ocultos: {} de ruido ({}). Para verlos, agrupados: rewall why --last --details",
+                    drops(noise_count),
+                    reasons.join(", ")
+                ),
+            ));
+        }
+    }
+    if groups.dropped() > 0 {
+        out.push_str(&paragraph(
+            "  ",
+            &format!(
+                "Además, {} no caben en la lista y no se enseñan.",
+                drops(groups.dropped())
+            ),
+        ));
+    }
+    out.push('\n');
+    out.push_str(&paragraph(
+        "  ",
+        "El registro de WFP solo guarda los últimos 100-150 eventos y se vacía al reiniciar: \
+         para no perderte ninguno, rewall why --watch.",
+    ));
+    io.out(&out);
+    Ok(exit::OK)
+}
+
+fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
+    let filter = program_filter(args, io, sys)?;
+    let mut snapshot = read_live(sys, io)?;
+    if let Ok(status) = sys.event_collection()
+        && status.is_collecting() == Some(false)
+    {
+        io.err(&paragraph(
+            "",
+            "Aviso: WFP no está registrando los descartes (la recogida de eventos está \
+             apagada), así que puede que no llegue ninguno. Para activarla, en una consola de \
+             administrador: netsh wfp set options netevents=on",
+        ));
+    }
+    let mut subscription = sys
+        .subscribe()
+        .map_err(|e| system_error(&e, "los eventos de WFP", io))?;
+    let ctrl_c = sys.watch_interrupt();
+    let who = args
+        .program
+        .as_ref()
+        .map(|p| format!(" de {}", p.to_string_lossy()))
+        .unwrap_or_default();
+    io.err(&paragraph(
+        "",
+        &format!(
+            "Vigilando los descartes{who}. {}",
+            if ctrl_c {
+                "Ctrl+C para salir."
+            } else {
+                "Ctrl+C cierra rewall."
+            }
+        ),
+    ));
+
+    let mut groups = DropGroups::new();
+    let mut last_refresh = Instant::now();
+    let (mut relevant, mut noise) = (0u64, 0u64);
+    let options = TextOptions {
+        details: args.details,
+        details_command: None,
+    };
+    loop {
+        if sys.interrupted() {
+            break;
+        }
+        let event = match subscription.next(POLL) {
+            Next::Timeout => continue,
+            Next::Closed => {
+                io.err("La suscripción a los eventos de WFP se cerró.\n");
+                break;
+            }
+            Next::Event(event) => *event,
+        };
+        if !filter.as_ref().is_none_or(|f| f.matches(&event)) {
+            continue;
+        }
+        if let Some(id) = filter_id(&event)
+            && snapshot.filter_by_id(id).is_none()
+            && last_refresh.elapsed() >= REFRESH_EVERY
+        {
+            if let Ok(fresh) = sys.snapshot() {
+                snapshot = fresh;
+            }
+            last_refresh = Instant::now();
+        }
+        let class = classify_event(&event, &snapshot);
+        let grouped = groups.add_classified(event.clone(), class);
+        let group = match grouped {
+            Grouped::New(i) | Grouped::Repeated(i) => groups.groups().get(i),
+            Grouped::Dropped => None,
+        };
+        let written = if class.is_relevant() {
+            relevant += 1;
+            match (grouped, group) {
+                (Grouped::New(_), _) => {
+                    let diagnosis = explain_event(&snapshot, &event, sys.probe());
+                    if args.json {
+                        let line = RelevantJson {
+                            count: 1,
+                            first_seen: event.time,
+                            last_seen: event.time,
+                            diagnosis: &diagnosis,
+                        };
+                        match serde_json::to_string(&line) {
+                            Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
+                            Err(_) => true,
+                        }
+                    } else {
+                        io.out(&format!(
+                            "\n── {} ──\n\n{}",
+                            event.time,
+                            render_text_with(&diagnosis, &options)
+                        ))
+                    }
+                }
+                // Los repetidos, en 2, 4, 8… veces: un programa que reintenta sin parar no
+                // inunda la consola.
+                (Grouped::Repeated(_), Some(g)) if g.count.is_power_of_two() => {
+                    if args.json {
+                        match serde_json::to_string(&noise_json(g)) {
+                            Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
+                            Err(_) => true,
+                        }
+                    } else {
+                        let app = g.key.app_id.as_deref().map_or("?", exe_of);
+                        io.out(&paragraph(
+                            "",
+                            &format!(
+                                "{} · otra vez {app} ({} en total, {}).",
+                                event.time,
+                                drops(g.count),
+                                when(g.first_seen, g.last_seen)
+                            ),
+                        ))
+                    }
+                }
+                _ => true,
+            }
+        } else {
+            noise += 1;
+            match (grouped, group) {
+                (Grouped::New(_), Some(g)) if args.details => {
+                    if args.json {
+                        match serde_json::to_string(&noise_json(g)) {
+                            Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
+                            Err(_) => true,
+                        }
+                    } else {
+                        io.out(&paragraph("Ruido: ", &noise_line(g, &snapshot)))
+                    }
+                }
+                _ => true,
+            }
+        };
+        if !written {
+            break;
+        }
+    }
+    let lost = subscription.lost();
+    // Soltar la suscripción la cancela (`FwpmNetEventUnsubscribe0`).
+    drop(subscription);
+    let mut summary = format!(
+        "Suscripción cancelada. {} que importan y {} de ruido.",
+        drops(relevant),
+        drops(noise)
+    );
+    if lost > 0 {
+        summary.push_str(&format!(
+            " {} no cupieron en la cola y se perdieron.",
+            drops(lost)
+        ));
+    }
+    io.err(&paragraph("", &summary));
+    Ok(exit::OK)
+}

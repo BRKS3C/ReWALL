@@ -13,6 +13,7 @@ rewall-model.workspace = true
 rewall-netsh.workspace = true
 rewall-diag.workspace = true
 rewall-sys.workspace = true
+rewall-cli.workspace = true
 serde_json.workspace = true
 
 [features]
