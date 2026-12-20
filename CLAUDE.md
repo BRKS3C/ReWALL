@@ -49,6 +49,8 @@ decisiones, en `PLANS.md`.
 2. Si no, leer la sección "Estado actual" de `PROGRESS.md` (no el historial entero) y, de
    `PLANS.md` y `SKILLS.md`, solo las secciones que hagan falta para la tarea.
 3. Ejecutar `git status` y `git pull` para confirmar que la copia local coincide con GitHub.
+4. Mirar `prompts/`: si queda alguno terminado, obsoleto o sustituido, borrarlo antes de
+   seguir (regla 6 de "Prompts por partes").
 
 ## Prompts por partes (ahorro de tokens)
 
@@ -68,7 +70,10 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
 4. **Al terminar un prompt**: borrarlo (regla 6), actualizar `PROGRESS.md` anotando qué
    prompt se hizo (y `MEMORY.md` si hubo alguna preferencia o decisión duradera), hacer commit
    y push, y decir al usuario: *"Prompt NN terminado. Haz
-   `/clear` y pásame `prompts/<siguiente>.md`."*
+   `/clear` y pásame `prompts/<siguiente>.md`."* Antes de decirlo, comprobar que en
+   `prompts/` solo quedan prompts pendientes, que la tabla de `prompts/README.md` los lista en
+   el orden en que se hacen, que su línea **Siguiente** apunta al primero y que es ese mismo
+   el que se le dice al usuario.
 5. Plantilla:
    ```
    # Prompt NN — <título>
@@ -81,8 +86,20 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
 6. **Un prompt que ya no sirve se borra sin dejar rastro (del PC, de GitHub y del historial
    de git), siempre y sin preguntar** (decisión del usuario, 2026-12-18; vale igual en ReWALL
    y en ProDOCS). Ya no sirve cuando está terminado o cuando un cambio de plan lo deja
-   obsoleto o sustituido. Cómo (receta en `SKILLS.md`, "Git y GitHub"):
-   - Antes, lo que haya que conservar de él pasa a `PROGRESS.md`, `PLANS.md` o `SKILLS.md`.
+   obsoleto o sustituido. **Se borra en ese momento, sin esperar a nada** (decisión del
+   usuario, 2026-12-20: si se quedan prompts viejos, no sabe cuál toca en la siguiente
+   sesión):
+   - Un prompt hecho se borra aunque su rama aún no esté fusionada. Lo que falte va a un
+     prompt nuevo (`NNb`, `NNc`…) que se baste solo, y el viejo se borra ya, no cuando
+     termine el nuevo.
+   - Si un prompt se parte en varios o se sustituye, el original se borra al crear los
+     nuevos.
+   - En `prompts/` solo quedan prompts pendientes, y `prompts/README.md` dice cuál es el
+     siguiente.
+
+   Cómo (receta en `SKILLS.md`, "Git y GitHub"):
+   - Antes, lo que haya que conservar de él pasa a `PROGRESS.md`, `PLANS.md`, `SKILLS.md` o
+     al prompt que lo continúa.
    - `git rm prompts/NN-nombre.md`, quitar su fila de `prompts/README.md`, corregir los
      enlaces que apuntaban a él y hacer commit
      `docs(prompts): borrar prompt NN (terminado|obsoleto)`.
@@ -100,6 +117,8 @@ usuario hace `/clear` y pasa el siguiente. Por eso:
    duraderas del usuario, a `MEMORY.md`.
 3. Comprobar que todo está en GitHub (ver "Todo se sube a GitHub, cada cambio"). Nada debe
    quedarse solo en local.
+4. Comprobar `prompts/`: ningún prompt terminado, obsoleto ni sustituido, y la línea
+   **Siguiente** de `prompts/README.md` al día (reglas 4 y 6 de "Prompts por partes").
 
 ## Todo se sube a GitHub, cada cambio
 

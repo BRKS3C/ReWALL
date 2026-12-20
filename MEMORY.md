@@ -23,6 +23,10 @@ se borra.
 - **Un prompt que ya no sirve (terminado u obsoleto) se borra sin dejar rastro**: del PC, de
   GitHub y del historial de git, siempre, aquí y en ProDOCS. Solo lo innecesario (regla 6 de
   "Prompts por partes" en `CLAUDE.md`). (2026-12-18)
+- **Y se borra en cuanto deja de servir, sin esperar**: aunque su rama no esté fusionada o lo
+  que falte pase a otro prompt. Si quedan prompts viejos, el usuario se lía y no sabe cuál
+  toca en la siguiente sesión; `prompts/README.md` dice siempre cuál es el siguiente.
+  (2026-12-20)
 - **No quiere aceptar avisos de UAC** (quiere poder no estar delante del PC): lo que necesite
   administrador va por la tarea `\Claude\AdminRunner`, aquí y en ProDOCS. (2026-12-18)
 - **El navegador del MCP se cierra en cuanto deja de hacer falta**, para que no se quede en
