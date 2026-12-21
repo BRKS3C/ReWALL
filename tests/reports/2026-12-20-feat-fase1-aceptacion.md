@@ -96,7 +96,7 @@ Ningún test existente se ha cambiado.
 
 ## Auditoría completa de la fase 1 (prompt 14b, 2026-12-21)
 
-Skill `security-audit`, modo *unit review*, sobre el commit `f6e817c` de esta rama. Modelo
+Skill `security-audit`, modo *unit review*, sobre el commit `4642cfb` de esta rama (`f6e817c` antes de borrar el prompt 14b del historial; el código es el mismo). Modelo
 `claude-opus-5-5`, esfuerzo `high`, agentes de solo lectura (`run-agents.cjs --harness claude`).
 Lo que sale de la skill (paquetes, respuestas, informes y `FINAL-REPORT.md`) se queda en el
 PC, en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\`, no en el repositorio.

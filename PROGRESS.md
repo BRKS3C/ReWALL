@@ -69,7 +69,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ### 2026-12-21 — Prompt 14b: auditoría completa de la fase 1
 
 - **Hecho**: terminada la auditoría completa (skill `security-audit`, *unit review*, Opus 5.5
-  a esfuerzo `high`) del commit `f6e817c` de `feat/fase1-aceptacion`: relanzado `u011`, segunda
+  a esfuerzo `high`) del commit `4642cfb` de `feat/fase1-aceptacion` (antes `f6e817c`): relanzado `u011`, segunda
   comprobación, pasada entre unidades (rondas 1 y 2), *parsers* de `roxmltree`, *history lens*,
   variantes (`v002` y `v003` se relanzaron tras cortarlas el límite de uso) y informe final
   (`final-report.cjs`: *complete*, sin huecos, 0 primitivas, así que no hay paso de cadenas).
