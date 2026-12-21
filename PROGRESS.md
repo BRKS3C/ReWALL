@@ -16,6 +16,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   (4 medios, 21 bajos, ninguno alto ni crítico), todos por arreglar; resumen en el informe de
   la rama y detalle en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\FINAL-REPORT.md`.
   Los arreglos van en los prompts `14c1` a `14c5` y la fusión y el cierre de la fase 1, en el 14d.
+  **Hecho el 14c1** (2026-12-22): arreglados los 4 topes de recursos de `rewall-diag`
+  (simulador, `status`, caché y tabla de descartes); quedan 21 hallazgos.
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
   `why --watch`, `status` y `--state`).
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
@@ -33,7 +35,10 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   imprimirlos: resuelve la nota de S2), I35 (rutas solo locales al buscar un programa), I36
   (tope de 32 candidatos y aviso si se eligió por las reglas o los descartes), I37 (caché en
   `--watch` y `--last`), I38 (caché y tope de 256 dueños en `status`), los añadidos de S2
-  (App Paths, Ctrl+C) y G1.
+  (App Paths, Ctrl+C) y G1. **Propuesta del prompt 14c1** (sin escribir en el modelo, porque
+  sus cambios los revisa el usuario): añadir a I33 el tope de bytes de la tabla de descartes
+  (`DropGroups::MAX_BYTES`, 16 MiB) y a I37 e I38 el de la caché (`MAX_CACHED_BYTES`, 16 MiB,
+  lo que no cabe se cuenta y se dice), y a I38 que el trabajo de `status` es lineal en la foto.
   Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
@@ -62,9 +67,39 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14c1-diag-topes-de-recursos.md`.
+- **Siguiente paso**: `prompts/14c2-diag-correccion.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 14c1: topes de memoria y de trabajo de `rewall-diag` (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
+  su test escrito antes y que fallaba con el código de entonces (miden estados, pasos o bytes,
+  no tiempo):
+  - `F-32c312c333` (`8e65e29`): el simulador guarda un estado por acción y derecho (como mucho
+    5) y prueba cada dudoso con `Reach` (huecos antes de cada subcapa y adónde lleva cada uno)
+    en vez de recombinar todas las subcapas; índices de grupos en `prepare` y `filter_ref`. Un
+    test exhaustivo (7381 secuencias) comprueba contra el combinador de antes que no cambia el
+    veredicto ni quién lo decide. Sin topes que dejen nada sin probar.
+  - `F-9fc9003852` (`cef47d6`): `WfpSnapshot` indexa los filtros y las subcapas de cada
+    proveedor (`filters_of_provider`, `sublayers_of_provider`); `status_report`,
+    `own_programs` y `volatile_windows_provider` ya no recorren la foto por cada proveedor.
+  - `F-e51df0231a` (`2cdb1b4`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
+    `MAX_ENTRIES`; lo que no cabe se cuenta (`not_stored`) y se dice en `rewall status`
+    (`uncached_answers` y una nota) y en el resumen de `why --watch`.
+  - `F-a1a1176ba8` (`23ad927`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
+    `dropped`. El índice guarda un número de orden: echar un grupo ya no recalcula el hash de
+    las claves de los demás (con rutas largas, el test bajó de 67 s a 0,8 s).
+  - Contador de trabajo para los tests: `rewall_model::work` (feature `work-counter`, solo en
+    las `dev-dependencies`). Receta nueva en `SKILLS.md`, "Tests de coste".
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 384 tests). No se tocó ningún test,
+  fixture ni golden existente. No toca `rewall-sys` ni WFP: sin tests de administrador. La
+  revisión de seguridad del diff de la rama la hace el 14d. Informe:
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md` (tabla de la auditoría y "Arreglos del
+  prompt 14c1").
+- Prompt 14c1 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `535acf0`).
+- **Siguiente**: `prompts/14c2-diag-correccion.md`.
 
 ### 2026-12-21 — Prompt 14b: auditoría completa de la fase 1
 
