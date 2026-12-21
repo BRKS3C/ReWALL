@@ -15,9 +15,13 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   *parsers*, *history lens* y variantes; 0 avisos de dependencias) está **hecha**: 25 hallazgos
   (4 medios, 21 bajos, ninguno alto ni crítico), todos por arreglar; resumen en el informe de
   la rama y detalle en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\FINAL-REPORT.md`.
-  Los arreglos van en los prompts `14c1` a `14c5` y la fusión y el cierre de la fase 1, en el 14d.
+  Los arreglos van en los prompts `14c1` a `14c5`, el `14c6` comprueba cómo casa WFP el
+  `ALE_APP_ID` (D14), y la fusión y el cierre de la fase 1, en el 14d.
   **Hecho el 14c1** (2026-12-22): arreglados los 4 topes de recursos de `rewall-diag`
-  (simulador, `status`, caché y tabla de descartes); quedan 21 hallazgos.
+  (simulador, `status`, caché y tabla de descartes). **Hecho el 14c2** (2026-12-22): los 3 del
+  dueño y de la comparación de rutas; quedan 18 hallazgos. El 14c2 descubrió en vivo que el
+  kernel no escribe el `appId` como `FwpmGetAppIdFromFileName0` (pliega `Ñ` → `ñ`, no el signo
+  Kelvin): falta saber si WFP compara byte a byte, lo que decide D14 (prompt nuevo `14c6`).
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
   `why --watch`, `status` y `--state`).
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
@@ -39,6 +43,10 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   sus cambios los revisa el usuario): añadir a I33 el tope de bytes de la tabla de descartes
   (`DropGroups::MAX_BYTES`, 16 MiB) y a I37 e I38 el de la caché (`MAX_CACHED_BYTES`, 16 MiB,
   lo que no cabe se cuenta y se dice), y a I38 que el trabajo de `status` es lineal en la foto.
+  **Propuesta del prompt 14c2** (tampoco escrita): en I13, que los programas que deja sin mirar
+  el tope `MAX_OWN_PROGRAMS` también impiden el «no instalado» (`MoreProgramsUnchecked`); y una
+  invariante para el `ALE_APP_ID`: nunca se compara con la minúscula Unicode, y lo que solo
+  casa plegando letras no ASCII da «depende» (`rewall_diag::appid`, D14).
   Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
@@ -48,10 +56,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
   - una pista de la tabla sin comprobar no frena a otra;
-  - un simplewall portable cuyos filtros no nombran su programa;
-  - más de 8 programas propios.
+  - un simplewall portable cuyos filtros no nombran su programa.
 
-  Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
+  Ninguno lo provoca un atacante, y borrar siempre pide confirmación. (El de "más de 8
+  programas propios" lo resolvió el 14c2: ya no puede salir «NO instalado», aunque, como con
+  cualquier prueba pendiente, puede salir «probablemente no instalado».)
 - **Copia del ejecutor de administrador**: fusionada en `main`.
   `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
   `C:\ProgramData\ClaudeAdmin` ya existe y la crea de forma atómica; el instalado no se usa
@@ -67,9 +76,43 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14c2-diag-correccion.md`.
+- **Siguiente paso**: `prompts/14c3-netsh-y-cli.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 14c2: dueños y comparación de rutas (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
+  su test escrito antes y que fallaba con el código de entonces:
+  - `F-e4eea91b07` (`8c018f8`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
+    añade la prueba `MoreProgramsUnchecked`, que cuenta como un programa sin comprobar: el
+    dueño ya no puede salir «NO instalado» y la salida dice «no se pudo comprobar todo porque
+    sus filtros nombran más de 8 programas suyos».
+  - `F-8b8a199a8d` (`25be700`): la caché de servicios (y la deduplicación de `gather`) pliega
+    solo ASCII, como el SCM.
+  - `X-e45e7450ad` (`84b5163`): **el hecho de Windows se comprobó en vivo y no era el que se
+    suponía.** El kernel pliega en el `appId` letras no ASCII con su propia tabla (`Ñ Ω Ж Ա Ⅷ
+    Ⓐ Ａ`) y deja el Kelvin, el Ångström, el Ohm, `İ`, `ẞ`, `ǅ`, la georgiana y la de Deseret;
+    `FwpmGetAppIdFromFileName0` y `dos_to_nt_path` solo pliegan ASCII. Plegar solo ASCII (lo
+    que pedía el prompt si no se podía comprobar) también daba explicaciones falsas. Módulo
+    nuevo `rewall_diag::appid`: «sí» si casan sin letras que Windows pueda plegar, «depende» si
+    solo casan con ellas, «no» si no casan ni así; `app_id_key` para saber si dos rutas son del
+    mismo programa (`resolve`, `--watch`, la nota de descartes recientes y la agrupación de
+    descartes). Test de administrador nuevo:
+    `el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla`.
+- **Abierto**: si WFP compara el *blob* byte a byte decide D14 (`PLANS.md`): si es así, los
+  filtros de programa de `FwpmGetAppIdFromFileName0` no casan con programas en carpetas con
+  esas letras (un usuario `Иван`), y ReWALL tendrá que escribir los suyos como el kernel. Lo
+  comprueba el prompt nuevo `14c6`, antes del 14d. `SKILLS.md` ("Rutas NT a rutas normales")
+  corregido: aconsejaba lo contrario.
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 397 tests) y los de administrador
+  (15 y los 62 de integración, elevados; sin restos). No se tocó ningún test, fixture ni
+  golden existente. La primera versión del test de administrador nuevo esperaba la hipótesis
+  del prompt y falló; se reescribió para comprobar el hecho antes de subirlo (anotado en el
+  informe). La revisión de seguridad del diff de la rama la hace el 14d. Informe:
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md` ("Arreglos del prompt 14c2").
+- Prompt 14c2 borrado (también del historial de la rama). Prompt nuevo: `14c6`.
+- **Siguiente**: `prompts/14c3-netsh-y-cli.md`.
 
 ### 2026-12-22 — Prompt 14c1: topes de memoria y de trabajo de `rewall-diag` (auditoría)
 

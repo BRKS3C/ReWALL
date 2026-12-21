@@ -300,8 +300,23 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   - **Abre el archivo por su ruta, siguiendo enlaces**: tiene que existir (si no, error 2) y
     una carpeta da acceso denegado (error 5).
   - **Solo pasa a minúsculas las letras ASCII**: `C:\…\Carpeta Ñandú\Programa.EXE` da
-    `\device\harddiskvolume2\…\carpeta Ñandú\programa.exe`. Para comparar rutas de WFP, no
-    distinguir mayúsculas también fuera del ASCII.
+    `\device\harddiskvolume2\…\carpeta Ñandú\programa.exe`.
+  - **El kernel no escribe igual el `appId`** (comprobado el 2026-12-22 en Windows 11, prompt
+    14c2, test de administrador `el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla`):
+    en sus eventos pasa a minúsculas también otras letras, con su propia tabla. Pliega
+    `Ñ Ω Ж Ա Ⅷ Ⓐ Ａ` y deja tal cual el signo Kelvin (U+212A), el Ångström (U+212B), el Ohm
+    (U+2126), `İ`, `ẞ`, `ǅ`, la georgiana Mtavruli (U+1C90) y las de fuera del plano básico
+    (Deseret). Es decir, la misma carpeta con `Ñ` da `Ñ` en el filtro y `ñ` en el evento.
+  - **Sin comprobar**: si WFP compara el *blob* del filtro con el `appId` byte a byte. Si es
+    así, un filtro de programa creado con `FwpmGetAppIdFromFileName0` no casaría con un programa
+    en una carpeta con esas letras (por ejemplo, un usuario `Иван`). Lo comprueba el prompt
+    `14c6`.
+  - **Para comparar** (`rewall-diag`, `appid.rs`): **nunca** con la minúscula Unicode de Rust
+    (`to_lowercase` convierte el signo Kelvin en `k`, que es otro programa). Para saber si dos
+    rutas pueden ser del mismo programa, `app_id_key` (ASCII en minúsculas y, de las demás, solo
+    las que pasan a otra letra no ASCII). Para saber si un filtro casa, `app_id_matches`: «sí» si
+    casan sin letras que Windows pueda plegar, «depende» si solo casan con ellas, «no» si no
+    casan ni así.
   - **ReWALL no la usa** (prompt 10b): `LiveProbe::dos_to_nt_path` (`appid.rs`) abre el
     archivo sin seguir enlaces y pide al handle `GetFinalPathNameByHandleW` con
     `VOLUME_NAME_NT`, con las letras ASCII en minúsculas. Da lo mismo (un test lo compara con

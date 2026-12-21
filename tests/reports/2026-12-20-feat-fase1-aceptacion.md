@@ -14,7 +14,7 @@
 | `cargo fmt --all -- --check` | ✅ | `scripts/check.ps1` |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ | también con `--features admin-tests` |
 | `cargo test --workspace` | ✅ | 374 pasan, 0 fallan |
-| Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner` |
+| Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner`. Prompt 14c2 (2026-12-22): 15 pasan (uno nuevo) y los 62 de integración, sin restos |
 | Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | ✅ | 28 crates públicos (OSV, que incluye RustSec), **0 avisos** (2026-12-21, dentro de la auditoría completa). `Cargo.lock` no cambia en esta rama |
 | Revisión de seguridad (`security-audit`, auditoría completa, *unit review*) | ❌ **25 hallazgos por arreglar** (4 medios, 21 bajos; ninguno alto ni crítico) | sección «Auditoría completa» abajo. Se arreglan en los prompts 14c1 a 14c5, en esta rama; después, *diff review* de la rama en el 14d |
 | Sin restos de los tests en WFP | ✅ | 0 coincidencias (`RESTOS:` de `run-admin-tests.ps1`, y 0 en un `show state` tomado después) |
@@ -145,9 +145,9 @@ usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación ex
 | 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`cef47d6`) |
 | 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`2cdb1b4`) |
 | 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`23ad927`) |
-| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglar: 14c2 |
-| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglar: 14c2 |
-| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglar: 14c2 |
+| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`8c018f8`) |
+| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`25be700`) |
+| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`84b5163`); decisión abajo: no se pliega solo ASCII |
 
 **Arreglos del prompt 14c1** (2026-12-22): cada test se escribió antes del arreglo y falló con
 el código de entonces; miden estados, pasos o bytes, no tiempo (los pasos, con el contador
@@ -166,6 +166,48 @@ se tocó, y `scripts/check.ps1` pasa.
   `rewall status` y en el resumen de `why --watch`.
 - `F-a1a1176ba8`: `la_tabla_de_grupos_tiene_tope_en_bytes` medía 17 MB a los 352 destinos;
   ahora no pasa de `DropGroups::MAX_BYTES` (16 MiB) y lo que sale se cuenta en `dropped`.
+
+**Arreglos del prompt 14c2** (2026-12-22): cada test se escribió antes del arreglo y falló con
+el código de entonces. Ningún test, fixture ni golden existente se tocó, y `scripts/check.ps1`
+pasa.
+
+- `F-e4eea91b07`: `regresion_los_programas_que_deja_sin_mirar_el_tope_impiden_el_no_instalado`
+  daba «NO instalado» con 8 copias viejas que faltaban y el programa de verdad sin mirar. Ahora
+  el primer programa nuevo más allá del tope añade la prueba `MoreProgramsUnchecked`, que cuenta
+  como un programa sin comprobar (I13): impide el «no» y la salida dice «no se pudo comprobar
+  todo porque sus filtros nombran más de 8 programas suyos». Como cualquier prueba pendiente, aún
+  deja «probablemente no instalado» si los que se miraron faltan (cabecera de `owner.rs`).
+- `F-8b8a199a8d`: `regresion_un_servicio_con_letras_unicode_no_contamina_a_otro` devolvía el
+  `Missing` de `I\u{212A}EEXT` para `IKEEXT`. La clave de la caché pliega ahora solo ASCII, lo que
+  el SCM también da por igual: lo peor es repetir una consulta. La deduplicación de servicios
+  de `owner::gather` pliega igual (hoy no se alcanza: ninguna entrada de terceros de la tabla
+  tiene servicios, así que no tiene test propio).
+- `X-e45e7450ad`: **decisión, comprobada en vivo**. El prompt pedía plegar solo ASCII si no se
+  podía comprobar en Windows. Se comprobó con un test de administrador nuevo
+  (`el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla`: una copia de `curl.exe` en una
+  carpeta con letras de varios alfabetos, bloqueada por la sesión dinámica de prueba), y el
+  hecho no era el que se suponía. `FwpmGetAppIdFromFileName0` y `dos_to_nt_path` solo pliegan
+  ASCII. En cambio, el `appId` del kernel pliega también `Ñ Ω Ж Ա Ⅷ Ⓐ Ａ` con su propia tabla, y
+  deja tal cual el signo Kelvin, el Ångström, el Ohm, `İ`, `ẞ`, `ǅ`, la georgiana Mtavruli y la
+  de Deseret. Plegar solo ASCII también daría una explicación falsa: diría «sí» a la regla de
+  un programa en una carpeta con `Ñ`, que el kernel escribe `ñ`. La primera versión de ese test
+  esperaba lo que decía el prompt (que el kernel coincidiera con `dos_to_nt_path`) y falló: se
+  reescribió, antes de subirlo, para comprobar lo que hace Windows. Falta saber si WFP compara el
+  *blob* byte a byte, y para eso hace falta un filtro con `ALE_APP_ID` en la sesión de prueba
+  (`rewall-sys`, fuera de este prompt): va al prompt `14c6`. Mientras, `appid.rs` responde
+  «sí» si casan sin letras que Windows pueda plegar, «depende» si solo casan con ellas y «no» si
+  no casan ni así. El «no» es cierto porque cada letra del kernel es la de la ruta o su
+  `windows_fold`, lo que comprueba el test de administrador. Tests que fallaban antes:
+  `regresion_app_id_con_letras_que_no_son_ascii` (`eval`),
+  `regresion_un_programa_no_hereda_la_regla_de_otro_por_el_signo_kelvin`,
+  `una_ruta_que_solo_cambia_en_letras_no_ascii_no_se_da_por_buena_ni_por_mala` (el texto decía
+  que ReWALL «aún no evalúa» `ALE_APP_ID`),
+  `regresion_los_ejemplos_de_otros_programas_salen_con_sus_letras` (paso 9),
+  `regresion_el_signo_kelvin_no_junta_los_descartes_de_otro_programa` (`noise`), tres de
+  `resolve.rs` (la regla y el filtro de `--watch` con el signo Kelvin; la `Ñ` de una regla y la
+  `ñ` de un descarte son el mismo programa) y
+  `los_descartes_recientes_cuentan_aunque_el_kernel_escriba_la_n_en_minuscula` (integración;
+  lo rompía plegar solo ASCII en `resolve.rs`, y lo arregla `app_id_key` en `why.rs`).
 
 **Refutados o sin efecto de seguridad** (una línea y su motivo; el detalle, en `FINAL-REPORT.md`):
 
@@ -190,6 +232,7 @@ resolvió con la comprobación de dependencias (0 avisos).
 
 ## Veredicto
 
-**No se fusiona**: quedan 21 hallazgos de la auditoría sin arreglar (de 25; el 14c1 arregló 4)
-y ninguno aceptado por el usuario. Se arreglan en esta rama con los prompts 14c2 a 14c5; el 14d
+**No se fusiona**: quedan 18 hallazgos de la auditoría sin arreglar (de 25; el 14c1 arregló 4
+y el 14c2, 3) y ninguno aceptado por el usuario. Se arreglan en esta rama con los prompts 14c3 a
+14c5; el 14c6 comprueba cómo compara WFP el `ALE_APP_ID` (decisión del hallazgo 11), y el 14d
 comprueba que no queda ninguno, repasa la rama con un *diff review* y la fusiona.
