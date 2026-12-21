@@ -5,7 +5,8 @@
 //! cabe en ese tope, puede crear muchos más nodos que una real del mismo tamaño. Por eso el
 //! texto se recorre antes una vez, sin construir nada, y se rechaza lo que pasa de los topes
 //! (W5 en `THREAT-MODEL.md`), y también lo que netsh no escribe nunca y a roxmltree le cuesta
-//! un tiempo cuadrático: espacios de nombres (`xmlns`) y etiquetas con muchos atributos. Los topes se midieron con dos copias reales (2026-12-22): el
+//! un tiempo cuadrático: espacios de nombres (`xmlns`) y etiquetas con muchos atributos. Por
+//! último, roxmltree reserva memoria según los `=` del texto, y también tienen tope. Los topes se midieron con dos copias reales (2026-12-22): el
 //! fixture del caso amwall (2,9 MB) y un `show state` de Windows 11 26300 (2,3 MB, 622
 //! filtros).
 
@@ -25,9 +26,22 @@ pub(crate) const MAX_NODES: u32 = 1 << 24;
 /// puede colgar la lectura); con 16 son como mucho 120 comparaciones.
 pub(crate) const MAX_ATTRIBUTES: usize = 16;
 
+/// Tope de signos `=` en todo el documento, también en los textos: antes de analizar,
+/// roxmltree reserva sitio para un atributo por cada uno (hasta uno cada 5 bytes; con 256 MiB
+/// de `=`, unos 3 GB de memoria comprometida). Hay 2348 en el fixture de amwall y 1452 en la
+/// copia de Windows 11, unos 210 000 en una copia real de [`crate::MAX_STATE_BYTES`]. Con 2²⁰
+/// cabe cinco veces esa, son 446 veces los del fixture y la reserva no pasa de unos 64 MB.
+pub(crate) const MAX_EQUALS_SIGNS: usize = 1 << 20;
+
 /// Comprueba los topes sobre el texto del documento, ya recortado.
 pub(crate) fn check(xml: &str) -> Result<(), NetshError> {
-    scan(xml.as_bytes(), u64::from(MAX_NODES)).map(|_| ())
+    let bytes = xml.as_bytes();
+    if bytes.iter().filter(|&&b| b == b'=').count() > MAX_EQUALS_SIGNS {
+        return Err(NetshError::TooManyEqualsSigns {
+            max: MAX_EQUALS_SIGNS,
+        });
+    }
+    scan(bytes, u64::from(MAX_NODES)).map(|_| ())
 }
 
 /// Recorre el documento y devuelve una cota superior de los nodos que crearía `roxmltree`:

@@ -44,6 +44,13 @@ pub enum NetshError {
     )]
     TooManyAttributes { line: usize, max: usize },
 
+    /// Más signos `=` que [`crate::scan::MAX_EQUALS_SIGNS`]: roxmltree reserva memoria para un
+    /// atributo por cada uno, y netsh escribe muchos menos.
+    #[error(
+        "el XML tiene más de {max} signos «=», muchos más de los que escribe netsh wfp: no se lee"
+    )]
+    TooManyEqualsSigns { max: usize },
+
     #[error("el XML no es UTF-8 válido (byte {offset}); netsh wfp escribe UTF-8")]
     NotUtf8 { offset: usize },
 

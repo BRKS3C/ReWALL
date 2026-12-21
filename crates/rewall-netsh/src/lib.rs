@@ -620,6 +620,21 @@ mod tests {
         );
     }
 
+    /// Hallazgo nuevo del prompt 14c3: antes de analizar, roxmltree reserva sitio para un
+    /// atributo por cada `=` del texto (hasta uno cada 5 bytes), también los de los textos.
+    /// Con 64 MiB de `=` el pico de memoria comprometida subía unos 800 MB; con 256 MiB, unos
+    /// 3 GB. Con uno más que el tope, se rechaza.
+    #[test]
+    fn too_many_equals_signs_are_rejected() {
+        let max = scan::MAX_EQUALS_SIGNS;
+        let xml = format!("<wfpstate>{}</wfpstate>", "=".repeat(max + 1));
+        assert!(matches!(
+            error(&xml),
+            NetshError::TooManyEqualsSigns { max: m } if m == max
+        ));
+        parse(&format!("<wfpstate>{}</wfpstate>", "=".repeat(max)));
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());
