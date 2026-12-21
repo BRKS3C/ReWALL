@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`14c2-diag-correccion.md`](14c2-diag-correccion.md).
+**Siguiente**: [`14c3-netsh-y-cli.md`](14c3-netsh-y-cli.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,10 +17,10 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 14c2 | [Diagnóstico: dueños y comparación de rutas (auditoría)](14c2-diag-correccion.md) | pendiente |
 | 14c3 | [Lector de netsh y textos de la CLI (auditoría)](14c3-netsh-y-cli.md) | pendiente |
 | 14c4 | [`rewall-sys`: abrir archivos de forma segura (auditoría)](14c4-sys-archivos.md) | pendiente |
 | 14c5 | [`rewall-sys`: verificación de la firma digital (auditoría)](14c5-sys-firma.md) | pendiente |
+| 14c6 | [Cómo casa WFP el `ALE_APP_ID` con letras no ASCII (D14)](14c6-appid-comparacion.md) | pendiente |
 | 14d | [Fusionar la aceptación y cerrar la fase 1](14d-cierre-fase1.md) | pendiente |
 
 `especificacion.md` **no es un prompt**: es la especificación de partida que leen los
