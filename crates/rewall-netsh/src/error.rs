@@ -28,6 +28,22 @@ pub enum NetshError {
     )]
     TooManyNodes { max: u32 },
 
+    /// Una declaración `xmlns`: netsh no escribe espacios de nombres, y a roxmltree le cuestan
+    /// un tiempo cuadrático por etiqueta ([`crate::scan`]).
+    #[error(
+        "línea {line}: el XML declara espacios de nombres (xmlns), que netsh wfp no escribe: \
+         se rechaza"
+    )]
+    Namespace { line: usize },
+
+    /// Una etiqueta con más de [`crate::scan::MAX_ATTRIBUTES`] atributos: netsh escribe como
+    /// mucho uno, y a roxmltree le cuestan un tiempo cuadrático.
+    #[error(
+        "línea {line}: una etiqueta tiene más de {max} atributos, y netsh wfp escribe como mucho \
+         uno: se rechaza"
+    )]
+    TooManyAttributes { line: usize, max: usize },
+
     #[error("el XML no es UTF-8 válido (byte {offset}); netsh wfp escribe UTF-8")]
     NotUtf8 { offset: usize },
 

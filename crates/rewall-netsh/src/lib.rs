@@ -580,6 +580,46 @@ mod tests {
         ));
     }
 
+    /// Auditoría de la fase 1, `X-1bca15e907` (y `X-05877420ca`): roxmltree compara cada
+    /// declaración `xmlns` con las anteriores de la misma etiqueta (coste cuadrático), y netsh
+    /// no declara espacios de nombres. Se rechazan antes de analizar.
+    #[test]
+    fn namespaces_are_rejected() {
+        let many: String = (0..200).map(|i| format!(" xmlns:p{i}=\"u\"")).collect();
+        let cases = [
+            "<wfpstate xmlns=\"urn:x\"/>".to_owned(),
+            "<wfpstate>\n<a xmlns:b=\"urn:x\"/></wfpstate>".to_owned(),
+            format!("<wfpstate>\n\n<a{many}/></wfpstate>"),
+        ];
+        let lines = [1, 2, 3];
+        for (xml, line) in cases.iter().zip(lines) {
+            let err = error(xml);
+            assert!(
+                matches!(err, NetshError::Namespace { line: l } if l == line),
+                "{err}"
+            );
+        }
+        // Dentro de un valor o de un texto no es una declaración.
+        parse("<wfpstate><a b=\"xmlns:c\">xmlns</a></wfpstate>");
+    }
+
+    /// Auditoría de la fase 1, `X-68fa1faa26`: roxmltree compara cada atributo con los
+    /// anteriores de la misma etiqueta (hasta 65 535). netsh escribe como mucho uno.
+    #[test]
+    fn too_many_attributes_in_a_tag_are_rejected() {
+        let attributes = |n: usize| -> String { (0..n).map(|i| format!(" a{i}='='")).collect() };
+        let max = scan::MAX_ATTRIBUTES;
+        parse(&format!("<wfpstate{}/>", attributes(max)));
+        let err = error(&format!(
+            "<wfpstate>\n<b{}/></wfpstate>",
+            attributes(max + 1)
+        ));
+        assert!(
+            matches!(err, NetshError::TooManyAttributes { line: 2, max: m } if m == max),
+            "{err}"
+        );
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());

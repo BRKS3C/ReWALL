@@ -4,7 +4,8 @@
 //! lo acota el tope en bytes ([`crate::MAX_STATE_BYTES`]): una copia hecha a propósito, que
 //! cabe en ese tope, puede crear muchos más nodos que una real del mismo tamaño. Por eso el
 //! texto se recorre antes una vez, sin construir nada, y se rechaza lo que pasa de los topes
-//! (W5 en `THREAT-MODEL.md`). Los topes se midieron con dos copias reales (2026-12-22): el
+//! (W5 en `THREAT-MODEL.md`), y también lo que netsh no escribe nunca y a roxmltree le cuesta
+//! un tiempo cuadrático: espacios de nombres (`xmlns`) y etiquetas con muchos atributos. Los topes se midieron con dos copias reales (2026-12-22): el
 //! fixture del caso amwall (2,9 MB) y un `show state` de Windows 11 26300 (2,3 MB, 622
 //! filtros).
 
@@ -18,6 +19,12 @@ use crate::NetshError;
 /// más memoria que una real de ese tamaño.
 pub(crate) const MAX_NODES: u32 = 1 << 24;
 
+/// Tope de atributos de una etiqueta (se cuentan sus `=` fuera de las comillas). netsh escribe
+/// como mucho uno (`numItems`) en las dos copias medidas. roxmltree compara cada atributo con
+/// los anteriores de la misma etiqueta, hasta 65 535 por etiqueta (un coste cuadrático que
+/// puede colgar la lectura); con 16 son como mucho 120 comparaciones.
+pub(crate) const MAX_ATTRIBUTES: usize = 16;
+
 /// Comprueba los topes sobre el texto del documento, ya recortado.
 pub(crate) fn check(xml: &str) -> Result<(), NetshError> {
     scan(xml.as_bytes(), u64::from(MAX_NODES)).map(|_| ())
@@ -26,7 +33,8 @@ pub(crate) fn check(xml: &str) -> Result<(), NetshError> {
 /// Recorre el documento y devuelve una cota superior de los nodos que crearía `roxmltree`:
 /// el documento, uno por cada elemento, comentario, instrucción o tramo CDATA, y uno por cada
 /// tramo de texto entre dos marcas (también si solo son espacios: roxmltree los guarda). Se
-/// para en cuanto pasa de `max_nodes`.
+/// para en cuanto pasa de `max_nodes` o encuentra una etiqueta con una declaración `xmlns` o
+/// con más de [`MAX_ATTRIBUTES`] atributos.
 fn scan(bytes: &[u8], max_nodes: u64) -> Result<u64, NetshError> {
     let too_many = || NetshError::TooManyNodes { max: MAX_NODES };
     let mut nodes: u64 = 1;
@@ -46,8 +54,19 @@ fn scan(bytes: &[u8], max_nodes: u64) -> Result<u64, NetshError> {
         } else if rest.starts_with(b"<?") {
             (find(rest, b"?>").map(|i| i + 2), true)
         } else {
+            let tag = read_tag(rest);
+            let line = || line_at(bytes, start);
+            if tag.xmlns {
+                return Err(NetshError::Namespace { line: line() });
+            }
+            if tag.attributes > MAX_ATTRIBUTES {
+                return Err(NetshError::TooManyAttributes {
+                    line: line(),
+                    max: MAX_ATTRIBUTES,
+                });
+            }
             // Un cierre (`</a>`) no crea ningún nodo.
-            (tag_len(rest), !rest.starts_with(b"</"))
+            (tag.len, !rest.starts_with(b"</"))
         };
         if node {
             nodes += 1;
@@ -70,20 +89,53 @@ fn scan(bytes: &[u8], max_nodes: u64) -> Result<u64, NetshError> {
     Ok(nodes)
 }
 
-/// Longitud de la etiqueta que empieza en `tag[0]` (`<`), hasta su `>` incluido, saltando lo
-/// que haya entre comillas (los valores de los atributos pueden llevar `>`).
-fn tag_len(tag: &[u8]) -> Option<usize> {
+/// Lo que el recorrido mira de una etiqueta.
+struct Tag {
+    /// Hasta su `>` incluido; `None` si no se cierra.
+    len: Option<usize>,
+    /// Sus `=` fuera de las comillas: una cota de sus atributos.
+    attributes: usize,
+    /// Lleva `xmlns` fuera de las comillas: declara un espacio de nombres.
+    xmlns: bool,
+}
+
+/// La etiqueta que empieza en `tag[0]` (`<`), hasta su `>`, saltando lo que haya entre
+/// comillas (los valores de los atributos pueden llevar `>`, `=` o `xmlns`). Se para en
+/// cuanto pasa de los topes, para no recorrer entera una etiqueta enorme.
+fn read_tag(tag: &[u8]) -> Tag {
     let mut quote = None;
+    let mut attributes = 0;
+    let mut xmlns = false;
     for (i, &b) in tag.iter().enumerate().skip(1) {
         match quote {
             Some(q) if b == q => quote = None,
             Some(_) => {}
             None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'>' => return Some(i + 1),
+            None if b == b'>' => {
+                return Tag {
+                    len: Some(i + 1),
+                    attributes,
+                    xmlns,
+                };
+            }
+            None if b == b'=' => attributes += 1,
+            None if b == b'x' && tag[i..].starts_with(b"xmlns") => xmlns = true,
             None => {}
         }
+        if xmlns || attributes > MAX_ATTRIBUTES {
+            break;
+        }
     }
-    None
+    Tag {
+        len: None,
+        attributes,
+        xmlns,
+    }
+}
+
+/// Línea (desde 1) en la que está el byte `pos`. Solo se calcula para un error.
+fn line_at(bytes: &[u8], pos: usize) -> usize {
+    bytes[..pos].iter().filter(|&&b| b == b'\n').count() + 1
 }
 
 /// Posición de `needle` en `haystack`.
