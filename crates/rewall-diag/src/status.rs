@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use rewall_model::{Key, SubLayer, SystemProbe, WfpSnapshot};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{CachedProbe, Unchecked};
+use crate::cache::{CachedProbe, MAX_CACHED_BYTES, MAX_ENTRIES, Unchecked};
 use crate::diagnosis::{InstallState, OwnerCategory, OwnerStatus, ProductKind};
 use crate::owner::{assess_provider, assess_sublayer, evidence_phrase, is_windows_sublayer};
 use crate::text::{display_text, json_for_terminal};
@@ -74,6 +74,10 @@ pub struct StatusReport {
     /// Dueños que no se comprobaron por pasar de [`MAX_CHECKED_OWNERS`].
     #[serde(default)]
     pub unchecked_owners: usize,
+    /// Respuestas del sistema que no cupieron en la caché del informe
+    /// ([`CachedProbe::not_stored`]) y se preguntaron cada vez.
+    #[serde(default)]
+    pub uncached_answers: usize,
 }
 
 /// Un proveedor: quién responde de unos objetos de WFP.
@@ -281,6 +285,7 @@ pub fn status_report(
         top_windows_weight,
         events: None,
         unchecked_owners,
+        uncached_answers: usize::try_from(cached.not_stored()).unwrap_or(usize::MAX),
     }
 }
 
@@ -688,6 +693,16 @@ pub fn render_status_text(report: &StatusReport) -> String {
             "{} no se comprobaron: hay más de {MAX_CHECKED_OWNERS} proveedores y subcapas, y \
              solo se comprueban los que tienen más filtros. Salen como «no se sabe».",
             plural(report.unchecked_owners, "1 dueño", "{} dueños")
+        ));
+    }
+    if report.uncached_answers > 0 {
+        notes.push(format!(
+            "{} del sistema no cupieron en la memoria del informe (como mucho {} MiB, y {} por \
+             tipo de pregunta) y se preguntaron cada vez: la foto trae rutas o nombres \
+             anormalmente largos o muchísimos distintos.",
+            plural(report.uncached_answers, "1 respuesta", "{} respuestas"),
+            MAX_CACHED_BYTES / (1024 * 1024),
+            MAX_ENTRIES
         ));
     }
     if !notes.is_empty() {

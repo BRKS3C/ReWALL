@@ -662,6 +662,40 @@ fn why_watch_no_repite_las_consultas_caras_en_cada_grupo() {
     );
 }
 
+/// Auditoría de la fase 1, F-e51df0231a: con `appId` muy largos (un programa en una ruta de
+/// decenas de miles de caracteres), la caché de `--watch` no pasa de su tope en bytes; lo que no
+/// cabe se pregunta cada vez y se dice al final. Sin rutas así, no se dice nada.
+#[test]
+fn why_watch_dice_las_respuestas_que_no_caben_en_la_cache() {
+    let sys = FakeSystem::admin();
+    let long = "x".repeat(32 * 1024);
+    let drops: Vec<NetEvent> = (0..250u16)
+        .map(|i| {
+            let mut e = java_drop();
+            e.app_id = Some(format!(r"\device\harddiskvolume2\{i}\{long}.exe"));
+            e
+        })
+        .collect();
+    sys.watch.replace(drops);
+    let r = rewall(&sys, &["why", "--watch", "--json"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert_eq!(r.out.lines().count(), 250, "250 programas, 250 grupos");
+    let err = flat(&r.err);
+    assert!(
+        err.contains("respuestas del sistema no cupieron en la caché y se preguntaron cada vez"),
+        "{err}"
+    );
+
+    let sys = FakeSystem::admin();
+    sys.watch.replace(vec![java_drop(), java_drop()]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert!(
+        !flat(&r.err).contains("no cupieron en la caché"),
+        "{}",
+        r.err
+    );
+}
+
 /// Revisión de seguridad del prompt 13 (hallazgo 4): un programa elegido por su nombre solo
 /// entre los descartes recientes (que provoca cualquiera) o las rutas de las reglas se dice, para
 /// que el usuario compruebe la ruta antes de darle paso.

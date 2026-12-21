@@ -585,6 +585,9 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     // en la foto, no recorrer el registro (revisión de seguridad del prompt 13).
     let mut probe = CachedProbe::new(sys.probe());
     let mut probe_since = Instant::now();
+    // Respuestas que no cupieron en las cachés ya renovadas (auditoría de la fase 1,
+    // F-e51df0231a): se dicen al final.
+    let mut uncached = 0u64;
     let (mut relevant, mut noise) = (0u64, 0u64);
     let options = TextOptions {
         details: args.details,
@@ -625,6 +628,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
             match (grouped, group) {
                 (Grouped::New(_), _) => {
                     if probe_since.elapsed() >= CACHE_TTL {
+                        uncached = uncached.saturating_add(probe.not_stored());
                         probe = CachedProbe::new(sys.probe());
                         probe_since = Instant::now();
                     }
@@ -703,6 +707,17 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
         summary.push_str(&format!(
             " {} no cupieron en la cola y se perdieron.",
             drops(lost)
+        ));
+    }
+    let uncached = uncached.saturating_add(probe.not_stored());
+    if uncached > 0 {
+        summary.push_str(&format!(
+            " {} del sistema no cupieron en la caché y se preguntaron cada vez.",
+            if uncached == 1 {
+                "1 respuesta".to_owned()
+            } else {
+                format!("{uncached} respuestas")
+            }
         ));
     }
     io.err(&paragraph("", &summary));

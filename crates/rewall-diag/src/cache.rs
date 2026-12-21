@@ -4,21 +4,34 @@
 //! (revisión de seguridad del prompt 13: un estado o unos eventos que controla otro no deben
 //! provocar consultas sin límite).
 //!
-//! Cada mapa guarda como mucho [`MAX_ENTRIES`] respuestas; las que no caben se preguntan sin
-//! guardarlas, así que la memoria tiene tope. Las respuestas no caducan: quien la use durante
-//! mucho tiempo la cambia por una nueva cada cierto tiempo.
+//! Cada mapa guarda como mucho [`MAX_ENTRIES`] respuestas, y todos juntos como mucho
+//! [`MAX_CACHED_BYTES`]; las que no caben se preguntan sin guardarlas y se cuentan
+//! ([`CachedProbe::not_stored`]), así que la memoria tiene tope. Las respuestas no caducan:
+//! quien la use durante mucho tiempo la cambia por una nueva cada cierto tiempo.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
+use rewall_model::probe::{Signature, VersionInfo};
 use rewall_model::{
     KnownFolder, ProbeError, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry,
 };
 
 /// Lo más que guarda cada mapa.
 pub const MAX_ENTRIES: usize = 4096;
+
+/// Lo más que guardan todos los mapas juntos, en bytes: claves y respuestas, con sus textos y
+/// rutas (auditoría de la fase 1, F-e51df0231a: el tope de [`MAX_ENTRIES`] no basta si cada
+/// clave es una ruta de hasta 32 767 caracteres, el `appId` de un evento, y los mapas llegaban
+/// a cientos de MiB).
+///
+/// Por qué 16 MiB: una respuesta normal, con una ruta de hasta `MAX_PATH` (260 caracteres),
+/// ocupa como mucho 1 KiB, así que los tres mapas de rutas llenos (3 × 4096) caben en unos
+/// 12 MiB. Un `rewall status` de una copia real de 600-1000 filtros, o el caso amwall, guarda
+/// unas decenas de respuestas, y `why --watch` renueva la caché cada minuto.
+pub const MAX_CACHED_BYTES: usize = 16 * 1024 * 1024;
 
 type Answer<T> = Result<T, ProbeError>;
 
@@ -31,6 +44,10 @@ pub struct CachedProbe<'a> {
     uninstall: RefCell<Option<Answer<Vec<UninstallEntry>>>>,
     folders: RefCell<HashMap<KnownFolder, Answer<Option<PathBuf>>>>,
     identities: RefCell<HashMap<PathBuf, Answer<Option<ProgramIdentity>>>>,
+    /// Bytes que ocupan las respuestas guardadas en los mapas ([`Bytes`]).
+    bytes: Cell<usize>,
+    /// Respuestas que no se guardaron por no caber.
+    not_stored: Cell<u64>,
 }
 
 impl<'a> CachedProbe<'a> {
@@ -43,42 +60,152 @@ impl<'a> CachedProbe<'a> {
             uninstall: RefCell::default(),
             folders: RefCell::default(),
             identities: RefCell::default(),
+            bytes: Cell::new(0),
+            not_stored: Cell::new(0),
+        }
+    }
+
+    /// Cuántas respuestas no se guardaron porque un mapa estaba lleno o no quedaban bytes: se
+    /// preguntaron sin recordarlas, y la próxima vez se volverán a preguntar.
+    pub fn not_stored(&self) -> u64 {
+        self.not_stored.get()
+    }
+
+    /// La respuesta guardada o, si no está, la de `ask`, que se guarda si cabe en el mapa y en
+    /// el tope de bytes.
+    fn remember<K: Eq + Hash + Bytes, V: Clone + Bytes>(
+        &self,
+        map: &RefCell<HashMap<K, V>>,
+        key: K,
+        ask: impl FnOnce() -> V,
+    ) -> V {
+        if let Some(value) = map.borrow().get(&key) {
+            return value.clone();
+        }
+        let value = ask();
+        let cost = entry_bytes(&key, &value);
+        let total = self.bytes.get().saturating_add(cost);
+        let mut map = map.borrow_mut();
+        if map.len() < MAX_ENTRIES && total <= MAX_CACHED_BYTES {
+            map.insert(key, value.clone());
+            self.bytes.set(total);
+        } else {
+            self.not_stored.set(self.not_stored.get().saturating_add(1));
+        }
+        value
+    }
+}
+
+/// Lo que ocupa en memoria una respuesta guardada: la clave y el valor, con sus textos y rutas
+/// (sin el sobrecoste del mapa ni las reservas de más, que no dependen de lo que llega de
+/// fuera).
+fn entry_bytes<K: Bytes, V: Bytes>(key: &K, value: &V) -> usize {
+    std::mem::size_of::<K>()
+        .saturating_add(std::mem::size_of::<V>())
+        .saturating_add(key.heap_bytes())
+        .saturating_add(value.heap_bytes())
+}
+
+/// Los bytes de los textos y las rutas de una clave o de una respuesta.
+trait Bytes {
+    fn heap_bytes(&self) -> usize;
+}
+
+impl Bytes for String {
+    fn heap_bytes(&self) -> usize {
+        self.len()
+    }
+}
+
+impl Bytes for PathBuf {
+    fn heap_bytes(&self) -> usize {
+        self.as_os_str().len()
+    }
+}
+
+impl Bytes for bool {
+    fn heap_bytes(&self) -> usize {
+        0
+    }
+}
+
+impl Bytes for KnownFolder {
+    fn heap_bytes(&self) -> usize {
+        0
+    }
+}
+
+impl Bytes for ServiceState {
+    fn heap_bytes(&self) -> usize {
+        0
+    }
+}
+
+impl<T: Bytes> Bytes for Option<T> {
+    fn heap_bytes(&self) -> usize {
+        self.as_ref().map_or(0, Bytes::heap_bytes)
+    }
+}
+
+impl<T: Bytes> Bytes for Answer<T> {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            Ok(value) => value.heap_bytes(),
+            Err(e) => e.what.len().saturating_add(e.reason.len()),
         }
     }
 }
 
-/// La respuesta guardada o, si no está, la de `ask`, que se guarda si cabe.
-fn remember<K: Eq + Hash, V: Clone>(
-    map: &RefCell<HashMap<K, V>>,
-    key: K,
-    ask: impl FnOnce() -> V,
-) -> V {
-    if let Some(value) = map.borrow().get(&key) {
-        return value.clone();
+impl Bytes for VersionInfo {
+    fn heap_bytes(&self) -> usize {
+        [
+            &self.description,
+            &self.product,
+            &self.company,
+            &self.version,
+        ]
+        .into_iter()
+        .map(Bytes::heap_bytes)
+        .fold(0, usize::saturating_add)
     }
-    let value = ask();
-    let mut map = map.borrow_mut();
-    if map.len() < MAX_ENTRIES {
-        map.insert(key, value.clone());
+}
+
+impl Bytes for Signature {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Valid { signer, .. } => signer.heap_bytes(),
+            Self::Invalid { signer, reason, .. } => {
+                signer.heap_bytes().saturating_add(reason.len())
+            }
+            Self::Unsigned { .. } => 0,
+            Self::Unknown { reason } => reason.len(),
+        }
     }
-    value
+}
+
+impl Bytes for ProgramIdentity {
+    fn heap_bytes(&self) -> usize {
+        self.version
+            .heap_bytes()
+            .saturating_add(self.signature.heap_bytes())
+    }
 }
 
 impl SystemProbe for CachedProbe<'_> {
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
-        remember(&self.files, path.to_path_buf(), || {
+        self.remember(&self.files, path.to_path_buf(), || {
             self.inner.file_exists(path)
         })
     }
 
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
-        remember(&self.dos_paths, nt_path.to_owned(), || {
+        self.remember(&self.dos_paths, nt_path.to_owned(), || {
             self.inner.nt_to_dos_path(nt_path)
         })
     }
 
     fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
-        remember(&self.services, name.to_lowercase(), || {
+        self.remember(&self.services, name.to_lowercase(), || {
             self.inner.service_state(name)
         })
     }
@@ -93,11 +220,11 @@ impl SystemProbe for CachedProbe<'_> {
     }
 
     fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
-        remember(&self.folders, folder, || self.inner.known_folder(folder))
+        self.remember(&self.folders, folder, || self.inner.known_folder(folder))
     }
 
     fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
-        remember(&self.identities, path.to_path_buf(), || {
+        self.remember(&self.identities, path.to_path_buf(), || {
             self.inner.program_identity(path)
         })
     }
@@ -192,6 +319,136 @@ mod tests {
             let _ = cached.file_exists(Path::new(&format!(r"C:\{i}.exe")));
         }
         assert_eq!(cached.files.borrow().len(), MAX_ENTRIES);
+    }
+
+    /// Responde con lo que le preguntan: rutas y textos tan largos como la pregunta.
+    struct Echo;
+
+    impl SystemProbe for Echo {
+        fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
+            Ok(true)
+        }
+        fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(Some(PathBuf::from(nt_path)))
+        }
+        fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
+            Err(ProbeError {
+                what: name.to_owned(),
+                reason: name.to_owned(),
+            })
+        }
+        fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+            Ok(Vec::new())
+        }
+        fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(None)
+        }
+        fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+            let text = path.to_string_lossy().into_owned();
+            Ok(Some(ProgramIdentity {
+                version: Some(rewall_model::probe::VersionInfo {
+                    description: Some(text.clone()),
+                    ..Default::default()
+                }),
+                signature: rewall_model::probe::Signature::Unknown { reason: text },
+            }))
+        }
+    }
+
+    /// Los bytes de los textos y las rutas que guardan los mapas, contados aquí, sin mirar
+    /// cómo los cuenta la sonda.
+    fn retained(cached: &CachedProbe<'_>) -> usize {
+        let path = |p: &PathBuf| p.as_os_str().len();
+        let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
+        let error = |e: &ProbeError| e.what.len() + e.reason.len();
+        let files: usize = cached
+            .files
+            .borrow()
+            .iter()
+            .map(|(k, v)| path(k) + v.as_ref().err().map_or(0, error))
+            .sum();
+        let dos: usize = cached
+            .dos_paths
+            .borrow()
+            .iter()
+            .map(|(k, v)| {
+                k.len()
+                    + match v {
+                        Ok(p) => p.as_ref().map_or(0, path),
+                        Err(e) => error(e),
+                    }
+            })
+            .sum();
+        let services: usize = cached
+            .services
+            .borrow()
+            .iter()
+            .map(|(k, v)| k.len() + v.as_ref().err().map_or(0, error))
+            .sum();
+        let identities: usize = cached
+            .identities
+            .borrow()
+            .iter()
+            .map(|(k, v)| {
+                path(k)
+                    + match v {
+                        Ok(Some(id)) => {
+                            id.version.as_ref().map_or(0, |v| {
+                                text(&v.description)
+                                    + text(&v.product)
+                                    + text(&v.company)
+                                    + text(&v.version)
+                            }) + match &id.signature {
+                                rewall_model::probe::Signature::Valid { signer, .. } => {
+                                    text(signer)
+                                }
+                                rewall_model::probe::Signature::Invalid {
+                                    signer, reason, ..
+                                } => text(signer) + reason.len(),
+                                rewall_model::probe::Signature::Unknown { reason } => reason.len(),
+                                rewall_model::probe::Signature::Unsigned { .. } => 0,
+                            }
+                        }
+                        Ok(None) => 0,
+                        Err(e) => error(e),
+                    }
+            })
+            .sum();
+        files + dos + services + identities
+    }
+
+    #[test]
+    fn la_memoria_que_guarda_tiene_tope_en_bytes() {
+        // Auditoría de la fase 1, F-e51df0231a (W5): rutas de 16 KiB, como el `appId` de un
+        // programa en una ruta muy larga. Se mide lo que guardan los mapas, en bytes; se mira
+        // cada pocas preguntas para cortar pronto si no hay tope.
+        let echo = Echo;
+        let cached = CachedProbe::new(&echo);
+        let long = "x".repeat(16 * 1024);
+        for i in 0..MAX_ENTRIES {
+            let nt = format!(r"\device\harddiskvolume2\{i}\{long}.exe");
+            let _ = cached.nt_to_dos_path(&nt);
+            let _ = cached.program_identity(Path::new(&nt));
+            let _ = cached.file_exists(Path::new(&nt));
+            let _ = cached.service_state(&nt);
+            if i % 16 == 0 {
+                let bytes = retained(&cached);
+                assert!(bytes <= MAX_CACHED_BYTES, "{bytes} bytes tras {i} rutas");
+            }
+        }
+        assert!(retained(&cached) <= MAX_CACHED_BYTES);
+        // Lo que no cabe se sigue respondiendo bien, y se cuenta.
+        let nt = format!(r"\device\harddiskvolume2\otra\{long}.exe");
+        assert_eq!(cached.nt_to_dos_path(&nt), Ok(Some(PathBuf::from(&nt))));
+        assert!(cached.not_stored() > 0);
+        // Las respuestas normales siguen cabiendo cuando hay sitio.
+        let counter = Counter::default();
+        let small = CachedProbe::new(&counter);
+        for _ in 0..2 {
+            let _ = small.nt_to_dos_path(r"\device\harddiskvolume2\windows\system32\curl.exe");
+        }
+        assert_eq!(counter.calls.get(), 1);
+        assert_eq!(small.not_stored(), 0);
     }
 
     #[test]

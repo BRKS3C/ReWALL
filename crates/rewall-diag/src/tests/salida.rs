@@ -376,3 +376,22 @@ fn status_no_recorre_toda_la_foto_por_cada_proveedor() {
     let text = render_status_text(&report);
     assert!(text.contains("ViejoWall"), "{text}");
 }
+
+/// Auditoría de la fase 1, F-e51df0231a: las respuestas que no caben en la caché del informe
+/// (tope en bytes) se cuentan y se dicen en las notas; si no hay ninguna, no se dice nada.
+#[test]
+fn status_dice_las_respuestas_que_no_cupieron_en_la_cache() {
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let mut report = status_report(&orphan_snapshot(), &probe, StateSource::Live);
+    assert_eq!(report.uncached_answers, 0);
+    assert!(!render_status_text(&report).contains("no cupieron"));
+    report.uncached_answers = 3;
+    let text = render_status_text(&report).replace('\n', " ");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        text.contains("3 respuestas del sistema no cupieron en la memoria del informe"),
+        "{text}"
+    );
+    let json = render_status_json(&report).unwrap();
+    assert!(json.contains("\"uncached_answers\": 3"), "{json}");
+}
