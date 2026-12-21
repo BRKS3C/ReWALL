@@ -18,26 +18,41 @@ pub(crate) fn is_bidi(c: char) -> bool {
     )
 }
 
+/// `true` si es U+2028 (separador de línea) o U+2029 (separador de párrafo): Rust no los tiene
+/// por caracteres de control, pero algunas consolas de Windows podrían tomarlos como un salto
+/// de línea (sin comprobar), así que se tratan como si lo fueran (endurecimiento del prompt
+/// 14c3).
+fn is_separator(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// Un texto de fuera, apto para imprimirlo en una consola: cada carácter de control (también
-/// los saltos de línea y los tabuladores) pasa a ser un espacio, para que un nombre no pueda
-/// empezar una línea que parezca de ReWALL, y los cambios de dirección se quitan. No recorta
-/// nada: las rutas pueden ser largas.
+/// los saltos de línea, los tabuladores y los separadores U+2028 y U+2029) pasa a ser un
+/// espacio, para que un nombre no pueda empezar una línea que parezca de ReWALL, y los cambios
+/// de dirección se quitan. No recorta nada: las rutas pueden ser largas.
 pub fn display_text(text: &str) -> String {
     text.chars()
         .filter(|&c| !is_bidi(c))
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || is_separator(c) {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
 /// Un JSON ya escrito, apto para una consola: DEL, los caracteres de control C1 (U+0080–U+009F,
-/// que algunas consolas toman como el principio de una secuencia de escape) y los de dirección
-/// van escapados (`\u202e`). `serde_json` ya escapa los de control C0 dentro de las cadenas, y
-/// fuera de ellas solo hay saltos de línea y espacios, que se dejan. Se lee igual que el
-/// original, porque fuera de las cadenas un JSON solo tiene ASCII.
+/// que algunas consolas toman como el principio de una secuencia de escape), los separadores
+/// U+2028 y U+2029 y los de dirección van escapados (`\u202e`). `serde_json` ya escapa los de
+/// control C0 dentro de las cadenas, y fuera de ellas solo hay saltos de línea y espacios, que
+/// se dejan. Se lee igual que el original, porque fuera de las cadenas un JSON solo tiene
+/// ASCII.
 pub fn json_for_terminal(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
-        if is_bidi(c) || ('\u{7F}'..='\u{9F}').contains(&c) {
+        if is_bidi(c) || is_separator(c) || ('\u{7F}'..='\u{9F}').contains(&c) {
             for unit in c.encode_utf16(&mut [0u16; 2]) {
                 let _ = write!(out, "\\u{unit:04x}");
             }
@@ -65,6 +80,26 @@ mod tests {
             display_text("Java(TM) · «sin cambios»"),
             "Java(TM) · «sin cambios»"
         );
+    }
+
+    /// Endurecimiento del prompt 14c3 (de la auditoría, `F-c2aef2c916`): algunas consolas de
+    /// Windows podrían cortar la línea con U+2028 (separador de línea) y U+2029 (separador de
+    /// párrafo), que no son caracteres de control para Rust. Se tratan como si lo fueran.
+    #[test]
+    fn los_separadores_de_linea_y_parrafo_cuentan_como_control() {
+        assert_eq!(display_text("a\u{2028}rewall: b\u{2029}c"), "a rewall: b c");
+
+        let original = "ruta\u{2028}falsa\u{2029}fin";
+        let json = serde_json::to_string(&[original]).expect("se escribe");
+        let safe = json_for_terminal(&json);
+        assert!(!safe.contains('\u{2028}'), "{safe:?}");
+        assert!(!safe.contains('\u{2029}'), "{safe:?}");
+        assert!(
+            safe.contains("\\u2028") && safe.contains("\\u2029"),
+            "{safe}"
+        );
+        let back: Vec<String> = serde_json::from_str(&safe).expect("se lee");
+        assert_eq!(back, [original]);
     }
 
     #[test]
