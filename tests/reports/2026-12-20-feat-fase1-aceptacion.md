@@ -141,13 +141,13 @@ usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación ex
 | 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglar: 14c3 (con el 15) |
 | 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglar: 14c3 |
 | 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglar: 14c3 (con el 17) |
-| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`8e65e29`) |
-| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`cef47d6`) |
-| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`2cdb1b4`) |
-| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`23ad927`) |
-| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`8c018f8`) |
-| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`25be700`) |
-| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`84b5163`); decisión abajo: no se pliega solo ASCII |
+| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`3429abe`) |
+| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`b55e056`) |
+| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`ec967e5`) |
+| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`fc0cfb9`) |
+| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`757478c`) |
+| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`b8ce3d5`) |
+| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`62c95a2`); decisión abajo: no se pliega solo ASCII |
 
 **Arreglos del prompt 14c1** (2026-12-22): cada test se escribió antes del arreglo y falló con
 el código de entonces; miden estados, pasos o bytes, no tiempo (los pasos, con el contador

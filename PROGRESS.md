@@ -84,13 +84,13 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
   su test escrito antes y que fallaba con el código de entonces:
-  - `F-e4eea91b07` (`8c018f8`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
+  - `F-e4eea91b07` (`757478c`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
     añade la prueba `MoreProgramsUnchecked`, que cuenta como un programa sin comprobar: el
     dueño ya no puede salir «NO instalado» y la salida dice «no se pudo comprobar todo porque
     sus filtros nombran más de 8 programas suyos».
-  - `F-8b8a199a8d` (`25be700`): la caché de servicios (y la deduplicación de `gather`) pliega
+  - `F-8b8a199a8d` (`b8ce3d5`): la caché de servicios (y la deduplicación de `gather`) pliega
     solo ASCII, como el SCM.
-  - `X-e45e7450ad` (`84b5163`): **el hecho de Windows se comprobó en vivo y no era el que se
+  - `X-e45e7450ad` (`62c95a2`): **el hecho de Windows se comprobó en vivo y no era el que se
     suponía.** El kernel pliega en el `appId` letras no ASCII con su propia tabla (`Ñ Ω Ж Ա Ⅷ
     Ⓐ Ａ`) y deja el Kelvin, el Ångström, el Ohm, `İ`, `ẞ`, `ǅ`, la georgiana y la de Deseret;
     `FwpmGetAppIdFromFileName0` y `dos_to_nt_path` solo pliegan ASCII. Plegar solo ASCII (lo
@@ -111,7 +111,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   del prompt y falló; se reescribió para comprobar el hecho antes de subirlo (anotado en el
   informe). La revisión de seguridad del diff de la rama la hace el 14d. Informe:
   `tests/reports/2026-12-20-feat-fase1-aceptacion.md` ("Arreglos del prompt 14c2").
-- Prompt 14c2 borrado (también del historial de la rama). Prompt nuevo: `14c6`.
+- Prompt 14c2 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `2fba0b8`, también los de los arreglos del 14c1, ya corregidos). Prompt nuevo: `14c6`.
 - **Siguiente**: `prompts/14c3-netsh-y-cli.md`.
 
 ### 2026-12-22 — Prompt 14c1: topes de memoria y de trabajo de `rewall-diag` (auditoría)
@@ -119,18 +120,18 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
   su test escrito antes y que fallaba con el código de entonces (miden estados, pasos o bytes,
   no tiempo):
-  - `F-32c312c333` (`8e65e29`): el simulador guarda un estado por acción y derecho (como mucho
+  - `F-32c312c333` (`3429abe`): el simulador guarda un estado por acción y derecho (como mucho
     5) y prueba cada dudoso con `Reach` (huecos antes de cada subcapa y adónde lleva cada uno)
     en vez de recombinar todas las subcapas; índices de grupos en `prepare` y `filter_ref`. Un
     test exhaustivo (7381 secuencias) comprueba contra el combinador de antes que no cambia el
     veredicto ni quién lo decide. Sin topes que dejen nada sin probar.
-  - `F-9fc9003852` (`cef47d6`): `WfpSnapshot` indexa los filtros y las subcapas de cada
+  - `F-9fc9003852` (`b55e056`): `WfpSnapshot` indexa los filtros y las subcapas de cada
     proveedor (`filters_of_provider`, `sublayers_of_provider`); `status_report`,
     `own_programs` y `volatile_windows_provider` ya no recorren la foto por cada proveedor.
-  - `F-e51df0231a` (`2cdb1b4`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
+  - `F-e51df0231a` (`ec967e5`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
     `MAX_ENTRIES`; lo que no cabe se cuenta (`not_stored`) y se dice en `rewall status`
     (`uncached_answers` y una nota) y en el resumen de `why --watch`.
-  - `F-a1a1176ba8` (`23ad927`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
+  - `F-a1a1176ba8` (`fc0cfb9`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
     `dropped`. El índice guarda un número de orden: echar un grupo ya no recalcula el hash de
     las claves de los demás (con rutas largas, el test bajó de 67 s a 0,8 s).
   - Contador de trabajo para los tests: `rewall_model::work` (feature `work-counter`, solo en
