@@ -435,6 +435,9 @@ pub enum Evidence {
         /// Por qué no se pudo comprobar, si falló.
         error: Option<String>,
     },
+    /// Sus filtros nombran más programas que parecen suyos de los que se comprueban
+    /// (`checked`, el tope): los demás se quedan sin mirar, como un programa sin comprobar.
+    MoreProgramsUnchecked { checked: usize },
     /// Una entrada de "Programas instalados" que se parece al dueño.
     UninstallEntry {
         display_name: String,

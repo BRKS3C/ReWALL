@@ -914,6 +914,70 @@ fn las_rutas_propias_que_se_comprueban_tienen_limite() {
     assert!(probe.file_checks.get() <= 2 * MAX_OWN_PROGRAMS);
 }
 
+/// Un proveedor cuyos filtros nombran `copies` copias viejas de su programa, que ya no están
+/// (ni ellas ni sus carpetas), y después su programa de verdad, que sigue instalado.
+fn many_copies_snapshot(copies: u64) -> WfpSnapshot {
+    let mut filters = vec![filter(
+        600,
+        "catch-all",
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    )];
+    let paths = (0..copies)
+        .map(|i| format!(r"\device\harddiskvolume2\copia{i}\viejowall\viejowall.exe"))
+        .chain([r"\device\harddiskvolume2\program files\viejowall\viejowall.exe".to_owned()]);
+    for (i, path) in (1000..).zip(paths) {
+        let mut f = filter(
+            i,
+            "Allow",
+            ActionType::Permit,
+            OTHER_SUBLAYER,
+            Some(OTHER_PROVIDER),
+        );
+        f.conditions = vec![app_id(&path)];
+        filters.push(f);
+    }
+    snapshot(
+        vec![provider(OTHER_PROVIDER, "ViejoWall", None)],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "ViejoWall sublayer",
+            0x1000,
+            Some(OTHER_PROVIDER),
+        )],
+        filters,
+    )
+}
+
+#[test]
+fn regresion_los_programas_que_deja_sin_mirar_el_tope_impiden_el_no_instalado() {
+    // Auditoría de la fase 1, F-e4eea91b07: el tope deja sin comprobar el programa de verdad,
+    // que es el último de sus filtros. Que falten los que sí se miraron no prueba que el dueño
+    // no esté (I13, W2): no puede salir "NO instalado", y la salida dice que no se pudo
+    // comprobar todo.
+    let snap = many_copies_snapshot(MAX_OWN_PROGRAMS as u64);
+    let probe = FakeProbe::with_files(&[r"C:\Program Files\ViejoWall\viejowall.exe"]);
+    let d = explain_event(&snap, &drop_event(600), &probe);
+    let owner = d.owner.as_ref().unwrap();
+    assert_ne!(owner.state, InstallState::NotInstalled, "{owner:?}");
+    let text = flat_text(&d);
+    assert!(!text.contains("que NO está instalado"), "{text}");
+    assert!(text.contains("no se pudo comprobar todo"), "{text}");
+    check_text_width(&d);
+}
+
+#[test]
+fn sin_programas_de_mas_el_tope_no_dice_que_falte_nada() {
+    // Con justo el tope de programas propios, todos se comprueban: no queda nada sin mirar.
+    let snap = many_copies_snapshot(MAX_OWN_PROGRAMS as u64 - 1);
+    let probe = FakeProbe::with_files(&[r"C:\Program Files\ViejoWall\viejowall.exe"]);
+    let d = explain_event(&snap, &drop_event(600), &probe);
+    let owner = d.owner.as_ref().unwrap();
+    assert_eq!(owner.state, InstallState::Installed);
+    assert!(!flat_text(&d).contains("no se pudo comprobar todo"));
+}
+
 #[test]
 fn un_proveedor_de_nombre_corto_no_casa_con_cualquier_ruta() {
     let mut f = filter(

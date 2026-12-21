@@ -19,8 +19,9 @@
 //!   programa que quizá sigue ahí.
 //! - Sin ninguna, un servicio declarado que ya no existe dice "no instalado".
 //! - Un programa que no está, ni él ni su carpeta (de sus filtros o de la tabla), también, salvo
-//!   que haya quedado sin comprobar su servicio o uno de los programas de sus filtros: lo que no
-//!   se pudo comprobar impide el "no".
+//!   que haya quedado sin comprobar su servicio o uno de los programas de sus filtros (también
+//!   los que deja sin mirar el tope [`MAX_OWN_PROGRAMS`]): lo que no se pudo comprobar impide el
+//!   "no".
 //! - La pista de la tabla (4) solo dice dónde se instala el producto por defecto. Si un programa
 //!   de sus filtros quedó sin comprobar (su volumen no tiene letra, no se pudo traducir la ruta),
 //!   puede seguir ahí, instalado en otro sitio (portable, Scoop), y su ausencia en la ubicación
@@ -444,12 +445,18 @@ fn gather(
     // 2. Sus programas, en las condiciones de sus filtros.
     let mut checked_paths: Vec<String> = Vec::new();
     if let Some(provider) = provider {
-        for nt_path in own_programs(snapshot, provider) {
-            let program = check_program(&nt_path, &provider.name, probe);
+        let own = own_programs(snapshot, provider);
+        for nt_path in &own.paths {
+            let program = check_program(nt_path, &provider.name, probe);
             if let Evidence::Program { path: Some(p), .. } = &program {
                 checked_paths.push(p.to_lowercase());
             }
             evidence.push(program);
+        }
+        if own.more {
+            evidence.push(Evidence::MoreProgramsUnchecked {
+                checked: own.paths.len(),
+            });
         }
     }
 
@@ -532,6 +539,8 @@ pub(crate) fn decide(evidence: &[Evidence]) -> InstallState {
                 ProgramCheck::WeakMissing => own_weak_missing = true,
                 ProgramCheck::Unchecked => own_unchecked = true,
             },
+            // Los que el tope dejó sin mirar cuentan como sin comprobar.
+            Evidence::MoreProgramsUnchecked { .. } => own_unchecked = true,
             Evidence::KnownProgram {
                 exists,
                 folder_exists,
@@ -606,12 +615,24 @@ fn quoted(text: &str) -> String {
     }
 }
 
+/// Los programas de los filtros del proveedor que parecen suyos.
+struct OwnPrograms {
+    /// Rutas NT, sin repetir y como mucho [`MAX_OWN_PROGRAMS`].
+    paths: Vec<String>,
+    /// `true` si sus filtros nombran más, que se quedan sin comprobar.
+    more: bool,
+}
+
 /// Rutas NT de las condiciones `ALE_APP_ID` de los filtros del proveedor que parecen suyas,
-/// sin repetir y como mucho [`MAX_OWN_PROGRAMS`].
-pub(crate) fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> Vec<String> {
+/// sin repetir y como mucho [`MAX_OWN_PROGRAMS`], y si quedan más sin mirar.
+fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> OwnPrograms {
+    let mut found = OwnPrograms {
+        paths: Vec::new(),
+        more: false,
+    };
     let name = normalize(&provider.name);
     if name.chars().count() < MIN_NAME_LEN {
-        return Vec::new();
+        return found;
     }
     let mut paths = BTreeSet::new();
     // Solo sus filtros, con el índice de la foto (auditoría de la fase 1, F-9fc9003852).
@@ -624,14 +645,22 @@ pub(crate) fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> Vec<S
             continue;
         };
         let path = path.to_lowercase();
-        if matching_folder(&path, &name).is_some() || exe_matches(&path, &name) {
-            paths.insert(path);
-            if paths.len() == MAX_OWN_PROGRAMS {
+        if matching_folder(&path, &name).is_none() && !exe_matches(&path, &name) {
+            continue;
+        }
+        // Lleno el tope, el primer programa nuevo dice que hay más sin mirar: que falten los
+        // que se miraron no prueba que el dueño no esté (auditoría de la fase 1, F-e4eea91b07).
+        if paths.len() == MAX_OWN_PROGRAMS {
+            if !paths.contains(&path) {
+                found.more = true;
                 break;
             }
+            continue;
         }
+        paths.insert(path);
     }
-    paths.into_iter().collect()
+    found.paths = paths.into_iter().collect();
+    found
 }
 
 /// `true` si el ejecutable, sin extensión, se llama como el proveedor.
@@ -871,6 +900,11 @@ pub(crate) fn evidence_phrase(evidence: &Evidence) -> Option<String> {
             nt_path,
             ..
         } => program_phrase(*exists, *folder_exists, path.as_deref().unwrap_or(nt_path)),
+        Evidence::MoreProgramsUnchecked { checked } => {
+            format!(
+                "no se pudo comprobar todo porque sus filtros nombran más de {checked} programas suyos"
+            )
+        }
         Evidence::KnownProgram {
             exists,
             folder_exists,
