@@ -295,3 +295,84 @@ fn status_no_hace_consultas_sin_limite_con_muchos_proveedores() {
     let text = render_status_text(&report);
     assert!(text.contains("no se comprobaron"), "{text}");
 }
+
+/// Auditoría de la fase 1, F-9fc9003852 (W5): `status` no recorre toda la foto por cada
+/// proveedor. Con miles de proveedores, cada uno con su subcapa o sus filtros, el trabajo crece
+/// con el tamaño de la foto y no con su cuadrado: se mide en elementos recorridos
+/// (`rewall_model::work`), no en tiempo. La mitad se presentan como el proveedor de Windows de
+/// GUID cambiante, que antes recorría todas las subcapas y todos los filtros para comprobarlo.
+#[test]
+fn status_no_recorre_toda_la_foto_por_cada_proveedor() {
+    const MANY: u16 = 2000;
+    let volatile = &crate::known::known_volatile_providers()[0];
+    let mut parts = orphan_snapshot().into_parts();
+    let base = parts.providers.len();
+    parts
+        .sublayers
+        .push(sublayer(volatile.sublayer, "Edge traversal", 0x0100, None));
+    for i in 0..MANY {
+        let provider_key =
+            Guid::from_u128(0x0e00_0000_0000_4000_8000_0000_0000_0000 | u128::from(i));
+        let sublayer_key =
+            Guid::from_u128(0x0e10_0000_0000_4000_8000_0000_0000_0000 | u128::from(i));
+        let mut p = provider(provider_key, &format!("Relleno{i}"), None);
+        let mut f = filter(
+            10_000 + u64::from(i),
+            &format!("Relleno{i}"),
+            ActionType::Block,
+            sublayer_key,
+            None,
+        );
+        f.conditions = vec![app_id(&format!(
+            r"\device\harddiskvolume2\relleno{i}\relleno{i}.exe"
+        ))];
+        if i % 2 == 0 {
+            // Como el de Windows: sin subcapa propia y con sus filtros en la de Windows.
+            p.name = volatile.name.to_owned();
+            p.description = volatile.description.to_owned();
+            f.provider_key = Some(Key::Guid(provider_key));
+            f.sublayer_key = Key::Guid(volatile.sublayer);
+        } else {
+            parts.sublayers.push(sublayer(
+                sublayer_key,
+                &format!("Relleno{i}"),
+                0x1000 + i,
+                Some(provider_key),
+            ));
+        }
+        parts.providers.push(p);
+        parts.filters.push(f);
+    }
+    let snap = WfpSnapshot::new(parts);
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let items = snap.providers().len() + snap.sublayers().len() + snap.filters().len();
+    // Unos pocos recorridos de la foto entera, con margen; antes, uno por proveedor.
+    let budget = 20 * items as u64;
+    let (report, used) =
+        rewall_model::work::with_budget(budget, || status_report(&snap, &probe, StateSource::Live));
+    assert!(used <= budget, "{used} pasos");
+    assert_eq!(report.providers.len(), base + usize::from(MANY));
+    // Los que lo cumplen todo son el de Windows, como antes del arreglo.
+    let windows = report
+        .providers
+        .iter()
+        .filter(|p| p.owner.category == OwnerCategory::Windows)
+        .count();
+    assert_eq!(windows, usize::from(MANY / 2));
+    // Cada relleno con subcapa propia la tiene en el informe.
+    assert!(
+        report
+            .providers
+            .iter()
+            .filter(|p| p.name.starts_with("Relleno"))
+            .all(|p| p.sublayers.len() == 1)
+    );
+    let viejo = report
+        .providers
+        .iter()
+        .find(|p| p.name == "ViejoWall")
+        .unwrap();
+    assert!(viejo.orphan, "{:?}", viejo.owner);
+    let text = render_status_text(&report);
+    assert!(text.contains("ViejoWall"), "{text}");
+}

@@ -168,17 +168,17 @@ fn volatile_windows_provider(
 ) -> Option<&'static VolatileProvider> {
     let volatile = known_volatile_provider(&provider.name, &provider.description)?;
     let sublayer = Key::Guid(volatile.sublayer);
-    let own = Some(&provider.key);
+    // Con los índices de la foto, no recorriéndola entera por cada proveedor (auditoría de la
+    // fase 1, F-9fc9003852). Si ninguna subcapa es suya, los filtros de los que responde son
+    // justo los que lo llevan como `providerKey`.
     let fits = provider.service_name.as_deref().is_none_or(str::is_empty)
         && snapshot.sublayer(&sublayer).is_some()
-        && !snapshot
-            .sublayers()
-            .iter()
-            .any(|s| s.provider_key.as_ref() == own)
         && snapshot
-            .filters()
-            .iter()
-            .filter(|f| f.provider_key.as_ref() == own)
+            .sublayers_of_provider(&provider.key)
+            .next()
+            .is_none()
+        && snapshot
+            .filters_of_provider(&provider.key)
             .all(|f| f.sublayer_key == sublayer);
     fits.then_some(volatile)
 }
@@ -614,10 +614,9 @@ pub(crate) fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> Vec<S
         return Vec::new();
     }
     let mut paths = BTreeSet::new();
+    // Solo sus filtros, con el índice de la foto (auditoría de la fase 1, F-9fc9003852).
     let conditions = snapshot
-        .filters()
-        .iter()
-        .filter(|f| snapshot.effective_provider(f) == Some(&provider.key))
+        .filters_of_provider(&provider.key)
         .flat_map(|f| f.conditions.iter())
         .filter(|c| c.field == wk::FWPM_CONDITION_ALE_APP_ID);
     for condition in conditions {

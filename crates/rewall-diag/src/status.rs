@@ -7,7 +7,7 @@
 //! [`status_report`] lo calcula sobre una foto de WFP y [`render_status_text`] lo pinta en
 //! español; el informe ([`StatusReport`]) es serializable, para `--json` y el servicio.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use rewall_model::{Key, SubLayer, SystemProbe, WfpSnapshot};
@@ -136,6 +136,12 @@ fn is_orphan(owner: &OwnerStatus) -> bool {
 
 /// Calcula el informe sobre una foto de WFP. El dueño de cada proveedor se comprueba con
 /// `probe` (en este PC). `events` queda sin comprobar: lo pone quien puede preguntar a WFP.
+///
+/// Además del tope de consultas ([`MAX_CHECKED_OWNERS`]), el trabajo es lineal en el tamaño de
+/// la foto: las subcapas y los filtros de cada proveedor salen de los índices de
+/// [`WfpSnapshot`], y el proveedor de cada subcapa, de un mapa (auditoría de la fase 1,
+/// F-9fc9003852: antes cada proveedor recorría la foto entera, también los que no se
+/// comprueban).
 pub fn status_report(
     snapshot: &WfpSnapshot,
     probe: &dyn SystemProbe,
@@ -169,7 +175,7 @@ pub fn status_report(
     let mut by_filters: Vec<&rewall_model::Provider> = snapshot.providers().iter().collect();
     by_filters
         .sort_by_key(|p| std::cmp::Reverse(filters_by_provider.get(&p.key).map_or(0, |c| c.0)));
-    let checked: Vec<&Key> = by_filters
+    let checked: HashSet<&Key> = by_filters
         .iter()
         .take(MAX_CHECKED_OWNERS)
         .map(|p| &p.key)
@@ -180,14 +186,10 @@ pub fn status_report(
         .providers()
         .iter()
         .map(|p| {
-            let own: Vec<&SubLayer> = snapshot
-                .sublayers()
-                .iter()
-                .filter(|s| s.provider_key.as_ref() == Some(&p.key))
-                .collect();
+            let own: Vec<&SubLayer> = snapshot.sublayers_of_provider(&p.key).collect();
             let (filters, persistent_filters) =
                 filters_by_provider.get(&p.key).copied().unwrap_or_default();
-            let owner = if checked.contains(&&p.key) {
+            let owner = if checked.contains(&p.key) {
                 assess_provider(snapshot, p, &cached)
             } else {
                 unchecked_owners += 1;
@@ -213,6 +215,11 @@ pub fn status_report(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
+    // El primero de cada clave, como haría buscarlo en orden.
+    let mut provider_index: HashMap<&Key, &ProviderStatus> = HashMap::new();
+    for p in &providers {
+        provider_index.entry(&p.key).or_insert(p);
+    }
     let mut sublayers: Vec<SubLayerStatus> = snapshot
         .sublayers()
         .iter()
@@ -221,7 +228,7 @@ pub fn status_report(
             let owner = s
                 .provider_key
                 .as_ref()
-                .and_then(|k| providers.iter().find(|p| &p.key == k))
+                .and_then(|k| provider_index.get(k).copied())
                 .map_or_else(
                     || {
                         if budget > 0 {
@@ -391,8 +398,9 @@ fn heading(out: &mut String, text: &str) {
     let _ = writeln!(out, "  {text}");
 }
 
-/// Lo que se dice de un huérfano: sus objetos, dónde están y por qué no está instalado.
-fn orphan_text(report: &StatusReport, p: &ProviderStatus) -> String {
+/// Lo que se dice de un huérfano: sus objetos, dónde están y por qué no está instalado. `own`:
+/// sus subcapas, en el orden del informe.
+fn orphan_text(p: &ProviderStatus, own: &[&SubLayerStatus]) -> String {
     let mut text = format!(
         "{} ({}): {}",
         p.name,
@@ -412,12 +420,7 @@ fn orphan_text(report: &StatusReport, p: &ProviderStatus) -> String {
             plural(p.persistent_filters, "1 persistente", "{} persistentes")
         );
     }
-    let own: Vec<&SubLayerStatus> = report
-        .sublayers
-        .iter()
-        .filter(|s| s.provider_key.as_ref() == Some(&p.key))
-        .collect();
-    match own.as_slice() {
+    match own {
         [] => {}
         [s] => {
             let _ = write!(
@@ -499,8 +502,16 @@ pub fn render_status_text(report: &StatusReport) -> String {
                 )
             ),
         );
+        // Las subcapas de cada proveedor, sin recorrerlas todas por cada huérfano.
+        let mut by_provider: HashMap<&Key, Vec<&SubLayerStatus>> = HashMap::new();
+        for s in &report.sublayers {
+            if let Some(k) = &s.provider_key {
+                by_provider.entry(k).or_default().push(s);
+            }
+        }
         for p in &orphans {
-            paragraph(&mut out, "    - ", &orphan_text(report, p));
+            let own = by_provider.get(&p.key).map_or(&[][..], Vec::as_slice);
+            paragraph(&mut out, "    - ", &orphan_text(p, own));
         }
     }
 
