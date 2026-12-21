@@ -15,8 +15,8 @@
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ | también con `--features admin-tests` |
 | `cargo test --workspace` | ✅ | 374 pasan, 0 fallan |
 | Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner` |
-| Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | no aplica | `Cargo.lock` no cambia |
-| Revisión de seguridad del cambio (`security-audit`, *diff review*) | **pendiente** | toca la identificación del dueño de un filtro con datos de WFP (nombre y descripción del proveedor). La cubre la auditoría completa del prompt 14b, que se hace sobre esta rama antes de fusionarla |
+| Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | ✅ | 28 crates públicos (OSV, que incluye RustSec), **0 avisos** (2026-12-21, dentro de la auditoría completa). `Cargo.lock` no cambia en esta rama |
+| Revisión de seguridad (`security-audit`, auditoría completa, *unit review*) | ❌ **25 hallazgos por arreglar** (4 medios, 21 bajos; ninguno alto ni crítico) | sección «Auditoría completa» abajo. Se arreglan en los prompts 14c1 a 14c5, en esta rama; después, *diff review* de la rama en el 14d |
 | Sin restos de los tests en WFP | ✅ | 0 coincidencias (`RESTOS:` de `run-admin-tests.ps1`, y 0 en un `show state` tomado después) |
 | Prueba manual | ✅ | CA4 y CA6 en vivo, como administrador, en `release` (abajo) |
 
@@ -94,7 +94,84 @@ Ningún test existente se ha cambiado.
   iguales tras los tests de administrador). Es correcto, pero repetitivo: anotado en
   `PLANS.md` para los avisos agrupados de la fase 2.
 
+## Auditoría completa de la fase 1 (prompt 14b, 2026-12-21)
+
+Skill `security-audit`, modo *unit review*, sobre el commit `f6e817c` de esta rama. Modelo
+`claude-opus-5-5`, esfuerzo `high`, agentes de solo lectura (`run-agents.cjs --harness claude`).
+Lo que sale de la skill (paquetes, respuestas, informes y `FINAL-REPORT.md`) se queda en el
+PC, en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\`, no en el repositorio.
+
+**Cobertura** (`final-report.cjs`: estado *complete*, sin huecos):
+
+- Revisión por unidades: 15 de 15, y segunda pasada de 5 unidades. Segunda comprobación de
+  todos los hallazgos.
+- Pasada entre unidades: ronda 1; ronda 2 con el código de `roxmltree 0.21.3`; *parsers*
+  (`roxmltree`); *history lens* (2 commits de arreglos de seguridad, 0 hallazgos nuevos);
+  búsqueda de variantes (3 agentes) y cadenas (0 primitivas: no hay cadena que buscar).
+- Dependencias: 28 crates públicos, 0 avisos; sin paso de alcance de avisos.
+- No aplican (`advise.cjs` no los pide: 0 rutas HTTP y sin código de sesiones o tokens):
+  pasada de ciclo de vida, de puntos de entrada y alcance de avisos.
+- Incidencias de la ejecución, sin efecto en el resultado: el límite de uso cortó `v002` y
+  `v003` (variantes) el 2026-12-21 a las 07:14 (se relanzaron ese día a las 14:19 y
+  terminaron); una segunda ejecución concurrente de `u011` falló con `EEXIST` sin pisar nada.
+
+**Resultado**: 25 hallazgos (medio 4, bajo 21; 23 confirmados y 2 con la segunda
+comprobación en *unclear*), 0 primitivas, 5 refutados o no-seguridad y 14 hechos para los
+dueños. Ninguno lo ha aceptado el usuario; **todos se tratan como bug que se arregla**: el
+usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación explícita
+(`CLAUDE.md`). Cada arreglo lleva primero el test que lo reproduce.
+
+| # | Id | Severidad | Hallazgo | Qué se hace |
+| --- | --- | --- | --- | --- |
+| 1 | `X-e3ce282cb3` | medio (condicional) | La copia de `--state` se abre sin controlar enlaces ni unidades de red | arreglar: 14c4 |
+| 2 | `F-97d430c466` | medio | Abrir un ejecutable puede esperar sin límite (falta `FILE_COMPLETE_IF_OPLOCKED`) | arreglar: 14c4 |
+| 22 | `F-a32c9b1cf1` | bajo | Mismo defecto que el 2, vista desde `files.rs` | arreglar: 14c4 (con el 2) |
+| 3 | `F-0b89bb2e65` | medio (condicional) | La firma recibe la ruta real además del handle | arreglar: 14c5 |
+| 4 | `X-ebf7ebaeff` | medio (condicional; 2.ª comprobación *unclear*) | Lo mismo en la rama de catálogo | arreglar: 14c5 (con el 3) |
+| 23 | `F-f76bfb6207` | bajo | El `.mui` se acepta si el firmante tiene el mismo nombre, sin comparar el certificado | arreglar: 14c5 |
+| 24 | `F-49de038701` | bajo (condicional) | La verificación de firma acepta raíces del almacén del usuario | arreglar: 14c5 |
+| 19 | `F-a3836e2f6b` | bajo | Firma y versión se leen de un handle con `FILE_SHARE_WRITE` | arreglar: 14c4 |
+| 21 | `F-c99d4aa839` | bajo | Mismo defecto que el 19 | arreglar: 14c4 (con el 19) |
+| 20 | `F-cf1309bf8d` | bajo | Carpetas sensibles a mayúsculas: la ruta en minúsculas de WFP abre otro archivo | arreglar: 14c4 |
+| 25 | `F-a7cbc9f7f9` | bajo (condicional) | Mismo defecto que el 20 | arreglar: 14c4 (con el 20) |
+| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglar: 14c3 |
+| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglar: 14c3 |
+| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglar: 14c3 (con el 13) |
+| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglar: 14c3 |
+| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglar: 14c3 (con el 15) |
+| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglar: 14c3 |
+| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglar: 14c3 (con el 17) |
+| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglar: 14c1 |
+| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglar: 14c1 |
+| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglar: 14c1 |
+| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglar: 14c1 |
+| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglar: 14c2 |
+| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglar: 14c2 |
+| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglar: 14c2 |
+
+**Refutados o sin efecto de seguridad** (una línea y su motivo; el detalle, en `FINAL-REPORT.md`):
+
+- `F-800df6d5d7` (refutado): no comprobar la revocación de certificados es una decisión
+  documentada (sin conexiones de red) y no da nada que el atacante no tenga ya.
+- `F-bce9c59602` (refutado): «no instalado» para un servicio declarado que no existe es una
+  regla documentada y probada a propósito.
+- `F-fc1cbe5828` (refutado): no avisar del origen de lo elegido por *App Paths* o por el `PATH`
+  es intencionado (I36 solo cubre lo elegido por reglas y descartes).
+- `F-9beba56650` (sin efecto de seguridad hoy): `DeleteProviderObjects` cuenta solo los filtros
+  del proveedor huérfano y no hay código que lo ejecute; **se anota para la fase 4**
+  (`PLANS.md`), cuando se implemente el borrado.
+- `X-ed8fda0091` (sin efecto de seguridad según la 2.ª comprobación): `File::open` de la copia
+  de `--state` sin `FILE_COMPLETE_IF_OPLOCKED`. Comparte causa con el 1 y el 2: se arregla de
+  paso en el 14c4.
+
+**Hechos para los dueños** (14; comportamiento de Windows fuera del repositorio): 8 deciden un
+hallazgo condicional (los arreglos no dependen de ellos), 2 son de las consolas con U+2028 y
+U+2029 (se endurece al arreglar el 5, en el 14c3), 2 son de SIP y catálogo de `wintrust` (los
+cubre el 3), 1 es el tipo de acción desconocido de WFP y 1, los avisos de RustSec: ese se
+resolvió con la comprobación de dependencias (0 avisos).
+
 ## Veredicto
 
-**No se fusiona todavía**: falta la revisión de seguridad, que la hace la auditoría completa
-del prompt 14b sobre esta rama (el usuario la dejó para la siguiente sesión).
+**No se fusiona**: hay 25 hallazgos de la auditoría sin arreglar y ninguno aceptado por el
+usuario. Se arreglan en esta rama con los prompts 14c1 a 14c5; el 14d comprueba que no queda
+ninguno, repasa la rama con un *diff review* y la fusiona.

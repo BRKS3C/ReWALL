@@ -483,6 +483,11 @@ tests en verde y su informe en `tests/reports/`.
 - Casos A–E de la tabla: forzar (permitir duro), desactivar y reactivar ajenos, borrar un
   proveedor huérfano, Firewall de Windows con `INetFwPolicy2`; copia y confirmación siempre.
 - Comprobar después que el programa conecta.
+- Al implementar el borrado de un proveedor huérfano, que la cuenta y la confirmación incluyan
+  **todo** lo que cuelga de él: hoy `provider_objects` (`explain.rs`) cuenta solo los filtros
+  con ese proveedor, no los de otros dueños que están dentro de sus subcapas. Hoy es solo un
+  texto sin código que lo ejecute (auditoría del prompt 14b, hallazgo `F-9beba56650`, sin
+  efecto de seguridad todavía).
 - Hecha cuando un escenario como el de amwall, recreado con el proveedor de los tests, se
   resuelve desde el aviso.
 
