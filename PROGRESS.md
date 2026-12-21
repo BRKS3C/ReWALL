@@ -11,11 +11,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `tests/reports/2026-12-20-feat-fase1-aceptacion.md`: 374 tests y 14 de administrador en
   verde, sin restos; cada orden en vivo, menos de 120 ms) y el arreglo del proveedor de
   Windows de *edge traversal* (cambia de GUID en cada arranque y salía como de otro programa).
-  La auditoría completa (que hace también la revisión de seguridad de la rama) quedó **a
-  medias** el 2026-12-21 por el límite de uso: 15 unidades revisadas, segunda pasada 4 de 5,
-  0 avisos de dependencias y 21 hallazgos sin comprobar (ninguno alto ni crítico). El estado
-  y las órdenes para seguir están en `prompts/14b-auditoria-cierre-fase1.md`; los arreglos
-  irán en prompts `14c*` y la fusión y el cierre de la fase 1, en el 14d.
+  La **auditoría completa** (prompt 14b, 2026-12-21; 15 unidades, segunda pasada, rondas 1 y 2,
+  *parsers*, *history lens* y variantes; 0 avisos de dependencias) está **hecha**: 25 hallazgos
+  (4 medios, 21 bajos, ninguno alto ni crítico), todos por arreglar; resumen en el informe de
+  la rama y detalle en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\FINAL-REPORT.md`.
+  Los arreglos van en los prompts `14c1` a `14c5` y la fusión y el cierre de la fase 1, en el 14d.
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
   `why --watch`, `status` y `--state`).
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
@@ -62,9 +62,28 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14b-auditoria-cierre-fase1.md`.
+- **Siguiente paso**: `prompts/14c1-diag-topes-de-recursos.md`.
 
 ## Historial
+
+### 2026-12-21 — Prompt 14b: auditoría completa de la fase 1
+
+- **Hecho**: terminada la auditoría completa (skill `security-audit`, *unit review*, Opus 5.5
+  a esfuerzo `high`) del commit `f6e817c` de `feat/fase1-aceptacion`: relanzado `u011`, segunda
+  comprobación, pasada entre unidades (rondas 1 y 2), *parsers* de `roxmltree`, *history lens*,
+  variantes (`v002` y `v003` se relanzaron tras cortarlas el límite de uso) y informe final
+  (`final-report.cjs`: *complete*, sin huecos, 0 primitivas, así que no hay paso de cadenas).
+  Dependencias: 28 crates, 0 avisos. Detalle y salida en
+  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\` (fuera del repositorio).
+- **Resultado**: 25 hallazgos (medio 4, bajo 21), 5 refutados o sin efecto de seguridad y 14
+  hechos para los dueños. Ninguno aceptado: todos se arreglan. Resumen con ids, severidad y
+  destino de cada uno en `tests/reports/2026-12-20-feat-fase1-aceptacion.md`.
+- **Prompts de arreglo** (todos en la rama `feat/fase1-aceptacion`): `14c1` topes de recursos
+  de `rewall-diag` (4), `14c2` dueños y comparación de rutas (3), `14c3` lector de netsh y
+  textos de la CLI (7), `14c4` `rewall-sys` archivos (7 + 1 sin efecto) y `14c5` `rewall-sys`
+  firma (4). `F-9beba56650` se anotó en `PLANS.md`, fase 4.
+- Tests: no cambian (solo documentación y prompts). Prompt 14b borrado.
+- **Siguiente**: `prompts/14c1-diag-topes-de-recursos.md`.
 
 ### 2026-12-20 — Prompt 14: aceptación de la fase 1 (sin fusionar)
 

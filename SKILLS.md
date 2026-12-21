@@ -957,8 +957,31 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   en la sesión y `gate.cjs` con código 0 y un hallazgo medio, que no bloquea (la carrera de
   `install.ps1`, arreglada en el prompt 10c: informe
   `tests/reports/2026-12-20-fix-admin-install-atomic.md`).
-
-### Cerrar el navegador del MCP de Helium
+- **Auditoría completa (*unit review*) con agentes de Claude** (hecha el 2026-12-21 sobre la
+  fase 1: 15 unidades, 81 archivos, unos 41 agentes en dos días por el límite de uso). Lo
+  aprendido:
+  - Agentes: `node "$SK/delegate/run-agents.cjs" --harness claude --packets <prompts>
+    --replies <respuestas> --repo "$(pwd -W)" --marker "<línea de datos>" --model
+    claude-opus-5-5 --parallel 4 --timeout 1800 --yes`, con la skill copiada a `$OUT/skill`
+    (la copia fija de la auditoría). Se lanza en segundo plano y se espera su aviso. Líneas
+    de datos: `=== REVIEW DATA ===` (unidades), `=== FINDINGS TO CHECK ===` (comprobadores)
+    y `=== CROSS-UNIT DATA ===` (pasada entre unidades, variantes, cadenas).
+  - Una respuesta que falta o sale cortada se relanza con `--only <id>` (uno por prompt);
+    los archivos de respuesta son definitivos y no se reescriben. No lanzar dos
+    `run-agents.cjs` sobre la misma carpeta de respuestas a la vez (`EEXIST`, sin efecto).
+  - Un error 429 `usage_limit_reached` no es un fallo del script: se espera a que se reinicie
+    el límite de 5 horas y se relanzan solo los prompts sin respuesta.
+  - Cada fusión de un paso con segunda comprobación lleva `--check-severity low` además de
+    `--check-packets` o `--verdicts`; si no, por defecto es `high` y dice que no hay nada
+    que comprobar. La segunda vuelta es la misma orden con `--verdicts` en lugar de
+    `--check-packets`.
+  - Orden: unidades, segunda comprobación, segunda pasada, pasada entre unidades (ronda 1,
+    ronda 2 con el código de las dependencias que pida `--dep-sources` y `scan-deps.cjs
+    --sizes` y `--fetch-package`), *parsers*, *history lens*, variantes, cadenas (solo si hay
+    primitivas) y `final-report.cjs --out "$OUT"` → `FINAL-REPORT.md`. Cada paso lleva su
+    segunda comprobación. `final-report.cjs` dice si queda un hueco.
+  - Salida en `%LOCALAPPDATA%\security-audit\ReWALL\<fecha>-<rama>\`. Su
+    `report\baseline.json` es la *baseline* para los *diff review* siguientes.
 - **Cuándo**: siempre, en cuanto se deja de usar el navegador. El usuario no quiere que se
   quede en segundo plano (ocupaba 9 procesos y unos 600 MB).
 - **Cómo**: `close_page` no cierra la última pestaña y el MCP no tiene herramienta para cerrar
