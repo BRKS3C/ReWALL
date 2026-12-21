@@ -1256,6 +1256,37 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-19 (prompt 07): con un golden alterado a mano el test falla y dice
   cómo regenerar; con la variable se escribe y sin ella vuelve a pasar.
 
+### Tests de coste: medir estados, pasos y bytes, no tiempo
+- **Cuándo**: un test vigila que un dato enorme o manipulado (una foto de WFP, unos eventos)
+  no dispare el trabajo ni la memoria (W5), y tiene que fallar, no colgar la suite, si el
+  arreglo falta.
+- **Cómo**:
+  - **Pasos**: `rewall_model::work::with_budget(tope, || f())` devuelve `(resultado, pasos)`
+    y hay un pánico si `f` gasta más del tope. Cobran los recorridos enteros de la foto
+    (`WfpSnapshot::filters`, `sublayers` y `providers`, todos sus elementos; los índices
+    `filters_of_provider` y `sublayers_of_provider`, solo los que devuelven) y lo que cada crate
+    cobre con `work::charge(n)` (el simulador, cada `transitions`). Solo cuenta con la feature
+    `work-counter`, que activa `rewall-diag` en sus `dev-dependencies`: en el programa,
+    `charge` no hace nada.
+  - El tope, unas decenas de pasos por elemento de la entrada (`20 * (P + S + F)`): sobra para
+    lo lineal y lo cuadrático lo agota enseguida.
+  - **Bytes**: contarlos en el test, sin la cuenta que lleve la estructura (el módulo de tests
+    es hijo y ve sus campos privados), y mirarlos cada pocas inserciones para cortar pronto.
+  - **Estados**: comprobar el tope dentro del bucle, no al final.
+  - Si el arreglo no debe cambiar resultados, un modelo de referencia en el test (el código de
+    antes) y una comparación exhaustiva con entradas pequeñas (el simulador: 7381 secuencias).
+- **Ojo**:
+  - Cada test de Rust va en su hilo y el tope es `thread_local`: no afecta a los demás.
+  - El contador solo ve lo que se le cobra: un bucle que recorre otra cosa (una lista del
+    informe, por ejemplo) no lo ve; se cobra a mano o se cambia por un índice.
+  - Con la feature en una `dev-dependency`, `cargo test --workspace` compila `rewall-model` con
+    ella para todo el workspace (también sus propios tests); `cargo build --release`, no.
+  - Echar un elemento de una tabla con claves largas no debe recalcular el hash de las demás:
+    `DropGroups` guarda en el índice un número de orden creciente y busca la posición por
+    búsqueda binaria (antes, un test con rutas de 16 KiB tardaba 67 s; ahora, 0,8 s).
+- **Comprobado**: 2026-12-22 (prompt 14c1): los cuatro tests fallaban antes del arreglo (6
+  estados tras 2 subcapas, tope de pasos, 19 MB y 17 MB retenidos) y pasan después.
+
 ### Workspace: lints compartidos y dependencias declaradas antes de usarse
 - **Cuándo**: al añadir un crate al workspace o una dependencia a `[workspace.dependencies]`.
 - **Cómo**: cada `Cargo.toml` de crate lleva `[lints]` con `workspace = true` (si falta, cargo
