@@ -277,8 +277,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `rewall_diag::display_text` (controles a espacios, sin cambios de dirección) y todo JSON por
     `json_for_terminal`. Enforced: `crates/rewall-diag/src/text.rs`; `render.rs` `wrap` y el
     titular; `status.rs` `cell`, `paragraph`; `crates/rewall-cli/src/lib.rs` `Io::fail`;
-    `crates/rewall-cli/src/why.rs` `paragraph`, `display_text_lines`. (assumed; prompt 13,
-    pendiente de que lo revise el usuario)
+    `crates/rewall-cli/src/why.rs` `paragraph`, `ambiguous_text` (cada ruta se limpia antes de
+    meterla en la plantilla, prompt 14c3). (assumed; prompt 13, pendiente de que lo revise el
+    usuario)
   - I35 Las rutas del `PATH`, de "App Paths", de la copia o de los eventos solo se comprueban
     con `LiveProbe::file_exists`, `dos_to_nt_path` y `nt_to_dos_path` (solo unidades locales,
     I6, I24): ninguna ruta de red se abre. Enforced: `crates/rewall-cli/src/resolve.rs`

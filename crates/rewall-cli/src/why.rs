@@ -105,20 +105,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
             candidates,
             more,
         } => {
-            let mut text = format!("rewall: hay varios programas que se llaman {name}:\n");
-            for c in &candidates {
-                text.push_str(&format!("  {}  ({})\n", c.display(), origins_text(c)));
-            }
-            if more > 0 {
-                text.push_str(&format!("  ... y {more} más con el mismo nombre\n"));
-            }
-            if let Some(first) = candidates.first() {
-                text.push_str(&format!(
-                    "Elige uno con su ruta, por ejemplo:\n  rewall why {}\n",
-                    quote(&first.display())
-                ));
-            }
-            io.err(&display_text_lines(&text));
+            io.err(&ambiguous_text(&name, &candidates, more));
             return Err(exit::AMBIGUOUS);
         }
         Resolution::NotFound { name, reason } => {
@@ -238,15 +225,34 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
     Ok(exit::OK)
 }
 
-/// Limpia cada línea de un texto que lleva rutas o nombres de fuera, sin tocar los saltos de
-/// línea.
-fn display_text_lines(text: &str) -> String {
-    text.split_inclusive('\n')
-        .map(|line| match line.strip_suffix('\n') {
-            Some(body) => format!("{}\n", display_text(body)),
-            None => display_text(line),
-        })
-        .collect()
+/// La lista de programas que se llaman igual, con la sugerencia de elegir uno por su ruta.
+///
+/// Las rutas vienen de las reglas de WFP y de los descartes, que escriben otros: cada una se
+/// limpia con [`display_text`] **antes** de meterla en la plantilla, para que un salto de línea
+/// suyo no empiece una línea que parezca de ReWALL (I34; auditoría de la fase 1,
+/// `F-c2aef2c916`). Los saltos de línea de la plantilla son los únicos que quedan.
+fn ambiguous_text(name: &str, candidates: &[Candidate], more: usize) -> String {
+    let mut text = format!(
+        "rewall: hay varios programas que se llaman {}:\n",
+        display_text(name)
+    );
+    for c in candidates {
+        text.push_str(&format!(
+            "  {}  ({})\n",
+            display_text(&c.display()),
+            origins_text(c)
+        ));
+    }
+    if more > 0 {
+        text.push_str(&format!("  ... y {more} más con el mismo nombre\n"));
+    }
+    if let Some(first) = candidates.first() {
+        text.push_str(&format!(
+            "Elige uno con su ruta, por ejemplo:\n  rewall why {}\n",
+            quote(&display_text(&first.display()))
+        ));
+    }
+    text
 }
 
 fn print_json(json: &Result<String, serde_json::Error>, io: &mut Io<'_>) -> Result<(), u8> {
@@ -724,4 +730,49 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     }
     io.err(&paragraph("", &summary));
     Ok(exit::OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolve::Origin;
+
+    fn candidate(nt_path: &str) -> Candidate {
+        Candidate {
+            nt_path: nt_path.to_owned(),
+            path: None,
+            origins: vec![Origin::Rules],
+            local_nt_path: None,
+        }
+    }
+
+    /// Auditoría de la fase 1, `F-c2aef2c916`: la ruta de una regla de WFP (la escribe otro) con
+    /// saltos de línea antes del último elemento empezaba líneas que parecían de ReWALL: un
+    /// candidato falso o una sugerencia falsa (I34, A5).
+    #[test]
+    fn las_rutas_de_fuera_no_empiezan_lineas_en_la_lista_de_ambiguos() {
+        let forged = "\\device\\harddiskvolume2\\x\n  c:\\falso\\java.exe  (en el PATH)\n\
+                      Elige uno con su ruta, por ejemplo:\n  rewall why c:\\falso\\java.exe\r\n\
+                      \\java.exe";
+        let real = "\\device\\harddiskvolume2\\program files\\java\\bin\\java.exe";
+        let text = ambiguous_text("java.exe", &[candidate(forged), candidate(real)], 0);
+        // La cabecera, un candidato por línea y las dos líneas de la sugerencia.
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 5, "{text}");
+        assert!(
+            lines[0].starts_with("rewall: hay varios programas"),
+            "{text}"
+        );
+        assert!(
+            lines[1].starts_with("  \\device\\harddiskvolume2\\x "),
+            "{text}"
+        );
+        assert!(
+            lines[2].starts_with("  \\device\\harddiskvolume2\\program files"),
+            "{text}"
+        );
+        assert_eq!(lines[3], "Elige uno con su ruta, por ejemplo:", "{text}");
+        assert!(lines[4].starts_with("  rewall why \"\\device"), "{text}");
+        assert!(!text.contains('\r'), "{text:?}");
+    }
 }
