@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`14c1-diag-topes-de-recursos.md`](14c1-diag-topes-de-recursos.md).
+**Siguiente**: [`14c2-diag-correccion.md`](14c2-diag-correccion.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 14c1 | [Diagnóstico: topes de memoria y de trabajo (auditoría)](14c1-diag-topes-de-recursos.md) | pendiente |
 | 14c2 | [Diagnóstico: dueños y comparación de rutas (auditoría)](14c2-diag-correccion.md) | pendiente |
 | 14c3 | [Lector de netsh y textos de la CLI (auditoría)](14c3-netsh-y-cli.md) | pendiente |
 | 14c4 | [`rewall-sys`: abrir archivos de forma segura (auditoría)](14c4-sys-archivos.md) | pendiente |
