@@ -24,7 +24,7 @@ use rewall_model::{
 use roxmltree::{Document, Node, ParsingOptions};
 
 use crate::NetshError;
-use crate::error::shorten;
+use crate::error::{shorten, xml_message};
 use crate::node::{
     Ctx, child, data_text, elements, invalid, items, line, optional_text, parse_uint,
     parse_uint_as, required, required_text, text,
@@ -39,7 +39,8 @@ pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
         allow_dtd: false,
         ..ParsingOptions::default()
     };
-    let doc = Document::parse_with_options(xml, options)?;
+    let doc =
+        Document::parse_with_options(xml, options).map_err(|e| NetshError::Xml(xml_message(e)))?;
     let root = doc.root_element();
     let found = root.tag_name().name();
     if found != ROOT {

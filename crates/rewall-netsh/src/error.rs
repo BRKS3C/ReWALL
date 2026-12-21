@@ -33,8 +33,10 @@ pub enum NetshError {
     #[error("falta el cierre </{root}> del elemento raíz (¿copia cortada?)")]
     UnclosedRoot { root: String },
 
+    /// El texto del error de `roxmltree`, con los nombres del archivo que trae recortados
+    /// ([`xml_message`]).
     #[error("XML mal formado: {0}")]
-    Xml(#[from] roxmltree::Error),
+    Xml(String),
 
     #[error("la raíz es <{found}> y no <wfpstate>: no es una copia de `netsh wfp show state`")]
     WrongRoot { found: String },
@@ -60,13 +62,44 @@ const MAX_VALUE_CHARS: usize = 64;
 
 /// El texto de un valor no válido, recortado para que un dato enorme no llene el mensaje.
 pub(crate) fn shorten(text: &str) -> String {
+    shorten_to(text, MAX_VALUE_CHARS)
+}
+
+/// `text` recortado a `max` caracteres, con `…` si se ha cortado.
+fn shorten_to(text: &str, max: usize) -> String {
     let mut chars = text.chars();
-    let short: String = chars.by_ref().take(MAX_VALUE_CHARS).collect();
+    let short: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() {
         format!("{short}…")
     } else {
         short
     }
+}
+
+/// Longitud máxima del texto de un [`NetshError::Xml`]: el mensaje de `roxmltree` con dos
+/// nombres ya recortados ([`MAX_VALUE_CHARS`] cada uno) cabe de sobra.
+const MAX_XML_MESSAGE_CHARS: usize = 256;
+
+/// El texto de un error de `roxmltree` para un [`NetshError::Xml`].
+///
+/// Algunas variantes llevan nombres del archivo enteros (de etiquetas, prefijos, atributos o
+/// entidades), que pueden ocupar cientos de MB: se recortan con [`shorten`] antes de escribir
+/// el mensaje (I5 en `THREAT-MODEL.md`). Por si una versión nueva de `roxmltree` trae otra
+/// variante con texto, el mensaje entero también tiene tope.
+pub(crate) fn xml_message(error: roxmltree::Error) -> String {
+    use roxmltree::Error as E;
+    let error = match error {
+        E::DuplicatedNamespace(name, pos) => E::DuplicatedNamespace(shorten(&name), pos),
+        E::UnknownNamespace(name, pos) => E::UnknownNamespace(shorten(&name), pos),
+        E::UnexpectedCloseTag(expected, actual, pos) => {
+            E::UnexpectedCloseTag(shorten(&expected), shorten(&actual), pos)
+        }
+        E::UnknownEntityReference(name, pos) => E::UnknownEntityReference(shorten(&name), pos),
+        E::DuplicatedAttribute(name, pos) => E::DuplicatedAttribute(shorten(&name), pos),
+        E::EntityResolver(pos, message) => E::EntityResolver(pos, shorten(&message)),
+        other => other,
+    };
+    shorten_to(&error.to_string(), MAX_XML_MESSAGE_CHARS)
 }
 
 #[cfg(test)]

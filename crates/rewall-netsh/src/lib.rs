@@ -531,6 +531,35 @@ mod tests {
         assert!(context.chars().count() < 120, "{context}");
     }
 
+    /// Auditoría de la fase 1, `F-6244f84f28` y `F-4c98b15fdb`: los errores de `roxmltree`
+    /// traen nombres del archivo enteros (I5).
+    #[test]
+    fn xml_errors_shorten_names_from_the_file() {
+        let long = "x".repeat(10_000);
+        let cases = [
+            // UnexpectedCloseTag: los dos nombres.
+            format!("<wfpstate><{long}></{long}y></wfpstate>"),
+            // UnknownNamespace: el prefijo.
+            format!("<wfpstate><{long}:a/></wfpstate>"),
+            // DuplicatedAttribute: el nombre del atributo.
+            format!("<wfpstate><a {long}=\"1\" {long}=\"2\"/></wfpstate>"),
+            // UnknownEntityReference: el nombre de la entidad.
+            format!("<wfpstate>&{long};</wfpstate>"),
+        ];
+        for xml in cases {
+            let err = error(&xml);
+            assert!(matches!(err, NetshError::Xml(_)), "{err}");
+            let message = err.to_string();
+            assert!(
+                message.chars().count() < 300,
+                "{} caracteres: {}…",
+                message.chars().count(),
+                message.chars().take(80).collect::<String>()
+            );
+            assert!(message.contains('…'), "{message}");
+        }
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());
