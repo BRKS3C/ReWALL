@@ -205,7 +205,11 @@ impl SystemProbe for CachedProbe<'_> {
     }
 
     fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
-        self.remember(&self.services, name.to_lowercase(), || {
+        // Solo se pliegan las mayúsculas ASCII, que el SCM también da por iguales: el plegado
+        // Unicode junta nombres que para Windows son servicios distintos (`IKEEXT` y el mismo
+        // con el signo Kelvin, U+212A), y la respuesta de uno serviría para el otro (auditoría
+        // de la fase 1, F-8b8a199a8d). Lo peor que pasa así es repetir una consulta.
+        self.remember(&self.services, name.to_ascii_lowercase(), || {
             self.inner.service_state(name)
         })
     }
@@ -459,6 +463,67 @@ mod tests {
         assert_eq!(
             probe.service_state("x").unwrap_err().reason,
             "hay demasiados"
+        );
+    }
+
+    /// Un SCM de mentira con un solo servicio, `IKEEXT`. Compara los nombres sin distinguir
+    /// mayúsculas solo en ASCII: lo único que la caché puede dar por igual sin preguntar, porque
+    /// el SCM de Windows también lo pliega.
+    struct Scm;
+
+    impl SystemProbe for Scm {
+        fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
+            Ok(false)
+        }
+        fn nt_to_dos_path(&self, _: &str) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(None)
+        }
+        fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
+            Ok(if name.eq_ignore_ascii_case("IKEEXT") {
+                ServiceState::Present {
+                    running: true,
+                    start_type: rewall_model::StartType::Automatic,
+                }
+            } else {
+                ServiceState::Missing
+            })
+        }
+        fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+            Ok(Vec::new())
+        }
+        fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(None)
+        }
+        fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn regresion_un_servicio_con_letras_unicode_no_contamina_a_otro() {
+        // Auditoría de la fase 1, F-8b8a199a8d: con el signo Kelvin (U+212A) en lugar de la K,
+        // la minúscula Unicode de los dos nombres es `ikeext`, pero para Windows son servicios
+        // distintos. La respuesta del que no existe no puede servir para el de verdad: saldría
+        // "no instalado" (W2, A5).
+        let scm = Scm;
+        let cached = CachedProbe::new(&scm);
+        assert_eq!(
+            cached.service_state("I\u{212A}EEXT").unwrap(),
+            ServiceState::Missing
+        );
+        assert!(matches!(
+            cached.service_state("IKEEXT").unwrap(),
+            ServiceState::Present { .. }
+        ));
+        // Y al revés.
+        let cached = CachedProbe::new(&scm);
+        assert!(matches!(
+            cached.service_state("ikeext").unwrap(),
+            ServiceState::Present { .. }
+        ));
+        assert_eq!(
+            cached.service_state("I\u{212A}EEXT").unwrap(),
+            ServiceState::Missing
         );
     }
 }

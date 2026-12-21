@@ -422,10 +422,12 @@ fn gather(
     let declared = provider.and_then(|p| p.service_name.clone()).or_else(|| {
         (identity.category == OwnerCategory::WindowsFirewall).then(|| FIREWALL_SERVICE.to_owned())
     });
+    // Los servicios ya mirados, sin mayúsculas ASCII, que el SCM también da por iguales (las
+    // Unicode no: auditoría de la fase 1, F-8b8a199a8d).
     let mut checked_services: Vec<String> = Vec::new();
     match declared {
         Some(name) => {
-            checked_services.push(name.to_lowercase());
+            checked_services.push(name.to_ascii_lowercase());
             evidence.push(match probe.service_state(&name) {
                 Ok(state) => Evidence::Service { name, state },
                 Err(e) => Evidence::ServiceUnchecked {
@@ -471,10 +473,10 @@ fn gather(
     // 4. Las pistas de la tabla.
     if let Some(known) = identity.known {
         for &service in known.hints.services {
-            if checked_services.contains(&service.to_lowercase()) {
+            if checked_services.contains(&service.to_ascii_lowercase()) {
                 continue;
             }
-            checked_services.push(service.to_lowercase());
+            checked_services.push(service.to_ascii_lowercase());
             evidence.push(match probe.service_state(service) {
                 Ok(state) => Evidence::KnownService {
                     name: service.to_owned(),
