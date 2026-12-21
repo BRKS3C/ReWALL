@@ -22,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+mod appid;
 mod cache;
 mod diagnosis;
 mod eval;
@@ -35,6 +36,7 @@ mod simulate;
 mod status;
 mod text;
 
+pub use appid::{app_id_key, windows_fold};
 pub use cache::CachedProbe;
 pub use diagnosis::{
     Action, Arbitration, BlockStrength, Case, CategorySource, Connection, Diagnosis, Evidence,

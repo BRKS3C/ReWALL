@@ -483,6 +483,21 @@ fn los_descartes_repetidos_se_agrupan_por_programa_filtro_y_destino() {
     assert_eq!(groups.dropped(), 0);
 }
 
+/// Auditoría de la fase 1, X-e45e7450ad: la clave del programa pasaba la ruta a minúsculas
+/// Unicode, y los descartes de un programa en una carpeta con el signo Kelvin (U+212A), que el
+/// kernel deja tal cual, se juntaban con los de la carpeta `keepass`, que es otro programa.
+#[test]
+fn regresion_el_signo_kelvin_no_junta_los_descartes_de_otro_programa() {
+    let snapshot = snapshot();
+    let keepass = r"\device\harddiskvolume3\keepass\x.exe";
+    let kelvin = "\\device\\harddiskvolume3\\\u{212a}eepass\\x.exe";
+    let mut groups = DropGroups::new();
+    let event = |app: &str| outbound(CONNECT_V4, Some(app), TCP, "192.0.2.1", 443);
+    assert_eq!(groups.add(event(keepass), &snapshot), Grouped::New(0));
+    assert_eq!(groups.add(event(kelvin), &snapshot), Grouped::New(1));
+    assert_eq!(groups.groups()[1].key.app_id.as_deref(), Some(kelvin));
+}
+
 /// De entrada, el destino es el extremo local: lo que llega de muchos sitios al mismo puerto
 /// es un solo grupo.
 #[test]

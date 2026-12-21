@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use rewall_diag::{
     CachedProbe, Diagnosis, DropGroup, DropGroups, EventClass, Grouped, NoiseReason, Query,
-    TextOptions, classify_event, display_text, explain_event, explain_program, group_events,
-    json_for_terminal, render_json, render_text_with,
+    TextOptions, app_id_key, classify_event, display_text, explain_event, explain_program,
+    group_events, json_for_terminal, render_json, render_text_with,
 };
 use rewall_model::{NetEvent, NetEventKind, UtcTime, WfpSnapshot};
 use serde::Serialize;
@@ -192,13 +192,15 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
             listed.join("; ")
         ));
     }
+    // El kernel escribe en minúsculas letras que la ruta elegida deja (la `Ñ`): se comparan con
+    // `app_id_key` (auditoría de la fase 1, X-e45e7450ad).
+    let chosen_key = app_id_key(&chosen.nt_path);
     let recent = events
         .iter()
         .filter(|e| {
-            e.app_id.as_deref().is_some_and(|a| {
-                a.trim_end_matches('\0')
-                    .eq_ignore_ascii_case(&chosen.nt_path)
-            })
+            e.app_id
+                .as_deref()
+                .is_some_and(|a| app_id_key(a.trim_end_matches('\0')) == chosen_key)
         })
         .filter(|e| classify_event(e, &snapshot).is_relevant())
         .count();

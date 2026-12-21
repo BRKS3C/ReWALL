@@ -244,7 +244,10 @@ impl DropKey {
                 .app_id
                 .as_deref()
                 .filter(|app| !app.is_empty())
-                .map(str::to_lowercase),
+                // Solo las ASCII: el kernel da siempre la misma forma para un programa, y la
+                // minúscula Unicode juntaría el signo Kelvin con la `k`, que es otro programa
+                // (auditoría de la fase 1, X-e45e7450ad).
+                .map(str::to_ascii_lowercase),
             filter_id,
             destination: if class.is_relevant() {
                 Destination::of(event)

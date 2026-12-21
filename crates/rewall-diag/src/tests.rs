@@ -1393,3 +1393,115 @@ fn sin_evento_y_sin_programa_se_dice_que_falta() {
     let back: Diagnosis = serde_json::from_str(&json).unwrap();
     assert_eq!(back, d);
 }
+
+// ---------------------------------------------------------------------------------------------
+// La ruta del programa y las letras que no son ASCII (auditoría de la fase 1, X-e45e7450ad)
+// ---------------------------------------------------------------------------------------------
+
+const KEEPASS: &str = r"\device\harddiskvolume2\program files\keepass\keepass.exe";
+/// Otro programa: la `K` es el signo Kelvin (U+212A). Para NTFS es otra ruta, y el kernel lo
+/// deja tal cual en el appId (test de administrador), aunque su minúscula Unicode sea `k`.
+const KELVIN: &str = "\\device\\harddiskvolume2\\program files\\\u{212a}eepass\\\u{212a}eepass.exe";
+
+/// Un bloqueo de ViejoWall solo para el programa `path`.
+fn app_block_snapshot(path: &str) -> WfpSnapshot {
+    let mut block = filter(
+        600,
+        "Block one",
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    block.conditions = vec![app_id(path)];
+    snapshot(
+        vec![provider(OTHER_PROVIDER, "ViejoWall", None)],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "ViejoWall sublayer",
+            0x1000,
+            Some(OTHER_PROVIDER),
+        )],
+        vec![block],
+    )
+}
+
+#[test]
+fn regresion_un_programa_no_hereda_la_regla_de_otro_por_el_signo_kelvin() {
+    let snap = app_block_snapshot(KEEPASS);
+    let probe = FakeProbe::default();
+    let d = explain_program(&snap, &Query::outbound_tcp(KELVIN), &probe);
+    assert_eq!(d.verdict, Verdict::Permitted);
+    assert_eq!(d.filter_id, None);
+    assert!(
+        d.simulation.iter().all(|s| s.exceptions.is_empty()),
+        "{:?}",
+        d.simulation
+    );
+    // El de verdad sí, aunque llegue con mayúsculas ASCII.
+    let d = explain_program(
+        &snap,
+        &Query::outbound_tcp(KEEPASS.to_ascii_uppercase()),
+        &probe,
+    );
+    assert_eq!(d.verdict, Verdict::Blocked);
+    assert_eq!(d.filter_id, Some(600));
+}
+
+#[test]
+fn una_ruta_que_solo_cambia_en_letras_no_ascii_no_se_da_por_buena_ni_por_mala() {
+    // El filtro, como lo crea FwpmGetAppIdFromFileName0 (con la `Ñ`); el programa, como lo
+    // escribe el kernel (con la `ñ`). Si WFP los casa está sin comprobar: no se afirma que el
+    // filtro lo bloquee, y el texto dice de qué depende (no que ReWALL no lo evalúe).
+    let snap = app_block_snapshot(r"\device\harddiskvolume2\carpeta Ñandú\x.exe");
+    let d = explain_program(
+        &snap,
+        &Query::outbound_tcp(r"\device\harddiskvolume2\carpeta ñandú\x.exe"),
+        &FakeProbe::default(),
+    );
+    assert_ne!(d.filter_id, Some(600));
+    let text = flat_text(&d);
+    assert!(!text.contains("aún no evalúa"), "{text}");
+    assert!(
+        text.contains("según cómo compare Windows las letras no ASCII de su ruta"),
+        "{text}"
+    );
+    check_text_width(&d);
+}
+
+#[test]
+fn regresion_los_ejemplos_de_otros_programas_salen_con_sus_letras() {
+    // El paso 9 pasaba las rutas a minúsculas Unicode: el signo Kelvin salía como `k`, y el
+    // ejemplo nombraba a otro programa.
+    let mut allow = filter(
+        701,
+        "Allow",
+        ActionType::Permit,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    allow.weight = RequestedWeight::Range(9);
+    allow.effective_weight = 9 << 60;
+    allow.conditions = vec![app_id(KELVIN)];
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "ViejoWall", None)],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "ViejoWall sublayer",
+            0x1000,
+            Some(OTHER_PROVIDER),
+        )],
+        vec![
+            filter(
+                700,
+                "catch-all",
+                ActionType::Block,
+                OTHER_SUBLAYER,
+                Some(OTHER_PROVIDER),
+            ),
+            allow,
+        ],
+    );
+    let d = explain_event(&snap, &drop_event(700), &FakeProbe::default());
+    let others = d.others.as_ref().expect("paso 9");
+    assert_eq!(others.examples, ["\u{212a}eepass.exe"]);
+}

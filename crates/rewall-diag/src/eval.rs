@@ -1,6 +1,7 @@
 //! Evaluador de condiciones con lógica de tres valores (`PLANS.md`, "Simulador de arbitraje").
 //!
-//! - Campos de la fase 1: `ALE_APP_ID` (sin distinguir mayúsculas), protocolo, direcciones y
+//! - Campos de la fase 1: `ALE_APP_ID` (sin distinguir mayúsculas ASCII; las demás letras, como
+//!   dice [`crate::appid`]), protocolo, direcciones y
 //!   puertos local y remoto, `ALE_PACKAGE_ID`, las flags de loopback (`FWPM_CONDITION_FLAGS`) y
 //!   la dirección del tráfico. Cualquier otro campo (`ALE_USER_ID` con descriptor de seguridad,
 //!   interfaz, perfil…) da [`Truth::Depends`].
@@ -17,6 +18,7 @@ use std::net::IpAddr;
 
 use rewall_model::{Condition, ConditionValue, Direction, Key, MatchType, wellknown as wk};
 
+use crate::appid::app_id_matches;
 use crate::query::{Query, Truth};
 
 /// `FWP_CONDITION_FLAG_*` de loopback (`fwptypes.h`, SDK 10.0.26100).
@@ -295,22 +297,21 @@ fn value_text(value: &ConditionValue) -> Option<String> {
     }
 }
 
-/// Rutas NT y SID se comparan sin distinguir mayúsculas: WFP guarda las rutas en minúsculas,
-/// pero la consulta puede llegar escrita de otra forma.
+/// Rutas NT y SID se comparan sin distinguir las mayúsculas ASCII: WFP guarda las rutas así,
+/// pero la consulta puede llegar escrita de otra forma. Las letras que no son ASCII, como dice
+/// [`app_id_matches`]: el kernel escribe algunas en minúsculas y los filtros no, y si WFP las casa
+/// está sin comprobar (auditoría de la fase 1, X-e45e7450ad).
 fn compare_text(q: &str, match_type: &MatchType, value: &ConditionValue) -> Truth {
     let Some(v) = value_text(value) else {
         return Truth::Depends;
     };
-    let q = q.to_lowercase();
-    let v = v.to_lowercase();
-    let result = match match_type {
-        MatchType::Equal | MatchType::EqualCaseInsensitive => Some(q == v),
-        MatchType::NotEqual => Some(q != v),
-        MatchType::Prefix => Some(q.starts_with(&v)),
-        MatchType::NotPrefix => Some(!q.starts_with(&v)),
-        _ => None,
-    };
-    result.map_or(Truth::Depends, Truth::from_bool)
+    match match_type {
+        MatchType::Equal | MatchType::EqualCaseInsensitive => app_id_matches(q, &v, false),
+        MatchType::NotEqual => app_id_matches(q, &v, false).negate(),
+        MatchType::Prefix => app_id_matches(q, &v, true),
+        MatchType::NotPrefix => app_id_matches(q, &v, true).negate(),
+        _ => Truth::Depends,
+    }
 }
 
 /// `FWPM_CONDITION_FLAGS`: la consulta solo sabe las flags de loopback. Con `loopback` en
@@ -593,6 +594,60 @@ mod tests {
             &q,
         );
         assert_eq!(text, Y);
+    }
+
+    #[test]
+    fn regresion_app_id_con_letras_que_no_son_ascii() {
+        // Auditoría de la fase 1, X-e45e7450ad, con lo comprobado en Windows 11 (test de
+        // administrador `el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla`):
+        // `FwpmGetAppIdFromFileName0` deja la `Ñ` y el kernel la escribe `ñ`; el signo Kelvin
+        // (U+212A) se queda en los dos, aunque su minúscula Unicode sea `k`. Si WFP compara el
+        // filtro con el appId byte a byte está sin comprobar: lo que dependa de eso, depende.
+        let app = |q: &str, m, path: &str| {
+            let q = Query {
+                app_id: Some(q.into()),
+                ..query()
+            };
+            eval(wk::FWPM_CONDITION_ALE_APP_ID, m, V::Blob(utf16z(path)), &q)
+        };
+        let fwpm = r"\device\harddiskvolume2\carpeta Ñandú\x.exe";
+        let kernel = r"\device\harddiskvolume2\carpeta ñandú\x.exe";
+        let other = r"\device\harddiskvolume2\carpeta ñandú\y.exe";
+        // Iguales, sin letras que Windows pueda escribir de otra forma: sí.
+        assert_eq!(app(kernel, M::Equal, kernel), Y);
+        assert_eq!(app(kernel, M::NotEqual, kernel), N);
+        // La `Ñ` del filtro frente a la `ñ` del kernel, o una consulta con la `Ñ` (la de
+        // `dos_to_nt_path`, que el kernel escribiría `ñ`): depende.
+        assert_eq!(app(kernel, M::Equal, fwpm), D);
+        assert_eq!(app(fwpm, M::Equal, fwpm), D);
+        assert_eq!(app(fwpm, M::Equal, kernel), D);
+        assert_eq!(app(kernel, M::NotEqual, fwpm), D);
+        assert_eq!(
+            app(kernel, M::Prefix, r"\device\harddiskvolume2\carpeta Ñandú\"),
+            D
+        );
+        assert_eq!(
+            app(kernel, M::Prefix, r"\device\harddiskvolume2\carpeta ñandú\"),
+            Y
+        );
+        // Otro programa no casa ni plegando la `Ñ`.
+        assert_eq!(app(other, M::Equal, fwpm), N);
+        assert_eq!(app(other, M::NotEqual, fwpm), Y);
+        // El signo Kelvin no es la `k`: para Windows y para NTFS es otra ruta.
+        let keepass = r"\device\harddiskvolume2\program files\keepass\keepass.exe";
+        let kelvin = "\\device\\harddiskvolume2\\program files\\\u{212a}eepass\\keepass.exe";
+        assert_eq!(app(kelvin, M::Equal, keepass), N);
+        assert_eq!(app(keepass, M::Equal, kelvin), N);
+        assert_eq!(app(kelvin, M::NotEqual, keepass), Y);
+        assert_eq!(
+            app(
+                kelvin,
+                M::Prefix,
+                r"\device\harddiskvolume2\program files\keepass\"
+            ),
+            N
+        );
+        assert_eq!(app(kelvin, M::Equal, kelvin), Y);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use rewall_model::{
 use rewall_sys::wfp::test_support::{TEST_BLOCK_ADDR, TEST_BLOCK_PORT, TestBlockSession};
 use rewall_sys::wfp::{self, Engine};
 
-use crate::require_admin;
+use crate::{TempDir, require_admin};
 
 /// `WSAEACCES`: lo que devuelve `connect` cuando un filtro de WFP bloquea la conexión.
 const WSAEACCES: i32 = 10013;
@@ -295,4 +295,93 @@ fn un_descarte_provocado_llega_por_la_suscripcion() {
         "queda algún filtro de los tests"
     );
     drop(subscription);
+}
+
+/// Letras que no son ASCII para el nombre de la carpeta: mayúsculas de varios alfabetos y las
+/// que tienen trampa (el signo Kelvin y el de grados Ångström, cuya minúscula Unicode es `k` y
+/// `å`; el Ohm; la `İ` turca, que da dos letras; una de título, una romana, una con círculo, una
+/// de ancho completo y una fuera del plano básico, que en UTF-16 son dos unidades).
+const LETTERS: &str = "\u{d1}\u{3a9}\u{416}\u{531}\u{1c90}\u{212a}\u{212b}\u{2126}\u{130}\u{1e9e}\u{1c5}\u{2167}\u{24b6}\u{ff21}\u{10400}";
+
+/// Qué hace el kernel con las mayúsculas de la ruta en el `appId` (auditoría de la fase 1,
+/// X-e45e7450ad). Una copia de `curl.exe` en una carpeta con [`LETTERS`], bloqueada por el
+/// filtro de prueba:
+/// - `LiveProbe::dos_to_nt_path` (como `FwpmGetAppIdFromFileName0`, `SKILLS.md`) solo pasa a
+///   minúsculas las letras ASCII.
+/// - El kernel pasa también otras a minúsculas, con su propia tabla: `Ñ` → `ñ`, pero el signo
+///   Kelvin se queda (comprobado el 2026-12-22 en Windows 11).
+/// - Cada letra del kernel es la de `dos_to_nt_path` o su [`rewall_diag::windows_fold`]: es lo
+///   que hace falta para que el simulador diga "no" solo cuando WFP no puede casar las rutas.
+#[test]
+fn el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla() {
+    require_admin();
+    let dir = TempDir::new("app-id-letras");
+    let folder = dir.path().join(format!("Carpeta {LETTERS}"));
+    std::fs::create_dir(&folder).expect("se crea la carpeta con letras no ASCII");
+    let system = std::env::var_os("SystemRoot").expect("existe %SystemRoot%");
+    let curl = std::path::Path::new(&system).join(r"System32\curl.exe");
+    let copy = folder.join("Curl.EXE");
+    std::fs::copy(&curl, &copy).expect("se copia curl.exe");
+    let dos_nt = rewall_sys::LiveProbe
+        .dos_to_nt_path(&copy)
+        .expect("la copia tiene ruta NT");
+
+    let subscription = wfp::subscribe().expect("como administrador se suscribe");
+    let session = TestBlockSession::open().expect("se crea la sesión dinámica de prueba");
+    let filter_id = session.filter_id();
+    while subscription.try_recv().is_ok() {}
+
+    let url = format!("http://{TEST_BLOCK_ADDR}:{TEST_BLOCK_PORT}/");
+    let status = std::process::Command::new(&copy)
+        .args(["--silent", "--connect-timeout", "5", &url])
+        .status()
+        .expect("se ejecuta la copia de curl.exe");
+    assert!(
+        !status.success(),
+        "el filtro de prueba no bloqueó a curl: {status}"
+    );
+    let event = wait_for_drop(&subscription, filter_id).unwrap_or_else(|| {
+        panic!("no llegó el descarte del filtro {filter_id} en {EVENT_TIMEOUT:?}")
+    });
+    drop(session);
+    drop(subscription);
+
+    let kernel = event
+        .app_id
+        .as_deref()
+        .expect("el descarte trae su programa")
+        .trim_end_matches('\0');
+    let changed: Vec<String> = dos_nt
+        .chars()
+        .zip(kernel.chars())
+        .filter(|(d, k)| d != k)
+        .map(|(d, k)| format!("U+{:04X}->U+{:04X}", u32::from(d), u32::from(k)))
+        .collect();
+    println!("appId del kernel: {kernel:?}; dos_to_nt_path: {dos_nt:?}; cambia: {changed:?}");
+
+    // dos_to_nt_path: las ASCII en minúsculas y las demás, tal cual.
+    assert!(
+        dos_nt.ends_with(&format!("\\carpeta {LETTERS}\\curl.exe")),
+        "{dos_nt:?}"
+    );
+    // El kernel: la misma ruta, letra a letra, con cada una tal cual o en su windows_fold.
+    assert_eq!(kernel.chars().count(), dos_nt.chars().count(), "{kernel:?}");
+    for (d, k) in dos_nt.chars().zip(kernel.chars()) {
+        assert!(
+            k == d || k == rewall_diag::windows_fold(d),
+            "el kernel escribe U+{:04X} como U+{:04X}, que no es ni ella ni su windows_fold",
+            u32::from(d),
+            u32::from(k)
+        );
+    }
+    assert_eq!(
+        rewall_diag::app_id_key(kernel),
+        rewall_diag::app_id_key(&dos_nt)
+    );
+    // Lo que se comprobó: la Ñ pasa a ñ y el signo Kelvin se queda.
+    assert!(
+        kernel.contains('\u{f1}') && !kernel.contains('\u{d1}'),
+        "{kernel:?}"
+    );
+    assert!(kernel.contains('\u{212a}'), "{kernel:?}");
 }
