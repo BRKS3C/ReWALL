@@ -663,3 +663,66 @@ fn la_clase_se_serializa_legible() {
         "{\"noise\":\"port_scan\"}"
     );
 }
+
+/// Los bytes de los textos que guarda la tabla, contados aquí sin mirar cómo los cuenta ella:
+/// las claves del índice y de cada grupo, y el último evento de cada uno.
+fn retained(groups: &DropGroups) -> usize {
+    let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
+    let index: usize = groups.index.keys().map(|k| text(&k.app_id)).sum();
+    let stored: usize = groups
+        .groups()
+        .iter()
+        .map(|g| {
+            text(&g.key.app_id)
+                + text(&g.latest.app_id)
+                + text(&g.latest.user_sid)
+                + text(&g.latest.package_sid)
+        })
+        .sum();
+    index + stored
+}
+
+/// Auditoría de la fase 1, F-a1a1176ba8 (W5): un programa en una ruta muy larga que descarta
+/// hacia miles de destinos no llena la memoria. La tabla tiene tope en bytes; los grupos que
+/// salen se cuentan en `dropped`, y lo último que pasó siempre se ve. Se mide en bytes
+/// retenidos, cada pocos eventos para cortar pronto si no hay tope.
+#[test]
+fn la_tabla_de_grupos_tiene_tope_en_bytes() {
+    let snapshot = snapshot();
+    let app = format!(
+        r"\device\harddiskvolume3\{}\largo.exe",
+        "x".repeat(16 * 1024)
+    );
+    let mut groups = DropGroups::new();
+    let total = u16::try_from(DropGroups::MAX_GROUPS).expect("cabe en un puerto");
+    for port in 0..total {
+        let mut event = outbound(CONNECT_V4, Some(&app), TCP, "192.0.2.1", port);
+        event.time = UtcTime::from_unix_seconds(1_797_613_014 + i64::from(port));
+        assert!(matches!(groups.add(event, &snapshot), Grouped::New(_)));
+        if port % 16 == 0 {
+            let bytes = retained(&groups);
+            assert!(
+                bytes <= DropGroups::MAX_BYTES,
+                "{bytes} bytes tras {port} destinos"
+            );
+        }
+    }
+    assert!(retained(&groups) <= DropGroups::MAX_BYTES);
+    assert!(groups.groups().len() < DropGroups::MAX_GROUPS);
+    // Lo que salió se cuenta, uno por grupo.
+    let kept = u64::try_from(groups.groups().len()).expect("cabe");
+    assert_eq!(groups.dropped() + kept, u64::from(total));
+    // Lo último sigue en la tabla.
+    let last = groups.groups().last().expect("hay grupos");
+    assert_eq!(last.key.destination.port, Some(total - 1));
+    // Con rutas normales, la tabla se llena de grupos como siempre.
+    let mut normal = DropGroups::new();
+    for port in 0..total {
+        normal.add(
+            outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", port),
+            &snapshot,
+        );
+    }
+    assert_eq!(normal.groups().len(), DropGroups::MAX_GROUPS);
+    assert_eq!(normal.dropped(), 0);
+}
