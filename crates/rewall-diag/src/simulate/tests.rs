@@ -8,7 +8,9 @@ use rewall_model::{
     MatchType, RequestedWeight, SnapshotParts, SubLayer, WfpSnapshot, wellknown as wk,
 };
 
-use super::simulate_layer;
+use rewall_model::work;
+
+use super::{Decision, Reach, State, apply, combine, simulate_layer, transitions};
 use crate::diagnosis::{ExceptionReason, LayerSimulation, SubLayerDecision, Verdict};
 use crate::query::Query;
 
@@ -589,4 +591,179 @@ fn miles_de_filtros_dudosos_no_disparan_el_tiempo() {
     assert_eq!(sim.exceptions.len(), 1);
     assert_eq!(sim.exceptions[0].count, 20_000);
     assert_eq!(sim.exceptions[0].examples.len(), 3);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Coste (auditoría de la fase 1, F-32c312c333): una foto con miles de subcapas o de dudosos no
+// dispara el trabajo del simulador (W5). Se mide en estados y en pasos, no en tiempo.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn los_estados_posibles_de_la_capa_no_crecen_con_las_subcapas() {
+    // Cada subcapa con un callout terminante sumaba estados (2k+2 tras k subcapas). Para el
+    // veredicto y para quién lo decide solo cuentan la acción y su derecho: nunca hay más de 5
+    // (ninguna coincidencia y las cuatro combinaciones de permitir o bloquear, blando o duro).
+    let mut states = vec![None];
+    for by in 0..1_000 {
+        states = apply(&states, &Decision::Driver { by });
+        assert!(
+            states.len() <= 5,
+            "tras {} subcapas hay {} estados",
+            by + 1,
+            states.len()
+        );
+    }
+}
+
+#[test]
+fn miles_de_subcapas_con_callouts_no_disparan_el_trabajo() {
+    // Cada subcapa tiene un callout terminante que decide y otro, del mismo peso, que puede
+    // seguir: un dudoso que se prueba como excepción. Antes, cada prueba volvía a combinar todas
+    // las subcapas con unos estados que crecían con ellas (millones de pasos con 2000).
+    const SUBLAYERS: u16 = 2_000;
+    let mut sublayers = Vec::new();
+    let mut filters = Vec::new();
+    for i in 0..SUBLAYERS {
+        let key = Guid::from_u128(0x5c00_0000_0000_4000_8000_0000_0000_0000 | u128::from(i));
+        sublayers.push(sublayer(key, SUBLAYERS - i));
+        let id = 2 * u64::from(i);
+        filters.push(filter(id + 1, ActionType::CalloutTerminating, 0, key, 10));
+        filters.push(filter(id + 2, ActionType::CalloutUnknown, 0, key, 10));
+    }
+    let snap = snapshot(sublayers, filters);
+    // Unos pocos pasos por filtro, con margen.
+    let budget = 40 * u64::from(SUBLAYERS);
+    let (sim, used) = work::with_budget(budget, || simulate(&snap, &java()));
+    assert!(used <= budget, "{used} pasos");
+    assert_eq!(sim.sublayers.len(), usize::from(SUBLAYERS));
+    // El primer driver deja la capa sin decidir, y ninguna excepción lo cambia.
+    assert_eq!(sim.verdict, Verdict::Depends);
+    assert_eq!(decided_by(&sim), Some(1));
+    assert!(sim.exceptions.is_empty());
+}
+
+/// El veredicto de unos estados, como lo calculaba el simulador antes del arreglo.
+fn reference_verdict(states: &[Option<State>]) -> Verdict {
+    let permits = states.iter().filter(|s| s.is_none_or(|s| s.permit)).count();
+    match permits {
+        0 => Verdict::Blocked,
+        n if n == states.len() => Verdict::Permitted,
+        _ => Verdict::Depends,
+    }
+}
+
+/// El combinador de antes del arreglo, que guardaba cada estado con quien lo puso: el modelo
+/// de referencia para comprobar que guardar uno por acción y derecho no cambia lo que decide
+/// el simulador ni qué filtro lo decide.
+fn reference_combine(decisions: &[&Decision]) -> (Verdict, Option<usize>) {
+    let mut states: Vec<Option<State>> = vec![None];
+    let mut pending = None;
+    for decision in decisions {
+        let before = reference_verdict(&states);
+        let mut next: Vec<Option<State>> = Vec::new();
+        for &state in &states {
+            for n in transitions(state, decision) {
+                if !next.contains(&n) {
+                    next.push(n);
+                }
+            }
+        }
+        states = next;
+        let after = reference_verdict(&states);
+        if after == Verdict::Depends {
+            if before != Verdict::Depends {
+                pending = decision.by();
+            }
+        } else {
+            pending = None;
+        }
+    }
+    let verdict = reference_verdict(&states);
+    let decided_by = match verdict {
+        Verdict::Depends => pending,
+        _ => states.first().copied().flatten().map(|s| s.by),
+    };
+    (verdict, decided_by)
+}
+
+/// Todas las salidas posibles de una subcapa, con `by` distintos para ver quién decide.
+fn every_decision(by: usize) -> Vec<Decision> {
+    let filter = |permit, hard| Decision::Filter { permit, hard, by };
+    vec![
+        Decision::NoMatch,
+        filter(true, false),
+        filter(true, true),
+        filter(false, true),
+        Decision::Driver { by },
+        Decision::Tie(vec![(true, false, by), (false, true, by + 100)]),
+        Decision::Tie(vec![(true, true, by), (false, true, by + 100)]),
+        Decision::Tie(vec![(true, false, by), (true, true, by + 100)]),
+        Decision::Tie(vec![
+            (true, false, by),
+            (true, true, by + 100),
+            (false, true, by + 200),
+        ]),
+    ]
+}
+
+#[test]
+fn el_arreglo_no_cambia_lo_que_decide_el_simulador_ni_quien_lo_decide() {
+    // Todas las secuencias de hasta 4 subcapas, y en cada una todas las excepciones posibles
+    // (cualquier subcapa forzada a permitir, bloquear o dejarlo al driver).
+    let forced = [
+        Decision::Filter {
+            permit: true,
+            hard: false,
+            by: 999,
+        },
+        Decision::Filter {
+            permit: true,
+            hard: true,
+            by: 999,
+        },
+        Decision::Filter {
+            permit: false,
+            hard: true,
+            by: 999,
+        },
+        Decision::Driver { by: 999 },
+    ];
+    let mut sequences: Vec<Vec<Decision>> = vec![Vec::new()];
+    let mut checked = 0usize;
+    for len in 0..=4 {
+        for seq in &sequences {
+            let list: Vec<&Decision> = seq.iter().collect();
+            assert_eq!(
+                combine(list.iter().copied()),
+                reference_combine(&list),
+                "{seq:?}"
+            );
+            let reach = Reach::new(&list);
+            for g in 0..list.len() {
+                for f in &forced {
+                    let mut changed = list.clone();
+                    changed[g] = f;
+                    assert_eq!(
+                        reach.verdict_with(g, f),
+                        reference_combine(&changed).0,
+                        "{seq:?}, la subcapa {g} forzada a {f:?}"
+                    );
+                }
+            }
+            checked += 1;
+        }
+        if len < 4 {
+            sequences = sequences
+                .iter()
+                .flat_map(|seq| {
+                    every_decision(seq.len()).into_iter().map(move |d| {
+                        let mut next = seq.clone();
+                        next.push(d);
+                        next
+                    })
+                })
+                .collect();
+        }
+    }
+    assert!(checked > 6_000, "{checked}");
 }

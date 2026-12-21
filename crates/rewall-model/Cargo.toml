@@ -7,6 +7,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Contador de trabajo para los tests (`work`): lo activan las dev-dependencies de los crates
+# que miden el coste en pasos. El programa nunca lo lleva.
+work-counter = []
+
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true

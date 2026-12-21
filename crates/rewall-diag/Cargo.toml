@@ -13,5 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# Los tests de coste miden el trabajo en pasos (`rewall_model::work`), no en tiempo.
+rewall-model = { workspace = true, features = ["work-counter"] }
 # Solo para el ejemplo `explain_time`, que lee una copia de `netsh wfp show state`.
 rewall-netsh.workspace = true

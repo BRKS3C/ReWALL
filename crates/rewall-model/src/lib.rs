@@ -12,6 +12,7 @@
 //! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]), incluida la identidad de un
 //!   programa ([`ProgramIdentity`]: versión y firma).
 //! - La identidad fija de ReWALL en WFP: proveedor, subcapa y su peso ([`identity`]).
+//! - Un contador de trabajo para los tests que vigilan el coste ([`work`]).
 //!
 //! Todo lo que llega de fuera se guarda aunque no se conozca (variantes `Unknown`): leer un
 //! estado de WFP nunca falla por un valor nuevo.
@@ -30,6 +31,7 @@ mod object;
 pub mod probe;
 mod snapshot;
 pub mod wellknown;
+pub mod work;
 
 pub use action::{ActionStrength, ActionType, FilterAction};
 pub use condition::{Condition, ConditionValue, MatchType};
