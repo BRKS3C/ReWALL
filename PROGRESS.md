@@ -11,8 +11,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `tests/reports/2026-12-20-feat-fase1-aceptacion.md`: 374 tests y 14 de administrador en
   verde, sin restos; cada orden en vivo, menos de 120 ms) y el arreglo del proveedor de
   Windows de *edge traversal* (cambia de GUID en cada arranque y salía como de otro programa).
-  Falta la auditoría completa (el usuario la dejó para la siguiente sesión, por tokens), que
-  hace también la revisión de seguridad de la rama; después, fusionar y cerrar la fase 1.
+  La auditoría completa (que hace también la revisión de seguridad de la rama) quedó **a
+  medias** el 2026-12-21 por el límite de uso: 15 unidades revisadas, segunda pasada 4 de 5,
+  0 avisos de dependencias y 21 hallazgos sin comprobar (ninguno alto ni crítico). El estado
+  y las órdenes para seguir están en `prompts/14b-auditoria-cierre-fase1.md`; los arreglos
+  irán en prompts `14c*` y la fusión y el cierre de la fase 1, en el 14d.
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
   `why --watch`, `status` y `--state`).
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
