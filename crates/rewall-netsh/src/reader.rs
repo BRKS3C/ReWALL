@@ -29,18 +29,25 @@ use crate::node::{
     Ctx, child, data_text, elements, invalid, items, line, optional_text, parse_uint,
     parse_uint_as, required, required_text, text,
 };
+use crate::scan::{self, MAX_NODES};
 use crate::value::read_value;
 
 /// Nombre de la raíz de `netsh wfp show state`.
 const ROOT: &str = "wfpstate";
 
 pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
+    // Antes de construir el árbol: lo que pasa de los topes ni se empieza a leer.
+    scan::check(xml)?;
     let options = ParsingOptions {
         allow_dtd: false,
+        // `scan::check` ya lo comprueba; esto es por si su cuenta se quedara corta.
+        nodes_limit: MAX_NODES,
         ..ParsingOptions::default()
     };
-    let doc =
-        Document::parse_with_options(xml, options).map_err(|e| NetshError::Xml(xml_message(e)))?;
+    let doc = Document::parse_with_options(xml, options).map_err(|e| match e {
+        roxmltree::Error::NodesLimitReached => NetshError::TooManyNodes { max: MAX_NODES },
+        e => NetshError::Xml(xml_message(e)),
+    })?;
     let root = doc.root_element();
     let found = root.tag_name().name();
     if found != ROOT {

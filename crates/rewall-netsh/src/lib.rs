@@ -12,7 +12,8 @@
 //! - Falla, diciendo qué elemento y en qué línea, si falta algo imprescindible (la clave de
 //!   un objeto; el `filterId`, los pesos o la acción de un filtro; el `layerId` de una capa;
 //!   el peso de una subcapa) o si no es un número válido.
-//! - Rechaza las DTD y los archivos de más de [`MAX_STATE_BYTES`].
+//! - Rechaza las DTD, los archivos de más de [`MAX_STATE_BYTES`] y, antes de analizarlas, las
+//!   copias con muchos más nodos de los que escribe netsh (`scan`).
 //!
 //! Formato de netsh: `SKILLS.md`, "Leer una copia de `netsh wfp show state`".
 
@@ -21,6 +22,7 @@
 mod error;
 mod node;
 mod reader;
+mod scan;
 mod trim;
 mod value;
 
@@ -558,6 +560,24 @@ mod tests {
             );
             assert!(message.contains('…'), "{message}");
         }
+    }
+
+    /// Auditoría de la fase 1, `F-4b4e80e053` y `F-3374329d17`: una copia de menos de
+    /// [`MAX_STATE_BYTES`] hecha de elementos mínimos creaba decenas de millones de nodos
+    /// (varios GB). Con un nodo más que el tope, se rechaza.
+    #[test]
+    fn too_many_nodes_are_rejected() {
+        // El documento, más dos nodos (un elemento y un texto) por cada `<a/>x`.
+        let pairs = usize::try_from(scan::MAX_NODES / 2).unwrap();
+        let mut xml = String::with_capacity(pairs * 5 + 32);
+        xml.push_str("<wfpstate>");
+        xml.push_str(&"<a/>x".repeat(pairs));
+        xml.push_str("</wfpstate>");
+        assert!(xml.len() < 64 * 1024 * 1024, "{} bytes", xml.len());
+        assert!(matches!(
+            error(&xml),
+            NetshError::TooManyNodes { max } if max == scan::MAX_NODES
+        ));
     }
 
     #[test]

@@ -20,6 +20,14 @@ pub enum NetshError {
     TooLarge { size: u64, max: u64 },
 
     /// `netsh wfp` escribe UTF-8 (con o sin BOM); cualquier otra cosa se rechaza.
+    /// Más nodos (elementos, textos…) que [`crate::scan::MAX_NODES`]: una copia real de
+    /// [`crate::MAX_STATE_BYTES`] tiene menos, y construir el árbol gastaría memoria sin límite.
+    #[error(
+        "el XML tiene más de {max} nodos (elementos y textos), muchos más de los que escribe \
+         netsh wfp: no se lee"
+    )]
+    TooManyNodes { max: u32 },
+
     #[error("el XML no es UTF-8 válido (byte {offset}); netsh wfp escribe UTF-8")]
     NotUtf8 { offset: usize },
 
