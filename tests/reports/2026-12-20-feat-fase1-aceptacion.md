@@ -141,13 +141,31 @@ usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación ex
 | 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglar: 14c3 (con el 15) |
 | 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglar: 14c3 |
 | 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglar: 14c3 (con el 17) |
-| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglar: 14c1 |
-| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglar: 14c1 |
-| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglar: 14c1 |
-| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglar: 14c1 |
+| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`d7ae2f8`) |
+| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`ad27778`) |
+| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`d81057a`) |
+| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`b3e3934`) |
 | 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglar: 14c2 |
 | 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglar: 14c2 |
 | 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglar: 14c2 |
+
+**Arreglos del prompt 14c1** (2026-12-22): cada test se escribió antes del arreglo y falló con
+el código de entonces; miden estados, pasos o bytes, no tiempo (los pasos, con el contador
+`rewall_model::work`, que solo existe en los tests). Ningún test, fixture ni golden existente
+se tocó, y `scripts/check.ps1` pasa.
+
+- `F-32c312c333`: `los_estados_posibles_de_la_capa_no_crecen_con_las_subcapas` fallaba con
+  «tras 2 subcapas hay 6 estados» y `miles_de_subcapas_con_callouts_no_disparan_el_trabajo`
+  pasaba del tope de pasos. Un test exhaustivo (7381 secuencias de subcapas y todas sus
+  excepciones) comprueba contra el combinador de antes que no cambia el veredicto ni quién lo
+  decide; `diag_amwall` y los golden siguen igual.
+- `F-9fc9003852`: `status_no_recorre_toda_la_foto_por_cada_proveedor` pasaba del tope de pasos
+  (sin tope daba el mismo informe que ahora).
+- `F-e51df0231a`: `la_memoria_que_guarda_tiene_tope_en_bytes` medía 19 MB a las 128 rutas;
+  ahora no pasa de `MAX_CACHED_BYTES` (16 MiB). Lo que no cabe se cuenta y se dice en
+  `rewall status` y en el resumen de `why --watch`.
+- `F-a1a1176ba8`: `la_tabla_de_grupos_tiene_tope_en_bytes` medía 17 MB a los 352 destinos;
+  ahora no pasa de `DropGroups::MAX_BYTES` (16 MiB) y lo que sale se cuenta en `dropped`.
 
 **Refutados o sin efecto de seguridad** (una línea y su motivo; el detalle, en `FINAL-REPORT.md`):
 
@@ -172,6 +190,6 @@ resolvió con la comprobación de dependencias (0 avisos).
 
 ## Veredicto
 
-**No se fusiona**: hay 25 hallazgos de la auditoría sin arreglar y ninguno aceptado por el
-usuario. Se arreglan en esta rama con los prompts 14c1 a 14c5; el 14d comprueba que no queda
-ninguno, repasa la rama con un *diff review* y la fusiona.
+**No se fusiona**: quedan 21 hallazgos de la auditoría sin arreglar (de 25; el 14c1 arregló 4)
+y ninguno aceptado por el usuario. Se arreglan en esta rama con los prompts 14c2 a 14c5; el 14d
+comprueba que no queda ninguno, repasa la rama con un *diff review* y la fusiona.
