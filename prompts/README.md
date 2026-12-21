@@ -17,7 +17,8 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 14b | [Auditoría completa y cierre de la fase 1](14b-auditoria-cierre-fase1.md) | pendiente |
+| 14b | [Terminar la auditoría completa de la fase 1](14b-auditoria-cierre-fase1.md) | pendiente (a medias) |
+| 14d | [Fusionar la aceptación y cerrar la fase 1](14d-cierre-fase1.md) | pendiente |
 
 `especificacion.md` **no es un prompt**: es la especificación de partida que leen los
 prompts, cada uno solo en las secciones que necesita.
