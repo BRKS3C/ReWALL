@@ -55,6 +55,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rewall-ipc"
+version = "0.1.0"
+dependencies = [
+ "rewall-diag",
+ "rewall-model",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rewall-model"
 version = "0.1.0"
 dependencies = [
@@ -86,6 +96,7 @@ version = "0.1.0"
 dependencies = [
  "rewall-cli",
  "rewall-diag",
+ "rewall-ipc",
  "rewall-model",
  "rewall-netsh",
  "rewall-sys",

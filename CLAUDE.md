@@ -323,6 +323,7 @@ ReWALL/
 │   ├── rewall-model/      Tipos puros de WFP y el trait SystemProbe
 │   ├── rewall-netsh/      Lector del XML de netsh wfp show state
 │   ├── rewall-diag/       Motor de diagnóstico y simulador de arbitraje
+│   ├── rewall-ipc/        Protocolo del named pipe: mensajes, topes y versión
 │   ├── rewall-sys/        El único crate con unsafe: API de Windows
 │   └── rewall-cli/        Binario rewall
 ├── assets/logo/           Logo e iconos (SVG y .ico); los .ico los genera scripts/logo
@@ -339,8 +340,8 @@ ReWALL/
 
 Las comprobaciones de la regla de oro se pasan juntas con
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1` (para en el primer
-fallo y devuelve su código de salida). Los crates de las fases 2 y siguientes (`rewall-ipc`,
-`rewall-service`, `rewall-ui`) se añaden a `crates/` cuando toquen.
+fallo y devuelve su código de salida). Los crates que faltan de la fase 2 (`rewall-service`,
+`rewall-ui`) se añaden a `crates/` cuando toquen.
 
 ## Entorno
 

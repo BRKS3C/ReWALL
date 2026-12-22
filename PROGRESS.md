@@ -53,15 +53,39 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Para que lo mire el usuario** (prompts 18 a 20):
-  - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`;
+- **Protocolo del pipe** (`rewall-ipc`, prompt 21): fusionado; aún no lo usa nadie. El pipe es del
+  prompt 22.
+- **Para que lo mire el usuario** (prompts 18 a 21):
+  - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`, y la superficie nueva S6
+    (I44–I49, el protocolo del pipe) y `rewall-ipc` en G1;
   - el test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»»
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/21-ipc-protocolo.md`.
+- **Siguiente paso**: `prompts/22-pipe-sys.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 21: `rewall-ipc`, el protocolo del named pipe
+
+- **Fusionado en `main`**: crate puro con la trama, el saludo con la versión, los mensajes y sus topes
+  (`PLANS.md`, "Named pipe (fase 2)"; receta en `SKILLS.md`, "Protocolo del named pipe").
+- **Para el prompt 22**: lo que da la verificación del cliente implementa `rewall_ipc::VerifiedClient`, y es
+  lo único que lo implementa fuera de los tests. `read_request` no tiene plazos: un cliente que manda un
+  byte cada rato lo corta el pipe, con un tiempo límite para el mensaje entero, no para cada lectura.
+- **Para los prompts 26 a 28**:
+  - `HistoryPage::fill` llena la página con lo que cabe; las entradas le llegan ya filtradas por usuario
+    (D19) y del `id` más alto al más bajo. El `id` no cambia aunque el bloqueo se repita.
+  - Explicar la ruta de un cliente con `LiveProbe` la abriría: hace falta un `SystemProbe` que no toque el
+    disco.
+  - Un aviso `Notice::Many` que no cabe se manda más corto, sumando a `more` los que se quitan.
+  - `StatusReport` no tiene dónde decir que no hay historial en disco (prompt 26): se añade entonces.
+- **Fallo de antes, arreglado**: una condición con NaN o infinito se escribía como `null` y su diagnóstico
+  no se podía volver a leer.
+- **Tests**: 556 en verde (47 nuevos). *Diff review* sin hallazgos y 0 avisos en las dependencias. Informe:
+  `tests/reports/2026-12-22-feat-ipc.md`.
+- Prompt 21 borrado (también del historial).
+- **Siguiente**: `prompts/22-pipe-sys.md`.
 
 ### 2026-12-22 — Prompt 20: regla que no casa por las letras y bloques repetidos
 

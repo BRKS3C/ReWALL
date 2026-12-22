@@ -354,11 +354,39 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `tests/admin/certificados-de-prueba.ps1` `Assert-TestDir`, `Assert-TestFile`, acción `Crear`.
 - sinks: `powershell.exe -File` elevado, `icacls` y la escritura en `C:\ProgramData`.
 
+### S6 Protocolo del named pipe (prompt 21) (assumed)
+- paths: `crates/rewall-ipc/src/**`
+- reached by: P1, P2, P4 (cualquier proceso de la sesión manda peticiones al servicio); P3 y P1, a
+  través de los nombres y las rutas que van en las respuestas
+- input: los bytes que llegan por el pipe: el saludo, las peticiones (una ruta de programa, un
+  destino, el `id` de un bloqueo) y, en el cliente, las respuestas y los avisos.
+- invariants:
+  - I44 La longitud anunciada se compara con el tope de ese mensaje (`MAX_HELLO_BYTES`,
+    `MAX_REQUEST_BYTES`, `MAX_RESPONSE_BYTES`) antes de leer el cuerpo, y la memoria crece con lo que
+    llega (assumed). Enforced: `crates/rewall-ipc/src/frame.rs` `read_frame`.
+  - I45 Los textos, las listas y los niveles del JSON tienen tope, y se comprueban antes de crear
+    ningún dato y antes de mandar un mensaje (assumed). Enforced: `crates/rewall-ipc/src/json.rs`
+    `check_limits`, `decode`, `encode`.
+  - I46 De un cambio que llega por el pipe no se puede ver qué pide sin un `VerifiedClient`, que solo
+    implementará la verificación del proceso cliente de `rewall-sys` (R30, W1) (assumed). Enforced:
+    `crates/rewall-ipc/src/change.rs` `UnverifiedChange::authorize`.
+  - I47 La ruta que manda un cliente es solo texto: el servicio la compara y nunca la abre, tampoco a
+    través de un `SystemProbe` (W3). Hoy es una regla escrita en el tipo; la cumplirá el servicio
+    (prompt 28) (assumed). Enforced: `crates/rewall-ipc/src/program.rs` `ProgramPath` (sin
+    `AsRef<Path>`).
+  - I48 Una entrada del historial demasiado grande no esconde a las demás: pasan a otra página, y la que
+    no cabe ni sola se cuenta (assumed). Enforced: `crates/rewall-ipc/src/response.rs`
+    `HistoryPage::fill`.
+  - I49 Un error del protocolo no repite lo que ha mandado el otro lado (assumed). Enforced:
+    `crates/rewall-ipc/src/error.rs` `IpcError`, `crates/rewall-ipc/src/json.rs` `malformed`.
+- sinks: los datos que recibe el servicio y los que enseña el cliente, sin limpiar
+  (`rewall_diag::display_text`).
+
 ## Global invariants
 - G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:
   `#![forbid(unsafe_code)]` en `crates/rewall-model/src/lib.rs`, `crates/rewall-netsh/src/lib.rs`,
-  `crates/rewall-diag/src/lib.rs`, `crates/rewall-cli/src/lib.rs` y
-  `crates/rewall-cli/src/main.rs`.
+  `crates/rewall-diag/src/lib.rs`, `crates/rewall-ipc/src/lib.rs` (assumed),
+  `crates/rewall-cli/src/lib.rs` y `crates/rewall-cli/src/main.rs`.
 - G2 `SystemProbe` nunca toca la red, y "no se pudo comprobar" (`ProbeError`) no es lo mismo que
   "no existe". Enforced: `crates/rewall-model/src/probe.rs` `SystemProbe`,
   `crates/rewall-model/src/probe_error.rs` `ProbeError`;
