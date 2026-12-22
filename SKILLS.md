@@ -1102,7 +1102,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   explica (historial, avisos, pipe).
 - **Cómo**:
   - `watch(&LiveSystem::new(host), &mut listener)` no vuelve hasta que Windows pide parar. Lo que hace falta
-    saber llega a un `Listener`: `explained(&grupo, diagnóstico)`, una vez por grupo, y `health(&estado)`, solo
+    saber llega a un `Listener`: `explained(&grupo, diagnóstico)`, una vez por grupo, que devuelve con qué número
+    lo guarda; `repeated(número, hora)`, cada vez que se repite; `tick()`, a menudo; y `health(&estado)`, solo
     cuando cambia. Va en el mismo hilo y su tiempo cuenta en el tope de trabajo: que no espere.
   - Los topes y las esperas son constantes de `watch/mod.rs`, `state.rs`, `waiting.rs` y `effort.rs`.
   - Un caso nuevo, primero con el PC falso de `watch/tests.rs` (`Pc`): filtros que existen entre dos momentos,
@@ -1122,6 +1123,30 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     apagado no cambia nada. Windows borra la clave `Parameters` con el servicio.
 - **Comprobado**: 2026-12-22 (prompt 25). ⚠️ Volver a conectar cuando BFE se cae solo está probado con el PC
   falso: provocarlo de verdad dejaría el PC sin cortafuegos por un momento.
+
+### El historial del servicio (`rewall_service::history`): usarlo y probarlo
+- **Cuándo**: cambiar qué se guarda de un bloqueo, los límites o la carpeta, o consultarlo.
+- **Cómo**:
+  - `history_of("ReWALL")` lo abre, y `page(&quién, desde, límite)` da una página: `Viewer::User(sid)` ve lo suyo y
+    lo del sistema; `Viewer::Administrator`, todo. **Quién es el administrador lo decide quien llama.**
+  - Escribe solo: `tick()` a menudo y `close()` al parar. Los límites son constantes de `history/mod.rs`.
+  - Un campo nuevo en lo que se guarda, también dentro de `Diagnosis`, lleva `#[serde(default)]`. Sin él, al
+    actualizar ReWALL todo lo anterior saldría como corrupto.
+  - Los tests van con un disco y un reloj falsos (`history/tests.rs`, `Pc`): disco lleno, archivos que no se dejan
+    leer, el reloj hacia atrás. El de verdad, en `tests/admin/historial.rs`.
+  - Mirarlo a mano, como administrador: `Get-Content C:\ProgramData\ReWALL\history-*.jsonl`. **No entrar con el
+    Explorador**: al pulsar «Continuar» añade permisos a la carpeta y el servicio deja de usarla.
+- **Ojo**:
+  - Una carpeta en `%ProgramData%` se abre siempre con `rewall_sys::PrivateFolder`, que comprueba dueño, ACL y
+    enlaces y la mantiene abierta. Para borrarla, `folder_owner`: que sea de SYSTEM o de Administradores no
+    basta, porque muchos programas dejan que cualquiera modifique la suya, y también que le cambie el nombre.
+  - Abrir una carpeta solo para leer sus atributos no impide que otro la borre: hay que pedir también
+    `FILE_LIST_DIRECTORY`.
+  - Dos procesos con el mismo historial abierto se estropearían los archivos: con el servicio en marcha, solo él.
+  - Un usuario sin administrador, en un test: `Unelevated` con `powershell -Command`. `cmd /c` no entiende las
+    órdenes entre comillas que le llegan así. Y la misma lista de intentos, antes, en una carpeta suya: si allí
+    no funcionan todos, no prueban nada.
+- **Comprobado**: 2026-12-22 (prompt 26), con 8 tests de administrador en este PC.
 
 ### Tests de administrador de Rust (`tests/admin/`)
 - **Cuándo**: lo que lee o escribe la WFP real, crea enlaces simbólicos o necesita

@@ -370,7 +370,7 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     una carpeta que no es un enlace. Un programa en marcha desde la carpeta no impide quitar el servicio:
     solo queda su archivo, se dice, y repetir la orden termina.
 - **Vigila los descartes** (`rewall_service::watch`, prompt 25): los recibe, separa el ruido, los agrupa y
-  explica cada grupo una vez. Todavía no se lo cuenta a nadie: el historial es del prompt 26.
+  explica cada grupo una vez. Lo que explica, y lo que se repite después, va al historial.
   - De un filtro que no está en lo leído de WFP, pregunta por él al llegar el descarte: solo dice que ya no
     existe si WFP lo confirma, y si existe lo guarda, por si desaparece antes de explicarlo.
   - El estado entero solo se lee antes de explicar algo, si tiene más de 60 s o le falta un filtro. En reposo
@@ -382,8 +382,21 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     de cero: BFE da otros números a los filtros. **Parar BFE para también ReWALL**, que depende de él, y
     Windows no lo arranca después: hay que arrancarlo o reiniciar el PC.
   - En reposo gasta 2,9 MB y un 0,04 % de un núcleo; después de una ráfaga, 4,6 MB (R35).
-- Guarda su propio historial, limitado a 30 días o 10 MB (D21), en `%ProgramData%\ReWALL\`, con ACL solo
-  para SYSTEM y Administradores.
+- **Guarda su propio historial** (`rewall_service::history`, prompt 26), limitado a 30 días o 10 MB (D21), en
+  `%ProgramData%\ReWALL\`, con ACL solo para SYSTEM y Administradores.
+  - Una entrada por usuario, programa y causa (D27), con las veces, la primera y la última. La explicación es la
+    última. Sobrevive a reiniciar el servicio, y sigue sumando en la misma entrada.
+  - Archivos `history-<n>.jsonl`, una línea JSON por bloqueo, cada uno de un solo usuario. Se escribe cada minuto
+    y al parar: si se va la luz, se pierde como mucho el último minuto. Lo cortado o corrupto se salta y se cuenta.
+  - Si no cabe algo, se va el archivo más antiguo **del usuario que más ocupa**: otra cuenta no puede echar el
+    historial de los demás con programas inventados.
+  - Con el disco lleno sigue en memoria (2 MiB) y se escribe cuando hay sitio.
+  - **La carpeta** se crea de una vez con su dueño y su ACL. Si ya existe y no es exactamente así, o es un enlace,
+    no se usa ni se toca: el historial queda solo en memoria, y `status` lo dirá (`StatusReport::history`; se lo
+    pregunta al servicio desde el prompt 29). Cualquier usuario puede provocarlo creándola antes que ReWALL.
+  - `rewall service uninstall` la borra. Si un administrador le añadió permisos con el Explorador, borra solo los
+    archivos del historial, y la carpeta si se queda vacía: podría ser la de otro programa con el nombre cambiado.
+  - Con el historial lleno, el servicio ocupa 5,8 MB (R35).
 - Comprueba que la recogida de eventos está activa y, si no, la activa. Antes lo anota en su clave del
   registro (`Parameters\EventCollectionWasOff`), y al quitar ReWALL queda apagada. Es lo único que
   escribe en WFP en esta fase: no cambia las palabras clave (afectan a todo el sistema).
@@ -533,6 +546,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D24**: el logo es un **escudo atravesado por un pulso** que acaba en el cursor de una terminal (`assets/logo/`). Verde de marca: `#1EDC7E` en oscuro, con texto `#04140C`, y `#007A41` en claro, con texto blanco | Decisión del usuario, que mandó su lámina; sustituye a la sirena que había elegido Claude por encargo suyo. En la bandeja, el estado lo dicen un disco («!» o «×») y el escudo, que con el servicio parado sale hueco y con el pulso plano: cambia la silueta, no solo el color |
 | 2026-12-22 | **D25**: la ventana lleva un **tema propio** (negro verdoso, tarjetas casi opacas con bordes finos en verde, datos técnicos en Cascadia Mono y, si no está, Consolas) y siete fondos: `muro` (**de fábrica**), `radar`, `rejilla`, `circuito`, `lluvia`, `terminal` y `sistema`. `sistema` es el de Windows, en claro u oscuro; los demás van siempre con el tema propio. El **acento es el verde de marca** en todos, no el de Windows. **Ningún fondo se mueve**: cada uno es una imagen quieta, la de las capturas del prototipo, y no hay ajuste de movimiento | Los eligió Claude por encargo del usuario; **que no sean animados es decisión del usuario** (2026-12-22), que cambia la primera versión, en la que se movían con la ventana a la vista. Contraste de 6,6:1 o más en el tema propio y 4,8:1 en el claro; quietos, no gastan CPU ni GPU. `muro` es de fábrica porque cuenta lo que hace ReWALL: paquetes que pasan y paquetes bloqueados. El acento de Windows (lila en este PC) desentona con el verde. Medidas y capturas, en `prototypes/ui/README.md` de `proto/ui` |
 | 2026-12-22 | **D26**: la interfaz instalada vale para pedir cambios aunque se lance **a través de un enlace** (simbólico o *junction*). No valen una copia, un enlace duro ni un programa que se cambie después por un enlace | Aprobado por el usuario. El proceso es la interfaz instalada: Windows da su ruta de verdad y el servicio no tiene una forma fiable de distinguirlo. Que no cargue DLL de la carpeta del enlace lo hace la interfaz (prompt 30) |
+| 2026-12-22 | **D27**: una entrada del historial es **un usuario, un programa y una causa** (el nombre del filtro, su proveedor, el caso y si entraba o salía). El destino no cuenta: se ve el de la última vez | Elección de Claude (prompt 26), para que la mire el usuario. Un programa sin red prueba con muchos destinos: con una entrada por destino llenaría la lista y echaría lo demás. A cambio, no queda la lista de todos los destinos |
 
 ## Fases
 
