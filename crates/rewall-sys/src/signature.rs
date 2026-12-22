@@ -11,7 +11,8 @@
 //!   catálogo firmado de `%SystemRoot%\System32\CatRoot`. Se busca con
 //!   `CryptCATAdminEnumCatalogFromHash` (SHA-256 y, si no, SHA-1) y se verifica el catálogo
 //!   con `WTD_CHOICE_CATALOG`. El firmante es el del catálogo (`Microsoft Windows`).
-//! - El firmante es el nombre simple del certificado que firma (`CertGetNameStringW`).
+//! - El firmante es el nombre simple del certificado que firma (`CertGetNameStringW`). Para
+//!   decir si dos archivos son del mismo firmante no basta: ver [`SignerId`].
 //! - **Solo raíces del equipo**: `WinVerifyTrust` también acepta cadenas que acaban en una raíz
 //!   de `CurrentUser\Root`, un almacén que cambia cualquier programa de la cuenta (hallazgo
 //!   F-49de038701). Si la verificación sale bien, cada cadena del firmante tiene que acabar en
@@ -44,11 +45,12 @@ use windows::Win32::Security::Cryptography::Catalog::{
     CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
 };
 use windows::Win32::Security::Cryptography::{
-    BCRYPT_SHA256_ALGORITHM, CERT_CONTEXT, CERT_FIND_EXISTING, CERT_NAME_SIMPLE_DISPLAY_TYPE,
-    CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE, CERT_STORE_OPEN_EXISTING_FLAG,
-    CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_LOCAL_MACHINE,
-    CertCloseStore, CertFindCertificateInStore, CertFreeCertificateContext, CertGetNameStringW,
-    CertOpenStore, HCERTSTORE, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+    BCRYPT_SHA256_ALGORITHM, CERT_CONTEXT, CERT_FIND_EXISTING, CERT_INFO,
+    CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
+    CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
+    CERT_SYSTEM_STORE_LOCAL_MACHINE, CertCloseStore, CertFindCertificateInStore,
+    CertFreeCertificateContext, CertGetNameStringW, CertOpenStore, HCERTSTORE, PKCS_7_ASN_ENCODING,
+    X509_ASN_ENCODING,
 };
 use windows::Win32::Security::WinTrust::{
     DRIVER_ACTION_VERIFY, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA,
@@ -75,10 +77,11 @@ const MAX_SIGNER: usize = 1024;
 /// Qué dijo `WinVerifyTrust`.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
-    /// Firmado; `Ok` si la firma es válida, si no, el motivo.
+    /// Firmado; `Ok` si la firma es válida (con quién la firmó, si se pudo leer), si no, el
+    /// motivo.
     Signed {
         signer: Option<String>,
-        result: Result<(), String>,
+        result: Result<Option<SignerId>, String>,
     },
     /// No hay firma de este tipo.
     NoSignature,
@@ -261,7 +264,7 @@ fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0, roots: &
                 Some(chains) if chains.iter().all(|chain| roots.contains_root_of(chain)) => {
                     Outcome::Signed {
                         signer,
-                        result: Ok(()),
+                        result: Ok(SignerId::of(&chains)),
                     }
                 }
                 Some(_) => Outcome::Signed {
@@ -551,54 +554,84 @@ fn catalog(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Result<Option<Out
     Ok(None)
 }
 
-/// La firma de un archivo ya abierto (para leer) sin seguir enlaces: incrustada y, si no
-/// tiene, de catálogo. `name` es su ruta, solo para nombrarlo: no se vuelve a abrir.
-pub(crate) fn signature(name: PCWSTR, file: &OwnedHandle) -> Signature {
-    match Roots::machine() {
-        Ok(roots) => signature_with(name, file, &roots),
-        Err(reason) => Signature::Unknown { reason },
+/// Una firma comprobada y, si es válida, quién la firmó.
+#[derive(Debug)]
+pub(crate) struct Verified {
+    pub(crate) signature: Signature,
+    /// Solo con firma válida (y si se pudo leer su cadena).
+    pub(crate) signer: Option<SignerId>,
+}
+
+impl Verified {
+    fn only(signature: Signature) -> Self {
+        Self {
+            signature,
+            signer: None,
+        }
     }
 }
 
-/// Como [`signature`], con `roots` como las raíces en las que confía el equipo.
+/// La firma de un archivo ya abierto (para leer) sin seguir enlaces: incrustada y, si no
+/// tiene, de catálogo, y quién la firmó. `name` es su ruta, solo para nombrarlo: no se vuelve a
+/// abrir.
+pub(crate) fn verify_file(name: PCWSTR, file: &OwnedHandle) -> Verified {
+    match Roots::machine() {
+        Ok(roots) => verify_with(name, file, &roots),
+        Err(reason) => Verified::only(Signature::Unknown { reason }),
+    }
+}
+
+/// Solo la firma de [`verify_file`].
+#[cfg(test)]
+pub(crate) fn signature(name: PCWSTR, file: &OwnedHandle) -> Signature {
+    verify_file(name, file).signature
+}
+
+/// Solo la firma de [`verify_with`].
+#[cfg(test)]
 fn signature_with(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Signature {
+    verify_with(name, file, roots).signature
+}
+
+/// Como [`verify_file`], con `roots` como las raíces en las que confía el equipo.
+fn verify_with(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Verified {
     let mut size = 0i64;
     // SAFETY: el handle es válido mientras viva `file`; `size` es nuestro.
     if let Err(e) = unsafe { GetFileSizeEx(file.raw(), &mut size) } {
-        return Signature::Unknown {
+        return Verified::only(Signature::Unknown {
             reason: hresult_message(e.code()),
-        };
+        });
     }
     if size > MAX_SIGNED_FILE {
-        return Signature::Unknown {
+        return Verified::only(Signature::Unknown {
             reason: format!(
                 "el archivo mide más de {} MiB y no se comprueba su firma",
                 MAX_SIGNED_FILE >> 20
             ),
-        };
+        });
     }
     // Solo un ejecutable: Windows elige el SIP por el contenido, y el de PE es el que lee la
     // firma del handle. Otros la leen abriendo el archivo por su nombre (F-0b89bb2e65), y eso
     // vale también para la rama de catálogo (X-ebf7ebaeff).
     if !pe::is_image(file) {
-        return Signature::Unknown {
+        return Verified::only(Signature::Unknown {
             reason: "no es un ejecutable (PE): no se comprueba su firma".to_owned(),
-        };
+        });
     }
     match embedded(name, file, roots) {
         Outcome::Signed { signer, result } => signed(signer, SignatureSource::Embedded, result),
-        Outcome::Error(reason) => Signature::Unknown { reason },
+        Outcome::Error(reason) => Verified::only(Signature::Unknown { reason }),
         Outcome::NoSignature => match catalog(name, file, roots) {
             Ok(Some(Outcome::Signed { signer, result })) => {
                 signed(signer, SignatureSource::Catalog, result)
             }
-            Ok(Some(Outcome::NoSignature)) | Ok(None) => Signature::Unsigned {
+            Ok(Some(Outcome::NoSignature)) | Ok(None) => Verified::only(Signature::Unsigned {
                 catalog_checked: true,
-            },
+            }),
             // No se pudo mirar en los catálogos: solo se sabe que no tiene firma incrustada.
-            Ok(Some(Outcome::Error(_))) | Err(_) => Signature::Unsigned {
+            Ok(Some(Outcome::Error(_))) | Err(_) => Verified::only(Signature::Unsigned {
                 catalog_checked: false,
-            },
+            }),
         },
     }
 }
@@ -606,16 +639,103 @@ fn signature_with(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Signature 
 fn signed(
     signer: Option<String>,
     source: SignatureSource,
-    result: Result<(), String>,
-) -> Signature {
+    result: Result<Option<SignerId>, String>,
+) -> Verified {
     match result {
-        Ok(()) => Signature::Valid { signer, source },
-        Err(reason) => Signature::Invalid {
+        Ok(id) => Verified {
+            signature: Signature::Valid { signer, source },
+            signer: id,
+        },
+        Err(reason) => Verified::only(Signature::Invalid {
             signer,
             source,
             reason,
-        },
+        }),
     }
+}
+
+/// Lo más largo que se copia de un certificado para [`SignerId`] (un nombre, una clave).
+const MAX_PART: usize = 64 << 10;
+
+/// Quién firma, para saber si dos archivos son del mismo firmante (`identity.rs`, el `.mui` de
+/// un programa): el nombre completo (DN, tal como va codificado) del certificado que firma y la
+/// clave pública de la raíz de su cadena.
+///
+/// - No basta el nombre simple: cualquiera con un certificado de firma de una CA de confianza
+///   puede tener el mismo (hallazgo F-f76bfb6207). El DN lleva además la organización, el lugar
+///   y el país, que la CA comprueba.
+/// - Tampoco sirven la huella ni la clave del certificado, ni la CA que lo emite: Microsoft firma
+///   cada programa y su `.mui` con certificados y claves distintos, a veces de CA intermedias
+///   distintas (PCA 2011 y PCA 2026). Siempre con el mismo DN y la misma raíz: comprobado con los
+///   363 programas de System32 que tienen `.mui` en este equipo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignerId {
+    subject: Vec<u8>,
+    root_key: PublicKey,
+}
+
+/// Una clave pública (`CERT_PUBLIC_KEY_INFO`): su algoritmo, sus parámetros y sus bits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PublicKey {
+    algorithm: Vec<u8>,
+    parameters: Vec<u8>,
+    key: Vec<u8>,
+    unused_bits: u32,
+}
+
+impl SignerId {
+    /// El firmante de la primera cadena (la del certificado que firma); `None` si algo no se
+    /// puede leer o es demasiado largo.
+    fn of(chains: &[Vec<&CERT_CONTEXT>]) -> Option<Self> {
+        let chain = chains.first()?;
+        let leaf = cert_info(chain.first()?)?;
+        let root = cert_info(chain.last()?)?;
+        let key = &root.SubjectPublicKeyInfo;
+        let algorithm = if key.Algorithm.pszObjId.is_null() {
+            Vec::new()
+        } else {
+            // SAFETY: el identificador del algoritmo es una cadena terminada en cero del
+            // certificado, que vive lo que el estado de la verificación.
+            let oid = unsafe { key.Algorithm.pszObjId.as_bytes() };
+            (oid.len() <= MAX_PART).then(|| oid.to_vec())?
+        };
+        Some(Self {
+            subject: blob(leaf.Subject.pbData, leaf.Subject.cbData)?,
+            root_key: PublicKey {
+                algorithm,
+                parameters: blob(
+                    key.Algorithm.Parameters.pbData,
+                    key.Algorithm.Parameters.cbData,
+                )?,
+                key: blob(key.PublicKey.pbData, key.PublicKey.cbData)?,
+                unused_bits: key.PublicKey.cUnusedBits,
+            },
+        })
+    }
+}
+
+/// Los datos decodificados de un certificado.
+fn cert_info(cert: &CERT_CONTEXT) -> Option<&CERT_INFO> {
+    if cert.pCertInfo.is_null() {
+        return None;
+    }
+    // SAFETY: `pCertInfo` no es nulo y es parte del certificado, que está prestado.
+    Some(unsafe { &*cert.pCertInfo })
+}
+
+/// Una copia de los `len` bytes de un blob de un certificado; `None` si pasa de [`MAX_PART`] o
+/// si dice tener datos y el puntero es nulo.
+fn blob(data: *const u8, len: u32) -> Option<Vec<u8>> {
+    let len = usize::try_from(len).ok()?;
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    if data.is_null() || len > MAX_PART {
+        return None;
+    }
+    // SAFETY: Windows deja `len` bytes en `data`, que es parte de un certificado vivo (el que
+    // presta quien llama).
+    Some(unsafe { std::slice::from_raw_parts(data, len) }.to_vec())
 }
 
 #[cfg(test)]
@@ -816,6 +936,49 @@ mod tests {
             Signature::Valid { source: got, .. } => assert_eq!(got, source, "{program}"),
             other => panic!("{program} tiene firma válida: {other:?}"),
         }
+    }
+
+    // --- Quién firma (hallazgo F-f76bfb6207) ------------------------------------------------
+
+    fn signer_of(relative: &str) -> SignerId {
+        let file = open_windows_file(relative);
+        let name = missing_name();
+        let verified = verify_file(PCWSTR(name.as_ptr()), file.file());
+        assert!(
+            matches!(verified.signature, Signature::Valid { .. }),
+            "{relative}: {verified:?}"
+        );
+        verified
+            .signer
+            .expect("con firma válida se sabe quién firma")
+    }
+
+    #[test]
+    fn dos_programas_de_windows_de_catalogos_distintos_tienen_el_mismo_firmante() {
+        // Los dos con firma de catálogo de "Microsoft Windows", cada uno de su catálogo. Con
+        // certificados, claves y CA intermedias distintas lo prueba `tests/admin/firma.rs`.
+        assert_eq!(
+            signer_of(r"System32\cmd.exe"),
+            signer_of(r"System32\where.exe")
+        );
+    }
+
+    #[test]
+    fn otro_nombre_completo_es_otro_firmante() {
+        // "Microsoft 3rd Party Application Component" y "Microsoft Windows": la misma raíz.
+        assert_ne!(
+            signer_of(r"System32\curl.exe"),
+            signer_of(r"System32\cmd.exe")
+        );
+    }
+
+    #[test]
+    fn una_firma_que_no_es_valida_no_dice_quien_firma() {
+        let file = open_windows_file(r"System32\curl.exe");
+        let name = missing_name();
+        let verified = verify_with(PCWSTR(name.as_ptr()), file.file(), &Roots::empty());
+        assert!(matches!(verified.signature, Signature::Invalid { .. }));
+        assert_eq!(verified.signer, None);
     }
 
     // --- Raíces del almacén del usuario (hallazgo F-49de038701) -----------------------------

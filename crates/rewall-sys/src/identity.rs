@@ -6,11 +6,15 @@
 //! Los textos traducidos (`<idioma>\<archivo>.mui`) solo se usan si el `.mui` es del programa:
 //! los dos con firma válida del mismo firmante y la misma suma MUI ([`trusted_translation`]).
 //! Si no, alguien que pueda crear una carpeta junto a un programa firmado le pondría otro nombre
-//! y otro editor.
+//! y otro editor. "El mismo firmante" es el mismo nombre completo (DN) del certificado que firma
+//! y la misma raíz ([`SignerId`]), no solo el mismo nombre simple (hallazgo F-f76bfb6207).
 
 use std::path::Path;
 
 use rewall_model::{ProbeError, ProgramIdentity, Signature};
+#[cfg(doc)]
+use signature::SignerId;
+use signature::Verified;
 use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
 use windows::core::PCWSTR;
 
@@ -29,24 +33,24 @@ pub(crate) fn program_identity(path: &Path) -> Result<Option<ProgramIdentity>, P
     };
     // La firma primero: vuelve al principio del archivo antes de leerlo, y la versión lee cada
     // parte por su posición.
-    let signature = signature::signature(local.as_pcwstr(), opened.file());
-    let translation = trusted_translation(&local, &opened, &signature);
+    let verified = signature::verify_file(local.as_pcwstr(), opened.file());
+    let translation = trusted_translation(&local, &opened, &verified);
     let version = version::version_info(&opened, translation.as_ref());
-    Ok(Some(ProgramIdentity { version, signature }))
+    Ok(Some(ProgramIdentity {
+        version,
+        signature: verified.signature,
+    }))
 }
 
 /// El `.mui` del programa, si es suyo: el programa tiene una firma válida, el `.mui` también y
-/// del mismo firmante, y los dos tienen la misma suma MUI.
+/// del mismo firmante ([`SignerId`]: el mismo DN y la misma raíz), y los dos tienen la misma
+/// suma MUI.
 fn trusted_translation(
     local: &LocalPath,
     opened: &OpenedPath,
-    own: &Signature,
+    own: &Verified,
 ) -> Option<OpenedPath> {
-    let Signature::Valid {
-        signer: Some(signer),
-        ..
-    } = own
-    else {
+    let (Signature::Valid { .. }, Some(signer)) = (&own.signature, &own.signer) else {
         return None;
     };
     let file_name = local.file_name()?;
@@ -54,14 +58,10 @@ fn trusted_translation(
     let mut mui_name = file_name;
     mui_name.extend(".mui".encode_utf16());
     let name = local.sibling(&[&language, &mui_name]);
-    let mui_signer = match signature::signature(PCWSTR(name.as_ptr()), mui.file()) {
-        Signature::Valid {
-            signer: Some(mui_signer),
-            ..
-        } => mui_signer,
-        _ => return None,
-    };
-    (mui_signer == *signer && version::same_mui_checksum(opened, &mui)).then_some(mui)
+    let theirs = signature::verify_file(PCWSTR(name.as_ptr()), mui.file());
+    let same_signer = matches!(theirs.signature, Signature::Valid { .. })
+        && theirs.signer.as_ref() == Some(signer);
+    (same_signer && version::same_mui_checksum(opened, &mui)).then_some(mui)
 }
 
 #[cfg(test)]
