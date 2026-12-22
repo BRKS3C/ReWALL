@@ -1188,6 +1188,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     "$LOCALAPPDATA/security-audit/ReWALL/2026-12-21-fase1/report/baseline.json"` (la de la
     fase 1; si hay otra más nueva, esa): el paquete trae los hallazgos ya conocidos de esos
     archivos, y el revisor mira si alguno sigue abierto.
+  - El paquete **no lleva los tests** (`tests/admin/**`, tampoco `run-admin-tests.ps1`): si cambian, se leen
+    aparte, porque se ejecutan como administrador, y se dice en el informe.
   - Rama grande: por defecto el paquete solo lleva 160 KB de diff y dice cuántas líneas deja
     fuera. Se rehace con `--max-diff-bytes 600000`.
   - Un arreglo también se revisa: en el prompt 14d, dos de los cuatro hallazgos los habían
@@ -1211,7 +1213,7 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     ella. Un cambio del modelo no cuenta en su propia revisión.
 - **Modelo de amenazas**: `THREAT-MODEL.md`, en la raíz desde el 2026-12-20 (borrador del
   prompt 10a, revisado por el usuario en el prompt 10b2). Dice los principales (P1–P5), las
-  superficies (S1–S5, con sus `paths:`), los invariantes con su archivo y símbolo, lo que
+  superficies (S1–S7, con sus `paths:`), los invariantes con su archivo y símbolo, lo que
   interesa encontrar (`Wanted`), lo que no (`Not wanted`) y la prueba que hace falta
   (`Validation`). Lo que añada Claude lleva `(assumed)` hasta que el usuario lo confirme. Los identificadores no se renumeran: lo que se quita se marca
   `(retired)`.
@@ -1219,7 +1221,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     dice entonces que hay modelo de amenazas.
   - **Al cambiarlo**: comprobar que cada `paths:` encaja con archivos con
     `node "$S/unit-review/plan-units.cjs" --repo . --out "$LOCALAPPDATA/security-audit/ReWALL/$(date +%F)-plan"`
-    (no lanza agentes): `threat_model.unmatched_paths` de su `plan.json` debe salir vacío. Si
+    (no lanza agentes): `threat_model.unmatched_paths` de su `plan.json` debe salir vacío.
+    En una línea `paths:`, todo lo que va entre comillas invertidas se toma por una ruta. Si
     una revisión devuelve `threat_model_updates`, se aplican y el usuario las revisa.
   - `OUT` siempre fuera del repositorio: con `--head WORKTREE`, un archivo nuevo dentro sería
     parte del cambio, y los informes pueden describir fallos sin arreglar.

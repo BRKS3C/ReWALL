@@ -15,12 +15,12 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   W1–W8, V1–V5, I23–I27 y N1; el 2026-12-22 (prompt 14c7) dio por buenas todas las que llevaban
   `(assumed)` (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó las propuestas de
   los prompts 14c1 a 14c6, ya escritas (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26,
-  I28, I33, I34, I37 e I38). No rechazó ninguna ni queda ninguna pendiente.
+  I28, I33, I34, I37 e I38). No rechazó ninguna. El mismo día aprobó también lo del named pipe (prompt 23:
+  S7, con I50–I58, N2, y los cambios de System, W1, S2 e I46). Pendientes, los `(assumed)` de abajo.
   Quedan los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
-  convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
-  pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no tienen
-  código.
+  convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, la escritura en
+  WFP y la copia previa aún no tienen código.
 - **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
@@ -53,19 +53,37 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Named pipe**: el protocolo (`rewall-ipc`, prompt 21) está fusionado; el pipe (`rewall_sys::pipe`,
-  prompt 22), en la rama `feat/pipe`, a falta de los tests de administrador y la revisión (prompt 23).
+- **Named pipe**: fusionados en `main` el protocolo (`rewall-ipc`, prompt 21) y el pipe (`rewall_sys::pipe`,
+  prompts 22 y 23). Todavía no lo usa ningún programa. **Sin probar**: el rechazo de una conexión por la red
+  (SMB está deshabilitado en este PC; va en el prompt 33).
 - **Para que lo mire el usuario** (prompts 18 a 21):
   - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`, y la superficie nueva S6
-    (I44–I49, el protocolo del pipe) y `rewall-ipc` en G1;
+    (I44–I49, el protocolo del pipe; I46 ya está aprobado) y `rewall-ipc` en G1;
   - el test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»»
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/23-pipe-tests-y-fusion.md`, en la rama `feat/pipe` (prompt 22 hecho,
-  sin fusionar).
+- **Siguiente paso**: `prompts/24-servicio-base.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 23: el named pipe, probado como administrador y fusionado
+
+- **`feat/pipe`, fusionada en `main`**. `tests/admin/named_pipe.rs` prueba el pipe con el servidor elevado y
+  clientes sin administrador: la ACL, quién consigue un cambio, un servidor falso y clientes que inundan, callan o
+  se cortan. `run-admin-tests.ps1` comprueba que no queda nada del pipe.
+- **Dos fallos bajos, arreglados**: con el pipe inundado otro usuario tardaba segundos en conectar, y cualquiera
+  podía impedir los cambios abriendo `rewall-ui.exe` en exclusiva.
+- **Decisiones del usuario**: aprobado el modelo de amenazas del pipe (S7, N2, I46), y la interfaz instalada vale
+  aunque se lance a través de un enlace (D26). A cambio, solo debe cargar DLL de System32: está en el prompt 30.
+- **Sin probar** (en el informe): la conexión por la red (prompt 33), dos personas a la vez, una sesión
+  desconectada o de Escritorio remoto, y el servicio de verdad como servidor (prompts 24 a 29).
+- **Para el prompt 28**: `Peer::is_elevated` no basta para saber que alguien es administrador. Está en el prompt.
+- **Tests**: 597 en verde y 38 de administrador, sin restos; repetidos después de un corte de luz, que no dañó
+  nada. *Diff review* sin hallazgos en la segunda vuelta y 0 avisos en las dependencias. Informe:
+  `tests/reports/2026-12-22-feat-pipe.md`.
+- Prompt 23 borrado (también del historial).
+- **Siguiente**: `prompts/24-servicio-base.md`.
 
 ### 2026-12-22 — Prompt 22: el named pipe en `rewall-sys`
 

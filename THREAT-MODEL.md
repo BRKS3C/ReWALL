@@ -5,7 +5,8 @@ Revisado por el usuario el 2026-12-20 (prompt 10b2): confirmó `Wanted`, `Valida
 invariantes I23–I27, y añadió N1 a `Not wanted`. El 2026-12-22 (prompt 14c7) dio por buenos los
 añadidos de los prompts 10c a 13 (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó los
 de los prompts 14c1 a 14c6 (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26, I28, I33, I34,
-I37 e I38). Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
+I37 e I38), y también la superficie S7, N2 y los cambios de System, W1, S2 e I46 (prompt 23).
+Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
 ## System
@@ -16,12 +17,13 @@ producto y ofrece el arreglo. Se publicará como `.exe` para cualquier PC y usua
 administrador, o sin ella con `--state <copia de netsh>`), el lector de `netsh wfp show state`,
 el motor de diagnóstico (Rust puro) y `rewall-sys`, el único crate con `unsafe`, que consulta
 Windows: rutas, archivos, servicios, registro e identidad del programa (versión y firma).
+De la fase 2 ya hay dos piezas, que todavía no usa ningún programa: el protocolo del named pipe
+(`rewall-ipc`, S6) y el propio pipe `\\.\pipe\ReWALL` (`rewall_sys::pipe`, S7).
 
 Piezas previstas, todavía sin código (no son superficies): el servicio de Windows como
-LocalSystem (fase 2), que leerá y escribirá WFP y se suscribirá a los descartes; el named pipe
-`\\.\pipe\ReWALL` con ACL, `PIPE_REJECT_REMOTE_CLIENTS` y verificación del proceso cliente; la
-bandeja y la ventana por usuario; las reglas propias (fase 3), y borrar o desactivar filtros
-ajenos con confirmación y copia previa (fase 4, D11).
+LocalSystem (fase 2), que atenderá el named pipe, leerá y escribirá WFP y se suscribirá a los
+descartes; la bandeja y la ventana por usuario; las reglas propias (fase 3), y borrar o desactivar
+filtros ajenos con confirmación y copia previa (fase 4, D11).
 
 No se publica: `tests/` (crate `rewall-tests`, fixtures y golden), `scripts/`, `prompts/` y
 `crates/*/examples/`. `scripts/claude-admin/` no es parte de ReWALL:
@@ -74,7 +76,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 
 ## Wanted
 - W1 Un programa (P2) o una cuenta sin administrador (P1) consigue que ReWALL lo desbloquee, o
-  que ofrezca un permiso o un borrado a partir de datos que solo él controla. Where: S2, S3.
+  que ofrezca un permiso o un borrado a partir de datos que solo él controla. Where: S2, S3, S6, S7.
   Why: "solo el usuario desbloquea".
 - W2 Se borra, se desactiva o se ofrece borrar un filtro ajeno sin confirmación ni copia previa,
   o el dueño sale "no instalado" sin haberlo comprobado todo. Where: S3. Why: lo ajeno no se toca
@@ -105,6 +107,11 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   Reason: riesgo aceptado; es una herramienta del PC de desarrollo que no se publica con ReWALL.
   W8 (una cuenta sin administrador, P1) sigue contando. Source: decisión del usuario del
   2026-12-20 (prompt 10b2); `scripts/claude-admin/README.md`, "Riesgo".
+- N2 Un programa que se ejecuta con la cuenta del usuario (P2) maneja la ventana de ReWALL, se mete
+  en su proceso, la cierra, ocupa las conexiones de ese usuario o reutiliza el número de un proceso
+  suyo. Reason: Windows no separa los programas de una misma cuenta. Siguen contando que lo consiga
+  otra cuenta (P1) o la red, y que un programa pida el cambio al pipe sin pasar por la interfaz (W1).
+  Source: D11 en `PLANS.md`.
 
 ## Validation
 - V1 Un hallazgo nombra el principal (P1–P5) que controla la entrada, la entrada concreta (bytes
@@ -156,7 +163,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 - sinks: la memoria del árbol de `roxmltree` y el `WfpSnapshot` que consume el motor (S3).
 
 ### S2 Consultas al sistema: `rewall-sys` y `LiveProbe`
-- paths: `crates/rewall-sys/src/**`
+- paths: `crates/rewall-sys/src/**` (el named pipe tiene su superficie, S7)
 - reached by: P3, P1, P2, P5
 - input: rutas NT de filtros y eventos (`\device\harddiskvolumeN\…`, `\device\mup\…`), rutas
   `X:\…`, nombres de servicio, claves y valores del registro y el contenido de los ejecutables.
@@ -367,9 +374,10 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I45 Los textos, las listas y los niveles del JSON tienen tope, y se comprueban antes de crear
     ningún dato y antes de mandar un mensaje (assumed). Enforced: `crates/rewall-ipc/src/json.rs`
     `check_limits`, `decode`, `encode`.
-  - I46 De un cambio que llega por el pipe no se puede ver qué pide sin un `VerifiedClient`, que solo
-    implementará la verificación del proceso cliente de `rewall-sys` (R30, W1) (assumed). Enforced:
-    `crates/rewall-ipc/src/change.rs` `UnverifiedChange::authorize`.
+  - I46 De un cambio que llega por el pipe no se puede ver qué pide sin un `VerifiedClient`, que fuera
+    de los tests solo implementa `VerifiedUi` (I52) (R30, W1). Enforced:
+    `crates/rewall-ipc/src/change.rs` `UnverifiedChange::authorize`,
+    `crates/rewall-sys/src/pipe/verify.rs` `VerifiedUi`.
   - I47 La ruta que manda un cliente es solo texto: el servicio la compara y nunca la abre, tampoco a
     través de un `SystemProbe` (W3). Hoy es una regla escrita en el tipo; la cumplirá el servicio
     (prompt 28) (assumed). Enforced: `crates/rewall-ipc/src/program.rs` `ProgramPath` (sin
@@ -381,6 +389,61 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-ipc/src/error.rs` `IpcError`, `crates/rewall-ipc/src/json.rs` `malformed`.
 - sinks: los datos que recibe el servicio y los que enseña el cliente, sin limpiar
   (`rewall_diag::display_text`).
+
+### S7 El named pipe `\\.\pipe\ReWALL`: servidor, cliente y verificación (prompts 22 y 23)
+- paths: `crates/rewall-sys/src/pipe/**`, `crates/rewall-sys/src/token.rs`,
+  `crates/rewall-sys/src/sid.rs`, `crates/rewall-sys/src/services.rs`
+- reached by: P1, P2, P4 (cualquier proceso de una sesión interactiva se conecta y consulta); P1 y P2
+  también pueden crear antes un pipe con ese nombre, para engañar al cliente
+- input: cuándo conecta, lee, escribe o se corta el cliente, y cuántas veces; su ejecutable y la ruta
+  por la que lo lanza; en el cliente, quién ha creado el pipe. El proceso, el usuario y la sesión los
+  dice Windows, no el cliente.
+- invariants:
+  - I50 La ACL no hereda nada: la red, denegada; SYSTEM y Administradores, control total; usuarios
+    interactivos, leer y escribir sin `FILE_CREATE_PIPE_INSTANCE`. Además, las conexiones remotas se
+    rechazan. Enforced: `crates/rewall-sys/src/pipe/security.rs` `sddl`, `CLIENT_ACCESS`;
+    `crates/rewall-sys/src/pipe/server.rs` `create_instance` (`PIPE_REJECT_REMOTE_CLIENTS`).
+  - I51 El nombre no se comparte: la primera instancia exige que esté libre, y todas se crean a la vez
+    y se reutilizan, así que no queda libre mientras vive el servidor. Enforced:
+    `crates/rewall-sys/src/pipe/server.rs` `create_instance` (`FILE_FLAG_FIRST_PIPE_INSTANCE`),
+    `PipeServer::with_limits`, `Shared::release`.
+  - I52 Solo consigue un `VerifiedUi` un cliente en una sesión activa (nunca la 0), cuyo ejecutable es
+    el mismo archivo y está en el mismo sitio que el `rewall-ui.exe` de la carpeta del servicio,
+    firmado como él (o los dos sin firmar) y aún en marcha. Ante la duda, no. No vale una copia ni un
+    enlace duro; lanzada por una *junction* sí, porque es la interfaz instalada. Se comprueba en cada
+    cambio. Enforced: `crates/rewall-sys/src/pipe/verify.rs` `Peer::verify_ui`, `location`,
+    `same_signature`, `is_active_session`.
+  - I53 De cada cliente se sabe el proceso, el programa, el usuario y la sesión antes de atenderlo; si
+    algo no se sabe o la sesión no coincide con la del pipe, se desconecta. El proceso queda abierto
+    mientras dure la conexión, para que su número no pase a otro. Enforced:
+    `crates/rewall-sys/src/pipe/peer.rs` `Peer::of_client`; `crates/rewall-sys/src/pipe/server.rs`
+    `PipeServer::accept`.
+  - I54 Un cliente que calla, gotea, no lee o inunda no bloquea a los demás ni la parada: hay
+    `MAX_CLIENTS` conexiones (32) y `MAX_CLIENTS_PER_USER` por usuario (8), el tiempo límite es del
+    mensaje entero y la parada corta cualquier espera. Enforced:
+    `crates/rewall-sys/src/pipe/server.rs` `Shared::enter`, `Connection::within`, `Stopper`;
+    `crates/rewall-sys/src/pipe/stream.rs` `Stream::run`, `PipeIo`. Que cada mensaje use
+    `MESSAGE_LIMIT` y su propio hilo le toca al servicio (prompt 28).
+  - I55 El cliente no lee ni escribe nada hasta comprobar que el dueño del pipe es SYSTEM o
+    Administradores **y** que su servidor es el proceso del servicio `ReWALL`; y el servidor solo puede
+    consultar quién es el cliente, no actuar en su nombre. Enforced:
+    `crates/rewall-sys/src/pipe/client.rs` `PipeClient::connect`, `open` (`SECURITY_IDENTIFICATION`);
+    `crates/rewall-sys/src/pipe/endpoint.rs` `Endpoint::check_server`;
+    `crates/rewall-sys/src/pipe/security.rs` `is_trusted_owner`.
+  - I56 Nadie impide los cambios abriendo `rewall-ui.exe` en exclusiva: el servicio la mantiene abierta
+    mientras funciona. Enforced: `crates/rewall-sys/src/pipe/verify.rs` `Installation` (`_held`).
+  - I57 La memoria y el `OVERLAPPED` de una operación viven hasta que Windows la suelta, también si se
+    cancela, y los handles se liberan con `Drop`. Enforced: `crates/rewall-sys/src/pipe/stream.rs`
+    `Stream::run`, `Stream::collect`, `Drop for Stream`.
+  - I58 Los pipes de los tests se llaman `ReWALL-test…`, y lo que afloja la comprobación (otro servidor,
+    otra carpeta, otros topes) solo existe con `test-support`, que no se publica. Enforced:
+    `crates/rewall-sys/src/pipe/endpoint.rs` `Endpoint::for_tests`, `TestServer`;
+    `crates/rewall-sys/src/pipe/verify.rs` `Installation::for_tests`.
+- sinks: `VerifiedUi`, que autoriza un cambio; los bytes que pasan a `rewall-ipc` (S6), y `CreateNamedPipeW`,
+  `CreateFileW` sobre el pipe, `OpenProcess`, `OpenProcessToken`, `QueryServiceStatusEx` y
+  `WTSQuerySessionInformationW`.
+- sin probar: el rechazo real de una conexión por la red (I50; en el PC de desarrollo SMB está
+  deshabilitado; prompt 33) y el servicio de verdad como servidor (I55; prompts 24 a 29).
 
 ## Global invariants
 - G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:
