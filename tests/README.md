@@ -102,7 +102,8 @@ show state`), `admin/enlace_a_la_red.rs` (enlaces simbólicos a `\\192.0.2.1\rec
 registro y un descarte provocado que llega por la suscripción). Solo este último crea objetos
 en WFP, y lo hace con `rewall_sys::wfp::test_support` (feature `test-support`, que activa
 `admin-tests`): una sesión dinámica con el proveedor y la subcapa de los tests y un único
-bloqueo de TCP a `192.0.2.1:9` en `ALE_AUTH_CONNECT_V4`. Un test nuevo que necesite un
+bloqueo de TCP a `192.0.2.1:9` en `ALE_AUTH_CONNECT_V4`, que se puede limitar además a un
+programa (`TestBlockSession::open_for_app`, prompt 14c6). Un test nuevo que necesite un
 filtro de prueba lo saca de ahí, sin crear otros a mano. La receta, con lo que hay que saber, está
 en `SKILLS.md`, "Tests de administrador de Rust (`tests/admin/`)".
 

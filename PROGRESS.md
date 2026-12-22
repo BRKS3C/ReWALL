@@ -140,20 +140,20 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
   test escrito antes:
-  - `F-0b89bb2e65` y `X-ebf7ebaeff` (`c815626`): **la condición se cumple en este PC**: el SIP
+  - `F-0b89bb2e65` y `X-ebf7ebaeff` (`66d11dc`): **la condición se cumple en este PC**: el SIP
     de MSI lee la firma abriendo el archivo por su nombre aunque reciba el handle, y un `.msi`
     con nombre `.exe` se verifica igual. `signature()` solo llama a `WinVerifyTrust` (en las
     dos ramas) si `pe::is_image` dice que el handle es un PE; si no, «no se sabe». Fallaban un
     `.cat` y `system.ini` con nombre `.exe` («firmado por Microsoft Windows» y «válida,
     catálogo»). Dos tests con un oplock en el nombre confirman que, con un PE, Windows no abre
     el nombre (por eso no se pasa además un nombre que no se pueda abrir: el hecho se comprueba).
-  - `F-49de038701` (`2a76918`): cada cadena del firmante tiene que acabar en un certificado de
+  - `F-49de038701` (`4fcf3e5`): cada cadena del firmante tiene que acabar en un certificado de
     `LocalMachine\Root`; si no, «no válida». Fallaban `curl.exe` y `cmd.exe` con un almacén de
     máquina vacío. **No se pudo reproducir con una raíz de prueba en `CurrentUser\Root`** (lo
     pedía el prompt): sin el aviso de Windows (ProtectedRoots, que escribe CryptSvc) no la
     acepta `WinVerifyTrust`, y el usuario no quiere avisos. El test de administrador con esa
-    raíz (`329a2d2`) pasa con y sin el arreglo.
-  - `F-f76bfb6207` (`8053838`): el `.mui` se aceptaba con el mismo nombre simple. Ahora
+    raíz (`27e5128`) pasa con y sin el arreglo.
+  - `F-f76bfb6207` (`935c104`): el `.mui` se aceptaba con el mismo nombre simple. Ahora
     `SignerId`: el DN completo del certificado que firma y la clave de la raíz. Ni la huella ni
     la CA intermedia: Microsoft firma programa y `.mui` con certificados distintos y, en 67 de
     224 pares de System32, de CA intermedias distintas; el DN y la raíz coinciden en 363 de 363.
@@ -181,18 +181,18 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
   test escrito antes y que fallaba con el código de entonces:
-  - `F-97d430c466` y `F-a32c9b1cf1` (`02b8fc8`): `open_child` pasa
+  - `F-97d430c466` y `F-a32c9b1cf1` (`39ad3f8`): `open_child` pasa
     `FILE_COMPLETE_IF_OPLOCKED`, y `STATUS_OPLOCK_BREAK_IN_PROGRESS` (código de éxito) cierra
     el handle y da «no se sabe» (`OpenError::Oplock`). Los tests ponen un oplock RWH con
     `rewall_sys::test_support::Oplock` (feature `test-support`) y consultan en otro hilo con
     10 s de límite: antes se colgaban.
-  - `F-a3836e2f6b` y `F-c99d4aa839` (`1449d32`): el último elemento se abre sin
+  - `F-a3836e2f6b` y `F-c99d4aa839` (`639224b`): el último elemento se abre sin
     `FILE_SHARE_WRITE` si se lee su contenido; con un escritor, «no se sabe»
     (`OpenError::InUse`). Vale para el programa y su `.mui`.
-  - `F-cf1309bf8d` y `F-a7cbc9f7f9` (`67e7757`): `open_in` rechaza las carpetas que distinguen
+  - `F-cf1309bf8d` y `F-a7cbc9f7f9` (`d7d9541`): `open_in` rechaza las carpetas que distinguen
     mayúsculas (`OpenError::CaseSensitive`). La condición del hallazgo se cumple en este PC:
     `fsutil` la activa sin administrador, y la ruta en minúsculas de `App.exe` abría `app.exe`.
-  - `X-e3ce282cb3` y `X-ed8fda0091` (`60ca5dc`): la CLI lee la copia de `--state` con
+  - `X-e3ce282cb3` y `X-ed8fda0091` (`d772e60`): la CLI lee la copia de `--state` con
     `rewall_sys::read_local_file` (nuevo) y la analiza con `parse_state`; `read_state_file`
     sigue en `rewall-netsh` para rutas de confianza. Fallaban un *junction* (se leía), un
     oplock (se colgaba) y, elevado, un enlace simbólico a `\\192.0.2.1\recurso` (Windows lo
@@ -222,22 +222,22 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
   test escrito antes y que fallaba con el código de entonces:
-  - `F-6244f84f28` y `F-4c98b15fdb` (`f42f196`): `NetshError::Xml` guarda el texto de
+  - `F-6244f84f28` y `F-4c98b15fdb` (`a98a23d`): `NetshError::Xml` guarda el texto de
     roxmltree con los nombres del archivo recortados (`xml_message`) y con tope de 256
     caracteres.
-  - `F-4b4e80e053` y `F-3374329d17` (`5ce1fb7`): módulo nuevo `rewall_netsh::scan`, que
+  - `F-4b4e80e053` y `F-3374329d17` (`1ed97f9`): módulo nuevo `rewall_netsh::scan`, que
     recorre el texto antes de analizarlo, sin construir nada, y rechaza más de `MAX_NODES`
     (2²⁴ = `MAX_STATE_BYTES` / 16) nodos (`TooManyNodes`); `nodes_limit`, como segunda
     barrera.
-  - `X-1bca15e907` (con `X-05877420ca`) y `X-68fa1faa26` (`be80df1`): `scan` rechaza `xmlns`
+  - `X-1bca15e907` (con `X-05877420ca`) y `X-68fa1faa26` (`64a3972`): `scan` rechaza `xmlns`
     (`Namespace`) y las etiquetas con más de `MAX_ATTRIBUTES` (16) atributos
     (`TooManyAttributes`), con la línea.
-  - **Hallazgo nuevo** (`2a70801`): roxmltree reserva un atributo por cada `=` de todo el
+  - **Hallazgo nuevo** (`92452bc`): roxmltree reserva un atributo por cada `=` de todo el
     texto antes de analizar (64 MiB de `=` subían el pico de memoria comprometida de 257 a
     1053 MB). Tope `MAX_EQUALS_SIGNS` (2²⁰, `TooManyEqualsSigns`).
-  - `F-c2aef2c916` (`40e4691`): la lista de programas ambiguos sale de `ambiguous_text`, que
+  - `F-c2aef2c916` (`c67e05c`): la lista de programas ambiguos sale de `ambiguous_text`, que
     limpia cada ruta antes de meterla en la plantilla; `display_text_lines` se quita.
-  - Endurecimiento (`e9e6c9a`): `display_text` pasa U+2028 y U+2029 a espacio y
+  - Endurecimiento (`9d3eb79`): `display_text` pasa U+2028 y U+2029 a espacio y
     `json_for_terminal` los escapa.
 - **Medido** (2026-12-22): el fixture de amwall (2,9 MB) y un `show state` de este PC
   (Windows 11 26300, 2,3 MB, 622 filtros; con `\Claude\AdminRunner`, fuera del repositorio y
