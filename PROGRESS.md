@@ -49,9 +49,9 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ### 2026-12-22 — Prompt 14d: fusión de la aceptación y cierre de la fase 1
 
 - ***Diff review* de la rama**: 4 hallazgos bajos, arreglados con su test escrito antes: el
-  recorrido previo del XML no cortaba `<!-->` como `roxmltree` (`8f5b8c2`), el coste de
-  comparar candidatos en `resolve` (`c043db5`), los proveedores repetidos en `status`
-  (`de8a666`) y la ruta del programa del dueño plegada en Unicode (`09f10f4`). Los dos primeros
+  recorrido previo del XML no cortaba `<!-->` como `roxmltree` (`9aaa727`), el coste de
+  comparar candidatos en `resolve` (`663f7f8`), los proveedores repetidos en `status`
+  (`3c702a5`) y la ruta del programa del dueño plegada en Unicode (`18a6d47`). Los dos primeros
   los habían introducido arreglos de la auditoría. La segunda vuelta, sin hallazgos.
 - **Fusionada** `feat/fase1-aceptacion` en `main` y borrada. Borrada también `proto/wfp-read`
   (último commit `4658b11`): su código está en `rewall-sys`, y sus resultados, en `SKILLS.md`.
@@ -96,20 +96,20 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
   test escrito antes:
-  - `F-0b89bb2e65` y `X-ebf7ebaeff` (`66d11dc`): **la condición se cumple en este PC**: el SIP
+  - `F-0b89bb2e65` y `X-ebf7ebaeff` (`7443602`): **la condición se cumple en este PC**: el SIP
     de MSI lee la firma abriendo el archivo por su nombre aunque reciba el handle, y un `.msi`
     con nombre `.exe` se verifica igual. `signature()` solo llama a `WinVerifyTrust` (en las
     dos ramas) si `pe::is_image` dice que el handle es un PE; si no, «no se sabe». Fallaban un
     `.cat` y `system.ini` con nombre `.exe` («firmado por Microsoft Windows» y «válida,
     catálogo»). Dos tests con un oplock en el nombre confirman que, con un PE, Windows no abre
     el nombre (por eso no se pasa además un nombre que no se pueda abrir: el hecho se comprueba).
-  - `F-49de038701` (`4fcf3e5`): cada cadena del firmante tiene que acabar en un certificado de
+  - `F-49de038701` (`e0cffe0`): cada cadena del firmante tiene que acabar en un certificado de
     `LocalMachine\Root`; si no, «no válida». Fallaban `curl.exe` y `cmd.exe` con un almacén de
     máquina vacío. **No se pudo reproducir con una raíz de prueba en `CurrentUser\Root`** (lo
     pedía el prompt): sin el aviso de Windows (ProtectedRoots, que escribe CryptSvc) no la
     acepta `WinVerifyTrust`, y el usuario no quiere avisos. El test de administrador con esa
-    raíz (`27e5128`) pasa con y sin el arreglo.
-  - `F-f76bfb6207` (`935c104`): el `.mui` se aceptaba con el mismo nombre simple. Ahora
+    raíz (`ad5b794`) pasa con y sin el arreglo.
+  - `F-f76bfb6207` (`671e5a2`): el `.mui` se aceptaba con el mismo nombre simple. Ahora
     `SignerId`: el DN completo del certificado que firma y la clave de la raíz. Ni la huella ni
     la CA intermedia: Microsoft firma programa y `.mui` con certificados distintos y, en 67 de
     224 pares de System32, de CA intermedias distintas; el DN y la raíz coinciden en 363 de 363.
@@ -129,7 +129,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - `THREAT-MODEL.md` no se toca: los cambios para I24, I26, una invariante nueva de S2 y el
   script de certificados quedan propuestos en "Estado actual".
 - Prompt 14c5 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
-  desde `a369755`, ya corregidos aquí y en el informe; los mensajes de commit conservan los de
+  desde `c567f58`, ya corregidos aquí y en el informe; los mensajes de commit conservan los de
   antes).
 - **Siguiente**: `prompts/14c6-appid-comparacion.md`.
 
@@ -137,18 +137,18 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
   test escrito antes y que fallaba con el código de entonces:
-  - `F-97d430c466` y `F-a32c9b1cf1` (`39ad3f8`): `open_child` pasa
+  - `F-97d430c466` y `F-a32c9b1cf1` (`e2e0266`): `open_child` pasa
     `FILE_COMPLETE_IF_OPLOCKED`, y `STATUS_OPLOCK_BREAK_IN_PROGRESS` (código de éxito) cierra
     el handle y da «no se sabe» (`OpenError::Oplock`). Los tests ponen un oplock RWH con
     `rewall_sys::test_support::Oplock` (feature `test-support`) y consultan en otro hilo con
     10 s de límite: antes se colgaban.
-  - `F-a3836e2f6b` y `F-c99d4aa839` (`639224b`): el último elemento se abre sin
+  - `F-a3836e2f6b` y `F-c99d4aa839` (`8a69bff`): el último elemento se abre sin
     `FILE_SHARE_WRITE` si se lee su contenido; con un escritor, «no se sabe»
     (`OpenError::InUse`). Vale para el programa y su `.mui`.
-  - `F-cf1309bf8d` y `F-a7cbc9f7f9` (`d7d9541`): `open_in` rechaza las carpetas que distinguen
+  - `F-cf1309bf8d` y `F-a7cbc9f7f9` (`fb684eb`): `open_in` rechaza las carpetas que distinguen
     mayúsculas (`OpenError::CaseSensitive`). La condición del hallazgo se cumple en este PC:
     `fsutil` la activa sin administrador, y la ruta en minúsculas de `App.exe` abría `app.exe`.
-  - `X-e3ce282cb3` y `X-ed8fda0091` (`d772e60`): la CLI lee la copia de `--state` con
+  - `X-e3ce282cb3` y `X-ed8fda0091` (`ff949ad`): la CLI lee la copia de `--state` con
     `rewall_sys::read_local_file` (nuevo) y la analiza con `parse_state`; `read_state_file`
     sigue en `rewall-netsh` para rutas de confianza. Fallaban un *junction* (se leía), un
     oplock (se colgaba) y, elevado, un enlace simbólico a `\\192.0.2.1\recurso` (Windows lo
@@ -170,7 +170,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - `THREAT-MODEL.md` no se toca: los cambios para I1, I23, I24 y una invariante nueva de S4
   quedan propuestos en "Estado actual".
 - Prompt 14c4 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
-  desde `a369755`, también los de los arreglos del 14c1, 14c2 y 14c3, ya corregidos aquí y en
+  desde `c567f58`, también los de los arreglos del 14c1, 14c2 y 14c3, ya corregidos aquí y en
   el informe).
 - **Siguiente**: `prompts/14c5-sys-firma.md`.
 
@@ -178,22 +178,22 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
   test escrito antes y que fallaba con el código de entonces:
-  - `F-6244f84f28` y `F-4c98b15fdb` (`a98a23d`): `NetshError::Xml` guarda el texto de
+  - `F-6244f84f28` y `F-4c98b15fdb` (`75d1a53`): `NetshError::Xml` guarda el texto de
     roxmltree con los nombres del archivo recortados (`xml_message`) y con tope de 256
     caracteres.
-  - `F-4b4e80e053` y `F-3374329d17` (`1ed97f9`): módulo nuevo `rewall_netsh::scan`, que
+  - `F-4b4e80e053` y `F-3374329d17` (`d90a3cf`): módulo nuevo `rewall_netsh::scan`, que
     recorre el texto antes de analizarlo, sin construir nada, y rechaza más de `MAX_NODES`
     (2²⁴ = `MAX_STATE_BYTES` / 16) nodos (`TooManyNodes`); `nodes_limit`, como segunda
     barrera.
-  - `X-1bca15e907` (con `X-05877420ca`) y `X-68fa1faa26` (`64a3972`): `scan` rechaza `xmlns`
+  - `X-1bca15e907` (con `X-05877420ca`) y `X-68fa1faa26` (`41abd14`): `scan` rechaza `xmlns`
     (`Namespace`) y las etiquetas con más de `MAX_ATTRIBUTES` (16) atributos
     (`TooManyAttributes`), con la línea.
-  - **Hallazgo nuevo** (`92452bc`): roxmltree reserva un atributo por cada `=` de todo el
+  - **Hallazgo nuevo** (`71951a7`): roxmltree reserva un atributo por cada `=` de todo el
     texto antes de analizar (64 MiB de `=` subían el pico de memoria comprometida de 257 a
     1053 MB). Tope `MAX_EQUALS_SIGNS` (2²⁰, `TooManyEqualsSigns`).
-  - `F-c2aef2c916` (`c67e05c`): la lista de programas ambiguos sale de `ambiguous_text`, que
+  - `F-c2aef2c916` (`d15bca2`): la lista de programas ambiguos sale de `ambiguous_text`, que
     limpia cada ruta antes de meterla en la plantilla; `display_text_lines` se quita.
-  - Endurecimiento (`9d3eb79`): `display_text` pasa U+2028 y U+2029 a espacio y
+  - Endurecimiento (`1ac95b2`): `display_text` pasa U+2028 y U+2029 a espacio y
     `json_for_terminal` los escapa.
 - **Medido** (2026-12-22): el fixture de amwall (2,9 MB) y un `show state` de este PC
   (Windows 11 26300, 2,3 MB, 622 filtros; con `\Claude\AdminRunner`, fuera del repositorio y
@@ -208,7 +208,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - `THREAT-MODEL.md` no se toca: los cambios para I5, I34 y una invariante nueva de los topes
   quedan propuestos en "Estado actual".
 - Prompt 14c3 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
-  desde `a369755`, también los de los arreglos del 14c1 y del 14c2, ya corregidos aquí y en el
+  desde `c567f58`, también los de los arreglos del 14c1 y del 14c2, ya corregidos aquí y en el
   informe).
 - **Siguiente**: `prompts/14c4-sys-archivos.md`.
 
@@ -216,13 +216,13 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
   su test escrito antes y que fallaba con el código de entonces:
-  - `F-e4eea91b07` (`a583dee`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
+  - `F-e4eea91b07` (`aff36e0`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
     añade la prueba `MoreProgramsUnchecked`, que cuenta como un programa sin comprobar: el
     dueño ya no puede salir «NO instalado» y la salida dice «no se pudo comprobar todo porque
     sus filtros nombran más de 8 programas suyos».
-  - `F-8b8a199a8d` (`d724731`): la caché de servicios (y la deduplicación de `gather`) pliega
+  - `F-8b8a199a8d` (`b65a84a`): la caché de servicios (y la deduplicación de `gather`) pliega
     solo ASCII, como el SCM.
-  - `X-e45e7450ad` (`0b1abfe`): **el hecho de Windows se comprobó en vivo y no era el que se
+  - `X-e45e7450ad` (`d4ad5b6`): **el hecho de Windows se comprobó en vivo y no era el que se
     suponía.** El kernel pliega en el `appId` letras no ASCII con su propia tabla (`Ñ Ω Ж Ա Ⅷ
     Ⓐ Ａ`) y deja el Kelvin, el Ångström, el Ohm, `İ`, `ẞ`, `ǅ`, la georgiana y la de Deseret;
     `FwpmGetAppIdFromFileName0` y `dos_to_nt_path` solo pliegan ASCII. Plegar solo ASCII (lo
@@ -252,18 +252,18 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
   su test escrito antes y que fallaba con el código de entonces (miden estados, pasos o bytes,
   no tiempo):
-  - `F-32c312c333` (`a61cf5b`): el simulador guarda un estado por acción y derecho (como mucho
+  - `F-32c312c333` (`48a7f43`): el simulador guarda un estado por acción y derecho (como mucho
     5) y prueba cada dudoso con `Reach` (huecos antes de cada subcapa y adónde lleva cada uno)
     en vez de recombinar todas las subcapas; índices de grupos en `prepare` y `filter_ref`. Un
     test exhaustivo (7381 secuencias) comprueba contra el combinador de antes que no cambia el
     veredicto ni quién lo decide. Sin topes que dejen nada sin probar.
-  - `F-9fc9003852` (`70af850`): `WfpSnapshot` indexa los filtros y las subcapas de cada
+  - `F-9fc9003852` (`6cb2c73`): `WfpSnapshot` indexa los filtros y las subcapas de cada
     proveedor (`filters_of_provider`, `sublayers_of_provider`); `status_report`,
     `own_programs` y `volatile_windows_provider` ya no recorren la foto por cada proveedor.
-  - `F-e51df0231a` (`d835068`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
+  - `F-e51df0231a` (`5fec5bf`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
     `MAX_ENTRIES`; lo que no cabe se cuenta (`not_stored`) y se dice en `rewall status`
     (`uncached_answers` y una nota) y en el resumen de `why --watch`.
-  - `F-a1a1176ba8` (`778264a`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
+  - `F-a1a1176ba8` (`d1a7af9`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
     `dropped`. El índice guarda un número de orden: echar un grupo ya no recalcula el hash de
     las claves de los demás (con rutas largas, el test bajó de 67 s a 0,8 s).
   - Contador de trabajo para los tests: `rewall_model::work` (feature `work-counter`, solo en
@@ -280,7 +280,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ### 2026-12-21 — Prompt 14b: auditoría completa de la fase 1
 
 - **Hecho**: terminada la auditoría completa (skill `security-audit`, *unit review*, Opus 5.5
-  a esfuerzo `high`) del commit `4642cfb` de `feat/fase1-aceptacion` (antes `f6e817c`): relanzado `u011`, segunda
+  a esfuerzo `high`) del commit `98ff456` de `feat/fase1-aceptacion` (antes `f6e817c`): relanzado `u011`, segunda
   comprobación, pasada entre unidades (rondas 1 y 2), *parsers* de `roxmltree`, *history lens*,
   variantes (`v002` y `v003` se relanzaron tras cortarlas el límite de uso) y informe final
   (`final-report.cjs`: *complete*, sin huecos, 0 primitivas, así que no hay paso de cadenas).

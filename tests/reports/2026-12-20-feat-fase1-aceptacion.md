@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `feat/fase1-aceptacion`
-- **Commit probado**: `09f10f4` (prompt 14d, 2026-12-22; el primero fue `ffe76a3`)
+- **Commit probado**: `18a6d47` (prompt 14d, 2026-12-22; el primero fue `ffe76a3`)
 - **Qué cambia**: aceptación de la fase 1 (prompt 14). Tests de administrador de CA4 y CA5, y
   un arreglo: el proveedor de Windows de *edge traversal*, que cambia de GUID en cada
   arranque, ya no sale como de otro programa.
@@ -17,7 +17,7 @@
 | Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner`. Prompt 14c2 (2026-12-22): 15 pasan (uno nuevo) y los 62 de integración, sin restos. Prompt 14c4 (2026-12-22): 16 pasan (uno nuevo) y los 62 de integración, sin restos. Prompt 14c5 (2026-12-22): 22 pasan (seis nuevos, con certificados de prueba) y los 62 de integración, sin restos en WFP ni certificados de prueba. Prompt 14d (2026-12-22, commit probado): 24 pasan y los 62 de integración, sin restos en WFP ni certificados de prueba |
 | Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | ✅ | 28 crates públicos (OSV, que incluye RustSec), **0 avisos** (2026-12-21, dentro de la auditoría completa). `Cargo.lock` no cambia en esta rama |
 | Revisión de seguridad (`security-audit`, auditoría completa, *unit review*) | ⚠️ **25 hallazgos (4 medios, 21 bajos; ninguno alto ni crítico), todos arreglados** en los prompts 14c1 a 14c5 | sección «Auditoría completa» abajo |
-| Revisión de seguridad (`security-audit`, *diff review* de la rama) | ✅ | `gate` 0 en las dos vueltas. La primera (`15a7a77`) encontró 2 bajos y 2 restos de la auditoría, **los 4 arreglados**; la segunda (`09f10f4`), 0 hallazgos. Sección «*Diff review* de la rama» abajo |
+| Revisión de seguridad (`security-audit`, *diff review* de la rama) | ✅ | `gate` 0 en las dos vueltas. La primera (`5526f97`) encontró 2 bajos y 2 restos de la auditoría, **los 4 arreglados**; la segunda (`18a6d47`), 0 hallazgos. Sección «*Diff review* de la rama» abajo |
 | Sin restos de los tests en WFP | ✅ | 0 coincidencias (`RESTOS:` de `run-admin-tests.ps1`, y 0 en un `show state` tomado después) |
 | Prueba manual | ✅ | CA4 y CA6 en vivo, como administrador, en `release` (abajo) |
 
@@ -97,7 +97,7 @@ Ningún test existente se ha cambiado.
 
 ## Auditoría completa de la fase 1 (prompt 14b, 2026-12-21)
 
-Skill `security-audit`, modo *unit review*, sobre el commit `4642cfb` de esta rama (`f6e817c` antes de borrar el prompt 14b del historial; el código es el mismo). Modelo
+Skill `security-audit`, modo *unit review*, sobre el commit `98ff456` de esta rama (`f6e817c` antes de borrar el prompt 14b del historial; el código es el mismo). Modelo
 `claude-opus-5-5`, esfuerzo `high`, agentes de solo lectura (`run-agents.cjs --harness claude`).
 Lo que sale de la skill (paquetes, respuestas, informes y `FINAL-REPORT.md`) se queda en el
 PC, en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\`, no en el repositorio.
@@ -124,32 +124,32 @@ usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación ex
 
 | # | Id | Severidad | Hallazgo | Qué se hace |
 | --- | --- | --- | --- | --- |
-| 1 | `X-e3ce282cb3` | medio (condicional) | La copia de `--state` se abre sin controlar enlaces ni unidades de red | arreglado (`d772e60`) |
-| 2 | `F-97d430c466` | medio | Abrir un ejecutable puede esperar sin límite (falta `FILE_COMPLETE_IF_OPLOCKED`) | arreglado (`39ad3f8`) |
-| 22 | `F-a32c9b1cf1` | bajo | Mismo defecto que el 2, vista desde `files.rs` | arreglado (`39ad3f8`, con el 2) |
-| 3 | `F-0b89bb2e65` | medio (condicional) | La firma recibe la ruta real además del handle | arreglado (`66d11dc`) |
-| 4 | `X-ebf7ebaeff` | medio (condicional; 2.ª comprobación *unclear*) | Lo mismo en la rama de catálogo | arreglado (`66d11dc`, con el 3) |
-| 23 | `F-f76bfb6207` | bajo | El `.mui` se acepta si el firmante tiene el mismo nombre, sin comparar el certificado | arreglado (`935c104`) |
-| 24 | `F-49de038701` | bajo (condicional) | La verificación de firma acepta raíces del almacén del usuario | arreglado (`4fcf3e5`; test de administrador `27e5128`) |
-| 19 | `F-a3836e2f6b` | bajo | Firma y versión se leen de un handle con `FILE_SHARE_WRITE` | arreglado (`639224b`) |
-| 21 | `F-c99d4aa839` | bajo | Mismo defecto que el 19 | arreglado (`639224b`, con el 19) |
-| 20 | `F-cf1309bf8d` | bajo | Carpetas sensibles a mayúsculas: la ruta en minúsculas de WFP abre otro archivo | arreglado (`d7d9541`) |
-| 25 | `F-a7cbc9f7f9` | bajo (condicional) | Mismo defecto que el 20 | arreglado (`d7d9541`, con el 20; la condición se cumple en este PC) |
-| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglado (`c67e05c`); endurecimiento U+2028/U+2029 (`9d3eb79`) |
-| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglado (`a98a23d`) |
-| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglado (`a98a23d`, con el 13) |
-| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglado (`1ed97f9`): `MAX_NODES` 2²⁴; real, un nodo cada 16,3–16,5 bytes |
-| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglado (`1ed97f9`, con el 15) |
-| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglado (`64a3972`): `xmlns` rechazado; real, ninguno |
-| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglado (`64a3972`, con el 17): `MAX_ATTRIBUTES` 16; real, 1 |
-| — | nuevo (14c3) | bajo | `roxmltree` reserva memoria según los `=` de todo el texto | arreglado (`92452bc`): `MAX_EQUALS_SIGNS` 2²⁰; real, 1452–2348 |
-| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`a61cf5b`) |
-| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`70af850`) |
-| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`d835068`) |
-| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`778264a`) |
-| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`a583dee`) |
-| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`d724731`) |
-| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`0b1abfe`); decisión abajo: no se pliega solo ASCII |
+| 1 | `X-e3ce282cb3` | medio (condicional) | La copia de `--state` se abre sin controlar enlaces ni unidades de red | arreglado (`ff949ad`) |
+| 2 | `F-97d430c466` | medio | Abrir un ejecutable puede esperar sin límite (falta `FILE_COMPLETE_IF_OPLOCKED`) | arreglado (`e2e0266`) |
+| 22 | `F-a32c9b1cf1` | bajo | Mismo defecto que el 2, vista desde `files.rs` | arreglado (`e2e0266`, con el 2) |
+| 3 | `F-0b89bb2e65` | medio (condicional) | La firma recibe la ruta real además del handle | arreglado (`7443602`) |
+| 4 | `X-ebf7ebaeff` | medio (condicional; 2.ª comprobación *unclear*) | Lo mismo en la rama de catálogo | arreglado (`7443602`, con el 3) |
+| 23 | `F-f76bfb6207` | bajo | El `.mui` se acepta si el firmante tiene el mismo nombre, sin comparar el certificado | arreglado (`671e5a2`) |
+| 24 | `F-49de038701` | bajo (condicional) | La verificación de firma acepta raíces del almacén del usuario | arreglado (`e0cffe0`; test de administrador `ad5b794`) |
+| 19 | `F-a3836e2f6b` | bajo | Firma y versión se leen de un handle con `FILE_SHARE_WRITE` | arreglado (`8a69bff`) |
+| 21 | `F-c99d4aa839` | bajo | Mismo defecto que el 19 | arreglado (`8a69bff`, con el 19) |
+| 20 | `F-cf1309bf8d` | bajo | Carpetas sensibles a mayúsculas: la ruta en minúsculas de WFP abre otro archivo | arreglado (`fb684eb`) |
+| 25 | `F-a7cbc9f7f9` | bajo (condicional) | Mismo defecto que el 20 | arreglado (`fb684eb`, con el 20; la condición se cumple en este PC) |
+| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglado (`d15bca2`); endurecimiento U+2028/U+2029 (`1ac95b2`) |
+| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglado (`75d1a53`) |
+| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglado (`75d1a53`, con el 13) |
+| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglado (`d90a3cf`): `MAX_NODES` 2²⁴; real, un nodo cada 16,3–16,5 bytes |
+| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglado (`d90a3cf`, con el 15) |
+| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglado (`41abd14`): `xmlns` rechazado; real, ninguno |
+| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglado (`41abd14`, con el 17): `MAX_ATTRIBUTES` 16; real, 1 |
+| — | nuevo (14c3) | bajo | `roxmltree` reserva memoria según los `=` de todo el texto | arreglado (`71951a7`): `MAX_EQUALS_SIGNS` 2²⁰; real, 1452–2348 |
+| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`48a7f43`) |
+| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`6cb2c73`) |
+| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`5fec5bf`) |
+| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`d1a7af9`) |
+| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`aff36e0`) |
+| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`b65a84a`) |
+| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`d4ad5b6`); decisión abajo: no se pliega solo ASCII |
 
 **Arreglos del prompt 14c1** (2026-12-22): cada test se escribió antes del arreglo y falló con
 el código de entonces; miden estados, pasos o bytes, no tiempo (los pasos, con el contador
@@ -277,28 +277,28 @@ existente se tocó. `scripts/check.ps1` pasa, y los tests de administrador tambi
 nuevo, y los 62 de integración, elevados, sin restos). Las consultas con oplock corren en otro
 hilo con 10 s de límite, para que un fallo no cuelgue la suite.
 
-- `F-97d430c466` y `F-a32c9b1cf1` (`39ad3f8`): `un_oplock_sobre_el_programa_no_cuelga_la_identidad`
+- `F-97d430c466` y `F-a32c9b1cf1` (`e2e0266`): `un_oplock_sobre_el_programa_no_cuelga_la_identidad`
   y `un_oplock_sobre_el_mui_no_cuelga_la_identidad` se colgaban (10 s y fuera). `open_child`
   pasa `FILE_COMPLETE_IF_OPLOCKED`; ante `STATUS_OPLOCK_BREAK_IN_PROGRESS` (un código de
   **éxito**, con el handle abierto) lo cierra y responde «no se sabe» (`OpenError::Oplock`).
   El oplock lo pone `rewall_sys::test_support::Oplock` (RWH, `FSCTL_REQUEST_OPLOCK`, solo en
   tests y con la feature `test-support`), y el ayudante comprueba además que la consulta llegó
   a romperlo.
-- `F-a3836e2f6b` y `F-c99d4aa839` (`639224b`): con otro programa escribiendo el archivo,
+- `F-a3836e2f6b` y `F-c99d4aa839` (`8a69bff`): con otro programa escribiendo el archivo,
   `un_programa_que_otro_esta_escribiendo_no_tiene_identidad` daba una identidad y
   `un_mui_que_otro_esta_escribiendo_no_se_usa` abría el `.mui`. El último elemento se abre sin
   `FILE_SHARE_WRITE` cuando se lee su contenido (`share_for`): nadie puede escribirlo mientras
   tanto y, si alguien ya lo tenía abierto para escribir, `STATUS_SHARING_VIOLATION` da «no se
   sabe» (`OpenError::InUse`). Las carpetas y las consultas de atributos siguen compartidas del
   todo; un programa en marcha se sigue leyendo (su sección de imagen no es de escritura).
-- `F-cf1309bf8d` y `F-a7cbc9f7f9` (`d7d9541`): en una carpeta con la distinción de mayúsculas
+- `F-cf1309bf8d` y `F-a7cbc9f7f9` (`fb684eb`): en una carpeta con la distinción de mayúsculas
   activada (con `fsutil`, sin administrador: el hallazgo condicional se cumple en este PC) y
   `App.exe` y `app.exe`, `real_case` de la ruta de `App.exe` en minúsculas devolvía
   `…\app.exe`, el otro archivo. `open_in` consulta `FILE_CASE_SENSITIVE_INFO` en cada carpeta en
   la que busca un nombre y, si alguna distingue mayúsculas, «no se sabe»
   (`OpenError::CaseSensitive`); también si está en medio de la ruta. Un sistema de archivos sin
   esa consulta (FAT, exFAT, CDFS) cuenta como que no las distingue.
-- `X-e3ce282cb3` y `X-ed8fda0091` (`d772e60`): la copia de `--state` se leía con `File::open`.
+- `X-e3ce282cb3` y `X-ed8fda0091` (`ff949ad`): la copia de `--state` se leía con `File::open`.
   Fallaban: `la_copia_no_se_lee_a_traves_de_un_enlace` (un *junction*: la copia se leía),
   `una_copia_con_un_oplock_no_cuelga_rewall` (se colgaba) y, elevado,
   `la_copia_de_state_no_sigue_un_enlace_a_la_red` (un enlace simbólico a
@@ -324,7 +324,7 @@ fixture ni golden existente se tocó. `scripts/check.ps1` pasa (431 tests), y lo
 administrador también (22, seis nuevos, y los 62 de integración, elevados, sin restos en WFP y
 sin certificados de prueba).
 
-- `F-0b89bb2e65` y `X-ebf7ebaeff` (`66d11dc`): **la condición se cumple en este PC**. Con el
+- `F-0b89bb2e65` y `X-ebf7ebaeff` (`7443602`): **la condición se cumple en este PC**. Con el
   handle de `hosts` y el nombre de un `.msi` firmado, `WinVerifyTrust` da `TRUST_E_BAD_DIGEST`:
   el SIP de MSI leyó la firma abriendo el nombre y el resumen salió del handle; y un `.msi` con
   nombre `.exe` se verifica igual («válida», editor del `.msi`). Si el nombre es ya un enlace a
@@ -342,7 +342,7 @@ sin certificados de prueba).
   **Decisión**: no se pasa además un nombre que no se pueda abrir. Con el PE, el hecho de
   Windows que decidiría el arreglo (si abre el nombre) sí se comprueba (el oplock), y los
   tests lo vigilan en cualquier Windows donde se ejecuten.
-- `F-49de038701` (`4fcf3e5`): si la verificación sale bien, cada cadena del firmante
+- `F-49de038701` (`e0cffe0`): si la verificación sale bien, cada cadena del firmante
   (`pChainContext`) tiene que acabar en un certificado de `LocalMachine\Root` (que trae también
   las de `AuthRoot`); si no, «no válida» y, si Windows no deja la cadena, «no se sabe».
   Fallaban `una_firma_incrustada_cuya_raiz_no_es_del_equipo_no_es_valida` (`curl.exe`) y
@@ -352,10 +352,10 @@ sin certificados de prueba).
   puede sin el aviso de Windows: ese almacén solo da por buenas las raíces de
   `ProtectedRoots`, que escribe CryptSvc tras el aviso que pulsa el usuario (y el usuario no
   quiere avisos). Escrita a mano en el registro, `WinVerifyTrust` no la acepta (tampoco la de
-  directiva del usuario). El test de administrador con esa raíz (`27e5128`,
+  directiva del usuario). El test de administrador con esa raíz (`ad5b794`,
   `una_firma_cuya_raiz_solo_es_del_usuario_no_es_valida`) pasa con y sin el arreglo; lo deja
   vigilado en un Windows que sí la aceptara.
-- `F-f76bfb6207` (`935c104`): el `.mui` se aceptaba con el mismo nombre simple del firmante.
+- `F-f76bfb6207` (`671e5a2`): el `.mui` se aceptaba con el mismo nombre simple del firmante.
   Comparar la huella o la clave del certificado no sirve: en este PC, Microsoft firma cada
   programa y su `.mui` con certificados y claves distintos y, en 67 de 224 pares de System32,
   de CA intermedias distintas (PCA 2011 y PCA 2026), siempre con el mismo DN y la misma raíz
@@ -394,11 +394,11 @@ sin certificados de prueba).
   (`PLANS.md`), cuando se implemente el borrado.
 - `X-ed8fda0091` (sin efecto de seguridad según la 2.ª comprobación): `File::open` de la copia
   de `--state` sin `FILE_COMPLETE_IF_OPLOCKED`. Comparte causa con el 1 y el 2: arreglado de
-  paso en el 14c4 (`d772e60`, con su test).
+  paso en el 14c4 (`ff949ad`, con su test).
 
 **Hechos para los dueños** (14; comportamiento de Windows fuera del repositorio): 8 deciden un
 hallazgo condicional (los arreglos no dependen de ellos), 2 son de las consolas con U+2028 y
-U+2029 (endurecido en el 14c3, `9d3eb79`), 2 son de SIP y catálogo de `wintrust` (los
+U+2029 (endurecido en el 14c3, `1ac95b2`), 2 son de SIP y catálogo de `wintrust` (los
 cubre el 3; el 14c5 comprobó que el SIP de MSI sí abre el archivo por su nombre), 1 es el tipo de acción desconocido de WFP y 1, los avisos de RustSec: ese se
 resolvió con la comprobación de dependencias (0 avisos).
 
@@ -409,10 +409,10 @@ medio. Cada test se escribió antes que su arreglo y se vio fallar.
 
 | Hallazgo | Severidad | Origen | Qué se hace |
 | --- | --- | --- | --- |
-| El recorrido previo del XML daba por cerrado `<!-->` y `roxmltree` no: unas comillas dentro del comentario escondían etiquetas, y los topes de `xmlns` y de atributos no se comprobaban (S1, W5) | bajo | lo introdujo el 14c3 | arreglado (`8f5b8c2`) |
-| `resolve` recalculaba la clave de hasta 32 candidatos por cada ruta de las reglas (S4, W5) | bajo | lo introdujo el 14c2 | arreglado (`c043db5`) |
-| Proveedores con la misma clave en una copia manipulada: `status` recorría todos sus filtros por cada uno (W5) | bajo | quedaba abierto de `F-9fc9003852` | arreglado (`de8a666`) |
-| La ruta del programa del dueño se pasaba a minúsculas Unicode antes de buscarlo: con el signo Kelvin o la `İ` se buscaba otro archivo (I13, W2) | bajo | anterior a la rama, variante de `X-e45e7450ad` | arreglado (`09f10f4`) |
+| El recorrido previo del XML daba por cerrado `<!-->` y `roxmltree` no: unas comillas dentro del comentario escondían etiquetas, y los topes de `xmlns` y de atributos no se comprobaban (S1, W5) | bajo | lo introdujo el 14c3 | arreglado (`9aaa727`) |
+| `resolve` recalculaba la clave de hasta 32 candidatos por cada ruta de las reglas (S4, W5) | bajo | lo introdujo el 14c2 | arreglado (`663f7f8`) |
+| Proveedores con la misma clave en una copia manipulada: `status` recorría todos sus filtros por cada uno (W5) | bajo | quedaba abierto de `F-9fc9003852` | arreglado (`3c702a5`) |
+| La ruta del programa del dueño se pasaba a minúsculas Unicode antes de buscarlo: con el signo Kelvin o la `İ` se buscaba otro archivo (I13, W2) | bajo | anterior a la rama, variante de `X-e45e7450ad` | arreglado (`18a6d47`) |
 
 - **Mirado y descartado**: un `?>` dentro de un valor de la declaración XML (`roxmltree` no
   admite `<` en un valor) y el mismo `<!-->` en `trim.rs` (solo elige mal la raíz, y el

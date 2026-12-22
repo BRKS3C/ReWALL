@@ -1369,6 +1369,9 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     cada commit viejo con el nuevo por su fecha de autor y su asunto (prompt 14d).
   - GitHub sigue sirviendo los commits huérfanos a quien conozca su SHA hasta su limpieza
     interna. Para borrarlos en el acto: soporte de GitHub o recrear el repositorio.
+  - Con `-- main` reescribe todo el historial, y con 207 commits tarda unos minutos: lanzarlo en
+    segundo plano. ⚠️ Sin probar: `-- <primer commit que tocó el prompt>^..main` haría solo
+    los que cambian.
   - `git filter-repo` no está instalado; `filter-branch` basta para repositorios pequeños.
   - **Otras ramas**: si una rama viva contiene el prompt en
     su historial (`git log --all --oneline -- "$P"`), después de subir `main` se reescribe
