@@ -1309,7 +1309,7 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra en el prompt 35).
 
 ### Slint: ventana, Mica y compilación
-- **Cuándo**: la ventana de ReWALL (D1; prompts 17c, 32, 32b y 92).
+- **Cuándo**: la ventana de ReWALL (D1; prompts 32, 32b y 92).
 - **Cómo**: `slint` 1.19.1 sin las *features* por defecto y con `std`, `compat-1-2`,
   `backend-winit`, `renderer-femtovg`, `accessibility` y `raw-window-handle-06`; `slint-build` compila
   el `.slint`. Mica: ventana con fondo transparente, `DWMWA_SYSTEMBACKDROP_TYPE` =
@@ -1333,8 +1333,45 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   set*, 95 MB privados, CPU 0 en 60 s y 11,8 MB de `.exe`.
 - **Comprobado**: 2026-12-22 (prompts 16 y 17).
 
+### Fondos animados en Slint: dibujo, consumo y contraste
+- **Cuándo**: los fondos de la ventana (D25; prompt 32b).
+- **Cómo** (`prototypes/ui/slint/` de `proto/ui`):
+  - La geometría de cada instante se calcula en Rust, sin Slint (`src/fondos.rs`): depende solo del
+    tiempo y del tamaño, así que se puede testear, capturar y repetir. `ui/fondos.slint` la dibuja con
+    `Path { fit: preserve; commands: … }`, cuyas unidades son entonces píxeles lógicos.
+  - Un `Timer` a 20 fotogramas por segundo (10 en la lluvia) cambia el tiempo. Con `animation-tick()`
+    se dibujaría a la velocidad de la pantalla.
+  - **Capas**: `cache-rendering-hint: true` en lo que no se mueve, también en todo el contenido de la
+    ventana. Baja la CPU entre 2 y 5 veces.
+  - **Cuándo se mueve** (`win::a_la_vista` y `quiere_animaciones`): `GetForegroundWindow` es la
+    nuestra, no está minimizada, `WindowFromPoint` la encuentra en alguno de nueve puntos y
+    `SPI_GETCLIENTAREAANIMATION` no está quitado. Parado, se mira cada 500 ms: 0 de CPU.
+  - **Contraste** (`src/contraste.rs`): `take_snapshot()` de la ventana sin texto y con cada color de
+    texto por separado. Lo que cambia son letras; se busca el peor fondo a 3 px de ellas.
+  - **GIF** (`src/grabar.rs`): también con `take_snapshot()`, sin copiar la pantalla. Lo que no cambia
+    va transparente: de 4 MB a 0,3.
+  - Consumo: `medir-fondos.ps1`, con todos los fondos a la vez en 70 s.
+- **Ojo**:
+  - Un `Text` que cambia de color se dibuja entero otra vez, línea a línea: con 52 columnas de letras,
+    9 ms por fotograma. Se dejan quietas en una capa y se mueven rectángulos con degradado que las
+    tapan.
+  - `@radial-gradient(circle, …)` llega al 100 % en las esquinas: para que no se vea el cuadrado, tiene
+    que apagarse al 70 %.
+  - El tamaño real de la ventana llega después del primer dibujo: rehacer la geometría con
+    `changed width` y `changed height`.
+  - Los contadores de GPU de `Get-Counter` van en el idioma de Windows; la clase CIM
+    `Win32_PerfRawData_GPUPerformanceCounters_GPUEngine`, no. La `PerfFormattedData` redondea a
+    enteros y da 0.
+  - Para dar el foco a una ventana desde un script hay que pulsar antes una tecla (Alt): si no,
+    `SetForegroundWindow` no hace nada.
+  - `DWMWA_CAPTION_COLOR`, `DWMWA_TEXT_COLOR` y `DWMWA_BORDER_COLOR` pintan la barra de título, solo en
+    Windows 11.
+- **Medido** (2026-12-22, `release`, 60 s, 1040 x 760): del 0,96 % (`rejilla`) al 1,92 % (`radar`) de un
+  núcleo, 0,2 % de GPU o menos y entre 92 y 102 MB de *working set*.
+- **Comprobado**: 2026-12-22 (prompt 17c), Windows 11 y escala del 100 %.
+
 ### Bandeja: icono, menú y RAM
-- **Cuándo**: la parte residente de `rewall-ui` (prompt 30) y el icono (prompt 17b).
+- **Cuándo**: la parte residente de `rewall-ui` (prompt 30). El icono, en "Iconos: del SVG al `.ico`".
 - **Cómo** (`prototypes/ui/bandeja/src/`):
   - Ventana oculta de nivel superior, `Shell_NotifyIconW` con `NOTIFYICON_VERSION_4` (el suceso va en
     la parte baja de `lParam` y el punto, en `wParam`) y volver a poner el icono con el mensaje

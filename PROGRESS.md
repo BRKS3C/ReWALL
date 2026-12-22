@@ -43,16 +43,38 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
   `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
 - **Interfaz (D1, cerrada)**: la ventana se hace con **Slint** (elección del usuario). Los
-  prototipos siguen en la rama `proto/ui`, sin fusionar: los usan los prompts 17c, 30, 32 y 32b, y se
+  prototipos siguen en la rama `proto/ui`, sin fusionar: los usan los prompts 30, 32 y 32b, y se
   borran en el 35.
 - **Peticiones nuevas del usuario** (2026-12-22): logo de estilo hacker (R43), fondos para elegir
-  (R44) y botón de actualizar (R45, D22). Tienen sus prompts: 17b, 17c, 32b y, para la fase 5, 90 a
-  92.
+  (R44) y botón de actualizar (R45, D22). El logo y los fondos ya
+  están elegidos; quedan los prompts 32b y, para la fase 5, 90 a 92.
 - **Logo** (D24): elegido por Claude por encargo del usuario, en `assets/logo/`. Las otras propuestas
   siguen en `assets/logo/propuestas/` hasta que el usuario dé el visto bueno.
-- **Siguiente paso**: `prompts/17c-estilo-y-fondos.md`.
+- **Estilo y fondos** (D25): tema propio y siete fondos en el prototipo de Slint, con `muro` de fábrica,
+  también elegidos por Claude por encargo. Falta el visto bueno del usuario: se ven con
+  `prototypes\ui\target\release\proto-slint.exe --animar si` (F2 cambia de fondo).
+- **Siguiente paso**: `prompts/18-textos-diagnostico.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 17c: tema propio y fondos en el prototipo de Slint
+
+- **El usuario delegó la elección** (se fue a dormir) y lo verá después. Elegido (D25): los siete fondos,
+  con `muro` de fábrica, el tema propio y el verde de marca como acento.
+- **Hecho** en `proto/ui` (subida, no se fusiona): el logo en la ventana y en la barra de título, el tema
+  propio y los fondos `terminal`, `lluvia`, `rejilla`, `circuito`, `radar` y `muro`, además de
+  `sistema`. `muro` no estaba en el prompt: es un muro de celdas con la forma del logo en el que los
+  paquetes pasan o se quedan.
+- **Medido** (60 s, `release`): como mucho el 1,92 % de un núcleo (0,16 % del equipo) y el 0,2 % de la GPU;
+  sin el foco, tapada o minimizada, 0. La primera versión de la lluvia gastaba el 9 % de un núcleo. El
+  peor contraste es 6,6:1 en el tema propio y 4,8:1 en el claro.
+- **Ojo**: este PC tiene quitadas las animaciones de Windows, así que los fondos salen quietos si no se
+  pide lo contrario (`--animar si`). Por eso el prompt 32b lleva un ajuste «Movimiento».
+- **Sin probar**: Windows 10, gráficas integradas, escalas reales mayores del 100 % y contraste con Mica.
+- **Tests**: no hay (código de usar y tirar); `fmt` y `clippy` limpios en los crates tocados. El código de
+  ReWALL no cambia. Dependencias del prototipo: los mismos 7 avisos de crates sin mantenimiento.
+- Prompt 17c borrado (también del historial).
+- **Siguiente**: `prompts/18-textos-diagnostico.md`.
 
 ### 2026-12-22 — Prompt 17b: logo de ReWALL
 
