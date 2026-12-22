@@ -52,14 +52,33 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   encargo. **El usuario no los quiere animados**: van quietos y sin ajuste de movimiento. Falta su visto
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
-- **Textos** (R42): el diagnóstico sale en español o en inglés; `status` y la CLI, solo en español hasta
-  el prompt 19.
-- **Para que lo mire el usuario** (prompt 18): el añadido `(assumed)` de S2 en `THREAT-MODEL.md` y el
-  test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»» (motivo, en
-  `tests/reports/2026-12-22-feat-textos-diag.md`).
-- **Siguiente paso**: `prompts/19-textos-cli.md`.
+- **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
+- **Para que lo mire el usuario** (prompts 18 y 19):
+  - los añadidos `(assumed)` de S2 y S4 en `THREAT-MODEL.md`;
+  - el test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»»
+    (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
+  - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
+    español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
+- **Siguiente paso**: `prompts/20-diag-mayusculas-y-grupos.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 19: textos de `status`, la CLI y los errores en español e inglés
+
+- **Fusionado en `main`**: el idioma lo da `System::lang`, que `LiveSystem` lee de Windows. Los textos de
+  `status` están en `rewall-diag/src/texts/status.rs`, y los de la CLI, en `rewall-cli/src/texts/`.
+- **Los errores son datos**: `UsageError` (uso), `WfpReason` (leer WFP, también en
+  `EventCollection::Unknown`) y `NetshError` con `Place` y `XmlError` (la copia de netsh). Los de un XML
+  mal formado salían siempre en inglés; ahora, en los dos idiomas y con su línea y columna.
+- **`tests/integration/textos.rs`** recorre los textos en el código fuente: falla si uno queda sin
+  traducir, con español en el inglés o suelto fuera de una pareja.
+- **Comprobado**: los golden en español no han cambiado, y 325 órdenes sobre la copia real dan lo mismo
+  byte a byte que antes. En vivo, `status`, `why` y `why --last` en los dos idiomas; el inglés, leído
+  entero. Para repetirlo: el ejemplo `rewall_lang` (`SKILLS.md`, "Textos en español e inglés").
+- **Tests**: 483 en verde (24 nuevos) y 25 de administrador (1 nuevo), sin restos. *Diff review* sin
+  hallazgos. Informe: `tests/reports/2026-12-22-feat-textos-cli.md`.
+- Prompt 19 borrado (también del historial).
+- **Siguiente**: `prompts/20-diag-mayusculas-y-grupos.md`.
 
 ### 2026-12-22 — Prompt 18: textos del diagnóstico en español e inglés, logo y fondos
 
