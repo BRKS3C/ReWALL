@@ -42,6 +42,84 @@ pub enum KnownObjectKind {
     SubLayer,
 }
 
+/// El nombre legible de un objeto de la tabla. El texto, en cada idioma, en `texts/owner.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnownName {
+    WindowsFirewall,
+    FirewallServicesAndQuarantine,
+    FirewallServices,
+    FirewallQuarantine,
+    FirewallEnterpriseData,
+    FirewallTenantRestrictions,
+    FirewallAppIsolation,
+    FirewallIpsec,
+    WindowsIke,
+    WindowsIpsecPolicyAgent,
+    WindowsIpsecDosProtection,
+    WindowsTcpChimney,
+    WindowsTcpTemplates,
+    WindowsTeredoFirewall,
+    WindowsEdgeTraversal,
+    WindowsNetworkDataUsage,
+    Inspection,
+    Teredo,
+    TeredoAuthorization,
+    TcpChimney,
+    TcpTemplates,
+    IpsecSecurityRealm,
+    SecureSockets,
+    LegacyIpsec,
+    Universal,
+    IpsecDosProtection,
+    IpsecForwardTunnel,
+    IpsecTunnel,
+    RpcAudit,
+    Simplewall,
+    Amwall,
+    Rewall,
+    RewallTests,
+}
+
+impl KnownName {
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 33] = [
+        Self::WindowsFirewall,
+        Self::FirewallServicesAndQuarantine,
+        Self::FirewallServices,
+        Self::FirewallQuarantine,
+        Self::FirewallEnterpriseData,
+        Self::FirewallTenantRestrictions,
+        Self::FirewallAppIsolation,
+        Self::FirewallIpsec,
+        Self::WindowsIke,
+        Self::WindowsIpsecPolicyAgent,
+        Self::WindowsIpsecDosProtection,
+        Self::WindowsTcpChimney,
+        Self::WindowsTcpTemplates,
+        Self::WindowsTeredoFirewall,
+        Self::WindowsEdgeTraversal,
+        Self::WindowsNetworkDataUsage,
+        Self::Inspection,
+        Self::Teredo,
+        Self::TeredoAuthorization,
+        Self::TcpChimney,
+        Self::TcpTemplates,
+        Self::IpsecSecurityRealm,
+        Self::SecureSockets,
+        Self::LegacyIpsec,
+        Self::Universal,
+        Self::IpsecDosProtection,
+        Self::IpsecForwardTunnel,
+        Self::IpsecTunnel,
+        Self::RpcAudit,
+        Self::Simplewall,
+        Self::Amwall,
+        Self::Rewall,
+        Self::RewallTests,
+    ];
+}
+
 /// Dónde buscar un producto para saber si sigue instalado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstallHints {
@@ -68,8 +146,7 @@ impl InstallHints {
 pub struct KnownObject {
     pub key: Guid,
     pub object: KnownObjectKind,
-    /// Nombre legible para el usuario, en español.
-    pub name: &'static str,
+    pub name: KnownName,
     pub category: KnownCategory,
     pub hints: InstallHints,
 }
@@ -150,7 +227,7 @@ const AMWALL: InstallHints = InstallHints {
 
 const fn provider(
     key: Guid,
-    name: &'static str,
+    name: KnownName,
     category: KnownCategory,
     hints: InstallHints,
 ) -> KnownObject {
@@ -165,7 +242,7 @@ const fn provider(
 
 const fn sublayer(
     key: Guid,
-    name: &'static str,
+    name: KnownName,
     category: KnownCategory,
     hints: InstallHints,
 ) -> KnownObject {
@@ -180,49 +257,50 @@ const fn sublayer(
 
 use InstallHints as H;
 use KnownCategory::{Firewall, Rewall, RewallTests, Windows, WindowsFirewall};
+use KnownName as Name;
 
 const KNOWN: &[KnownObject] = &[
     // --- Microsoft: proveedores -------------------------------------------------------------
     provider(
         wk::FWPM_PROVIDER_MPSSVC_WF,
-        "Firewall de Windows",
+        Name::WindowsFirewall,
         WindowsFirewall,
         MPSSVC,
     ),
     provider(
         wk::FWPM_PROVIDER_MPSSVC_WSH,
-        "Firewall de Windows: protección de servicios y cuarentena",
+        Name::FirewallServicesAndQuarantine,
         WindowsFirewall,
         MPSSVC,
     ),
     provider(
         wk::FWPM_PROVIDER_MPSSVC_EDP,
-        "Firewall de Windows: protección de datos empresariales",
+        Name::FirewallEnterpriseData,
         WindowsFirewall,
         MPSSVC,
     ),
     provider(
         wk::FWPM_PROVIDER_MPSSVC_TENANT_RESTRICTIONS,
-        "Firewall de Windows: restricciones de espacio empresarial",
+        Name::FirewallTenantRestrictions,
         WindowsFirewall,
         MPSSVC,
     ),
     provider(
         wk::FWPM_PROVIDER_MPSSVC_APP_ISOLATION,
-        "Firewall de Windows: aislamiento de aplicaciones",
+        Name::FirewallAppIsolation,
         WindowsFirewall,
         MPSSVC,
     ),
     // "Proveedor de Microsoft Windows Defender Firewall IPsec", servicio `MPSSVC`.
     provider(
         Guid::from_u128(0x1bebc969_61a5_4732_a177_847a0817862a),
-        "Firewall de Windows: IPsec",
+        Name::FirewallIpsec,
         WindowsFirewall,
         MPSSVC,
     ),
     provider(
         wk::FWPM_PROVIDER_IKEEXT,
-        "IKE y AuthIP de Windows (IKEEXT)",
+        Name::WindowsIke,
         Windows,
         H {
             services: &["IKEEXT"],
@@ -232,7 +310,7 @@ const KNOWN: &[KnownObject] = &[
     // "Agente de directiva IPsec de Microsoft Windows", servicio `Policyagent`.
     provider(
         Guid::from_u128(0xaa6a7d87_7f8f_4d2a_be53_fda555cd5fe3),
-        "Agente de directiva IPsec de Windows",
+        Name::WindowsIpsecPolicyAgent,
         Windows,
         H {
             services: &["PolicyAgent"],
@@ -241,26 +319,26 @@ const KNOWN: &[KnownObject] = &[
     ),
     provider(
         wk::FWPM_PROVIDER_IPSEC_DOSP_CONFIG,
-        "Protección IPsec contra denegación de servicio de Windows",
+        Name::WindowsIpsecDosProtection,
         Windows,
         H::NONE,
     ),
     provider(
         wk::FWPM_PROVIDER_TCP_CHIMNEY_OFFLOAD,
-        "Descarga TCP Chimney de Windows",
+        Name::WindowsTcpChimney,
         Windows,
         H::NONE,
     ),
     provider(
         wk::FWPM_PROVIDER_TCP_TEMPLATES,
-        "Plantillas TCP de Windows",
+        Name::WindowsTcpTemplates,
         Windows,
         H::NONE,
     ),
     // "Microsoft Windows Teredo firewall provider".
     provider(
         Guid::from_u128(0x893a4f22_9bba_49b7_8c66_3d40929c8fd5),
-        "Cortafuegos de Teredo de Windows",
+        Name::WindowsTeredoFirewall,
         Windows,
         H::NONE,
     ),
@@ -269,20 +347,20 @@ const KNOWN: &[KnownObject] = &[
     // segundo. Con cualquier otro lo reconoce `VOLATILE`, más abajo.
     provider(
         Guid::from_u128(0x18fd6e34_ab71_460c_95a9_98722f623a20),
-        "Autorización de cruce seguro del perímetro de Windows",
+        Name::WindowsEdgeTraversal,
         Windows,
         H::NONE,
     ),
     provider(
         Guid::from_u128(0x301856d8_52a7_49a6_ba11_2275f2d00e23),
-        "Autorización de cruce seguro del perímetro de Windows",
+        Name::WindowsEdgeTraversal,
         Windows,
         H::NONE,
     ),
     // "Windows Network Data Usage (NDU) Provider", servicio `NDU`.
     provider(
         Guid::from_u128(0x8e44982a_f477_11df_85ce_78e7d1810190),
-        "Uso de datos de red de Windows (NDU)",
+        Name::WindowsNetworkDataUsage,
         Windows,
         H {
             services: &["Ndu"],
@@ -292,151 +370,146 @@ const KNOWN: &[KnownObject] = &[
     // --- Microsoft: subcapas ----------------------------------------------------------------
     sublayer(
         wk::FWPM_SUBLAYER_MPSSVC_WF,
-        "Firewall de Windows",
+        Name::WindowsFirewall,
         WindowsFirewall,
         MPSSVC,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_MPSSVC_WSH,
-        "Firewall de Windows: protección de servicios",
+        Name::FirewallServices,
         WindowsFirewall,
         MPSSVC,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_MPSSVC_QUARANTINE,
-        "Firewall de Windows: cuarentena",
+        Name::FirewallQuarantine,
         WindowsFirewall,
         MPSSVC,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_MPSSVC_EDP,
-        "Firewall de Windows: protección de datos empresariales",
+        Name::FirewallEnterpriseData,
         WindowsFirewall,
         MPSSVC,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_MPSSVC_TENANT_RESTRICTIONS,
-        "Firewall de Windows: restricciones de espacio empresarial",
+        Name::FirewallTenantRestrictions,
         WindowsFirewall,
         MPSSVC,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_MPSSVC_APP_ISOLATION,
-        "Firewall de Windows: aislamiento de aplicaciones",
+        Name::FirewallAppIsolation,
         WindowsFirewall,
         MPSSVC,
     ),
     // Del proveedor "Microsoft Windows Defender Firewall IPsec", peso 40961.
     sublayer(
         Guid::from_u128(0x9ba30013_c84e_47e5_ac6e_1e1aed72fa69),
-        "Firewall de Windows: IPsec",
+        Name::FirewallIpsec,
         WindowsFirewall,
         MPSSVC,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_INSPECTION,
-        "Inspección de WFP",
+        Name::Inspection,
         Windows,
         H::NONE,
     ),
-    sublayer(
-        wk::FWPM_SUBLAYER_TEREDO,
-        "Cruce seguro del perímetro (Teredo)",
-        Windows,
-        H::NONE,
-    ),
+    sublayer(wk::FWPM_SUBLAYER_TEREDO, Name::Teredo, Windows, H::NONE),
     // "Edge traversal Teredo Authorization Sublayer", peso 8.
     sublayer(
         EDGE_TRAVERSAL_SUBLAYER,
-        "Autorización de Teredo para el cruce seguro del perímetro",
+        Name::TeredoAuthorization,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_TCP_CHIMNEY_OFFLOAD,
-        "Descarga TCP Chimney",
+        Name::TcpChimney,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_TCP_TEMPLATES,
-        "Plantillas TCP",
+        Name::TcpTemplates,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_IPSEC_SECURITY_REALM,
-        "Dominio de seguridad IPsec",
+        Name::IpsecSecurityRealm,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_SECURE_SOCKET,
-        "Sockets seguros",
+        Name::SecureSockets,
         Windows,
         H::NONE,
     ),
-    sublayer(wk::FWPM_SUBLAYER_LIPS, "IPsec heredado", Windows, H::NONE),
+    sublayer(wk::FWPM_SUBLAYER_LIPS, Name::LegacyIpsec, Windows, H::NONE),
     sublayer(
         wk::FWPM_SUBLAYER_UNIVERSAL,
-        "Subcapa universal de WFP",
+        Name::Universal,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_IPSEC_DOSP,
-        "Protección IPsec contra denegación de servicio",
+        Name::IpsecDosProtection,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_IPSEC_FORWARD_OUTBOUND_TUNNEL,
-        "Túnel IPsec de reenvío de salida",
+        Name::IpsecForwardTunnel,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_IPSEC_TUNNEL,
-        "Túnel IPsec",
+        Name::IpsecTunnel,
         Windows,
         H::NONE,
     ),
     sublayer(
         wk::FWPM_SUBLAYER_RPC_AUDIT,
-        "Auditoría de RPC",
+        Name::RpcAudit,
         Windows,
         H::NONE,
     ),
     // --- Otros cortafuegos ------------------------------------------------------------------
     provider(
         Guid::from_u128(0xb0d553e2_c6a0_4a9a_aeb8_c7524838d62f),
-        "simplewall",
+        Name::Simplewall,
         Firewall,
         SIMPLEWALL,
     ),
     sublayer(
         Guid::from_u128(0x9fee6f59_b951_4f9a_b52f_133dcf7a4279),
-        "simplewall",
+        Name::Simplewall,
         Firewall,
         SIMPLEWALL,
     ),
     provider(
         Guid::from_u128(0xc6d7462a_f26f_4f18_9f35_5ed442a6d98e),
-        "amwall",
+        Name::Amwall,
         Firewall,
         AMWALL,
     ),
     sublayer(
         Guid::from_u128(0xaf715b16_1777_40d4_a7ca_3ed388fa5201),
-        "amwall",
+        Name::Amwall,
         Firewall,
         AMWALL,
     ),
     // --- ReWALL y sus tests (CLAUDE.md) -----------------------------------------------------
-    provider(REWALL_PROVIDER, "ReWALL", Rewall, H::NONE),
-    sublayer(REWALL_SUBLAYER, "ReWALL", Rewall, H::NONE),
-    provider(TEST_PROVIDER, "tests de ReWALL", RewallTests, H::NONE),
-    sublayer(TEST_SUBLAYER, "tests de ReWALL", RewallTests, H::NONE),
+    provider(REWALL_PROVIDER, Name::Rewall, Rewall, H::NONE),
+    sublayer(REWALL_SUBLAYER, Name::Rewall, Rewall, H::NONE),
+    provider(TEST_PROVIDER, Name::RewallTests, RewallTests, H::NONE),
+    sublayer(TEST_SUBLAYER, Name::RewallTests, RewallTests, H::NONE),
 ];
 
 /// "Edge traversal Teredo Authorization Sublayer" (peso 8): la subcapa, de GUID fijo, en la que
@@ -455,7 +528,7 @@ const VOLATILE: &[VolatileProvider] = &[
         sublayer: EDGE_TRAVERSAL_SUBLAYER,
         entry: provider(
             Guid::from_u128(0x0170acd2_82c8_4e2d_8fa0_0f14dd2fc348),
-            "Autorización de cruce seguro del perímetro de Windows",
+            Name::WindowsEdgeTraversal,
             Windows,
             H::NONE,
         ),
@@ -465,6 +538,8 @@ const VOLATILE: &[VolatileProvider] = &[
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+
+    use rewall_model::Lang;
 
     use super::*;
 
@@ -537,7 +612,7 @@ mod tests {
         // Lo del servicio `mpssvc` es del Firewall de Windows.
         for k in KNOWN {
             if k.hints.services.contains(&"mpssvc") {
-                assert_eq!(k.category, WindowsFirewall, "{}", k.name);
+                assert_eq!(k.category, WindowsFirewall, "{:?}", k.name);
             }
         }
     }
@@ -584,7 +659,8 @@ mod tests {
             (amwall, amwall_sub, "amwall"),
         ] {
             for k in [known_provider(key).unwrap(), known_sublayer(sub).unwrap()] {
-                assert_eq!(k.name, name);
+                assert_eq!(k.name.text(Lang::Es), name);
+                assert_eq!(k.name.text(Lang::En), name);
                 assert_eq!(k.category, Firewall);
                 assert!(k.hints.uninstall_names.contains(&name));
                 assert!(

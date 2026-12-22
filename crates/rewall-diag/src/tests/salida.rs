@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::{
-    EventCollection, StateSource, TextOptions, render_status_json, render_status_text,
-    render_text_with, status_report,
+    DiagnosisJson, EventCollection, StateSource, TextOptions, render_status_json,
+    render_status_text, render_text_with, status_report,
 };
 
 /// Un nombre que intenta colorear la consola de rojo (ESC [ 31 m) y darle la vuelta al texto
@@ -47,16 +47,18 @@ fn los_nombres_con_escapes_y_cambios_de_direccion_salen_limpios() {
     // importa que el filtro y su proveedor salen en el texto.
     assert!(d.filter.is_some() && d.provider.is_some());
 
-    let text = render_text(&d);
+    let text = render_text(&d, Lang::Es);
     assert_clean(&text);
     // El nombre se sigue leyendo, sin el ESC ni el cambio de dirección.
     assert!(text.contains("Evil [31mWallexe.gpj"), "{text}");
 
     let details = render_text_with(
         &d,
+        Lang::Es,
         &TextOptions {
             details: true,
             details_command: Some("rewall why x\u{1b}[2J --details".into()),
+            ..TextOptions::default()
         },
     );
     assert_clean(&details);
@@ -64,20 +66,29 @@ fn los_nombres_con_escapes_y_cambios_de_direccion_salen_limpios() {
 
     let with_command = render_text_with(
         &d,
+        Lang::Es,
         &TextOptions {
             details: false,
             details_command: Some("rewall why x\u{1b}[2J\u{202E} --details".into()),
+            ..TextOptions::default()
         },
     );
     assert_clean(&with_command);
 
     // El JSON se lee igual, pero no lleva los caracteres tal cual.
-    let json = render_json(&d).unwrap();
+    let json = render_json(&d, Lang::Es).unwrap();
     assert!(
         !json.contains('\u{1b}') && !json.contains('\u{202E}'),
         "{json}"
     );
-    let back: Diagnosis = serde_json::from_str(&json).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        value,
+        serde_json::to_value(DiagnosisJson::new(&d, Lang::Es)).unwrap()
+    );
+    assert_eq!(value["filter"]["name"], EVIL);
+    // El que viaja por el pipe lleva el nombre entero: lo limpia quien lo enseña.
+    let back = round_trip(&d);
     assert_eq!(back, d);
     assert_eq!(back.filter.as_ref().unwrap().name, EVIL);
 }
@@ -93,7 +104,10 @@ fn status_tambien_limpia_los_nombres() {
         !json.contains('\u{1b}') && !json.contains('\u{202E}'),
         "{json}"
     );
-    let back: crate::StatusReport = serde_json::from_str(&json).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["providers"][0]["name"], EVIL);
+    let data = serde_json::to_string(&report).unwrap();
+    let back: crate::StatusReport = serde_json::from_str(&data).unwrap();
     assert_eq!(back, report);
 }
 
@@ -103,9 +117,11 @@ fn los_detalles_dan_identificadores_claves_pesos_y_pruebas() {
     let d = explain_event(&snap, &drop_event(600), &FakeProbe::with_files(&[JAVA_DOS]));
     let text = render_text_with(
         &d,
+        Lang::Es,
         &TextOptions {
             details: true,
             details_command: Some("rewall why java --details".into()),
+            ..TextOptions::default()
         },
     );
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -131,9 +147,11 @@ fn la_orden_de_los_detalles_es_lo_ultimo_que_se_puede_hacer() {
     assert!(!d.actions.is_empty());
     let text = render_text_with(
         &d,
+        Lang::Es,
         &TextOptions {
             details: false,
             details_command: Some("rewall why java --details".into()),
+            ..TextOptions::default()
         },
     );
     let expected = format!(
@@ -143,8 +161,8 @@ fn la_orden_de_los_detalles_es_lo_ultimo_que_se_puede_hacer() {
     assert!(text.contains(&expected), "{text}");
     // Sin opciones, el texto es el de siempre.
     assert_eq!(
-        render_text_with(&d, &TextOptions::default()),
-        render_text(&d)
+        render_text_with(&d, Lang::Es, &TextOptions::default()),
+        render_text(&d, Lang::Es)
     );
 }
 
@@ -279,7 +297,7 @@ fn status_no_hace_consultas_sin_limite_con_muchos_proveedores() {
         .iter()
         .filter(|p| {
             p.owner.evidence.iter().any(|e| {
-                matches!(e, Evidence::ServiceUnchecked { error, .. } if error.contains("demasiados"))
+                matches!(e, Evidence::ServiceUnchecked { error, .. } if error.text(Lang::Es).contains("demasiados"))
             })
         })
         .collect();

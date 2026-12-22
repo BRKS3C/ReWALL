@@ -13,6 +13,8 @@
 //! sesión o si el proceso muere.
 
 mod cli;
+#[path = "../integration/cli_json.rs"]
+mod cli_json;
 mod enlace_a_la_red;
 mod eventos_de_red;
 mod firma;

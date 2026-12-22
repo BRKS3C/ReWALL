@@ -34,7 +34,7 @@
 
 use std::fmt::Write as _;
 
-use rewall_model::{Signature, SignatureSource};
+use rewall_model::{Signature, SignatureReason, SignatureSource, WindowsCode, WindowsError};
 use windows::Win32::Foundation::{
     HANDLE, HWND, INVALID_HANDLE_VALUE, TRUST_E_NOSIGNATURE, TRUST_E_PROVIDER_UNKNOWN,
     TRUST_E_SUBJECT_FORM_UNKNOWN,
@@ -81,12 +81,12 @@ enum Outcome {
     /// motivo.
     Signed {
         signer: Option<String>,
-        result: Result<Option<SignerId>, String>,
+        result: Result<Option<SignerId>, SignatureReason>,
     },
     /// No hay firma de este tipo.
     NoSignature,
     /// No se pudo comprobar.
-    Error(String),
+    Error(SignatureReason),
 }
 
 /// Lo que significa el código de `WinVerifyTrust`.
@@ -115,15 +115,11 @@ enum Classified {
     Error,
 }
 
-/// Mensaje de un `HRESULT`, con su número.
-fn hresult_message(status: HRESULT) -> String {
-    let message = status.message();
-    let message = message.trim();
-    let code = status.0 as u32;
-    if message.is_empty() {
-        format!("error 0x{code:08X}")
-    } else {
-        format!("{message} (0x{code:08X})")
+/// Un `HRESULT`, con el mensaje que le da Windows.
+fn hresult_error(status: HRESULT) -> WindowsError {
+    WindowsError {
+        code: WindowsCode::Hresult(status.0 as u32),
+        message: status.message().trim().to_owned(),
     }
 }
 
@@ -136,13 +132,6 @@ struct TrustState<'a> {
 /// Lo más que se mira de una cadena: cadenas simples y certificados en cada una.
 const MAX_CHAINS: usize = 16;
 const MAX_ELEMENTS: usize = 32;
-
-/// Por qué no vale una firma cuya raíz no es del equipo.
-const USER_ROOT: &str = "la raíz de su cadena de certificados no está en el almacén del equipo \
-                         (LocalMachine\\Root): solo la admite el usuario";
-
-/// Por qué no se sabe, si Windows dio la firma por buena pero no dejó su cadena.
-const NO_CHAIN: &str = "no se pudo leer la cadena de certificados de la firma";
 
 impl TrustState<'_> {
     /// Las cadenas que construyó Windows para el primer firmante, cada una del certificado a
@@ -260,7 +249,7 @@ fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0, roots: &
             // Windows también acepta las raíces del usuario (F-49de038701): cada cadena tiene
             // que acabar en una del equipo.
             match state.signer_chains() {
-                None => Outcome::Error(NO_CHAIN.to_owned()),
+                None => Outcome::Error(SignatureReason::NoChain),
                 Some(chains) if chains.iter().all(|chain| roots.contains_root_of(chain)) => {
                     Outcome::Signed {
                         signer,
@@ -269,16 +258,16 @@ fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0, roots: &
                 }
                 Some(_) => Outcome::Signed {
                     signer,
-                    result: Err(USER_ROOT.to_owned()),
+                    result: Err(SignatureReason::UserRoot),
                 },
             }
         }
         Err(Classified::Invalid) => Outcome::Signed {
             signer: signer_name(state.data.hWVTStateData),
-            result: Err(hresult_message(status)),
+            result: Err(SignatureReason::Windows(hresult_error(status))),
         },
         Err(Classified::NoSignature) => Outcome::NoSignature,
-        Err(Classified::Error) => Outcome::Error(hresult_message(status)),
+        Err(Classified::Error) => Outcome::Error(SignatureReason::Windows(hresult_error(status))),
     }
 }
 
@@ -332,16 +321,16 @@ fn struct_size<T>() -> u32 {
 }
 
 /// Vuelve al principio del archivo: el handle es compartido y otra lectura pudo moverlo.
-fn rewind(file: &OwnedHandle) -> Result<(), String> {
+fn rewind(file: &OwnedHandle) -> Result<(), WindowsError> {
     // SAFETY: el handle es válido mientras viva `file`; sin posición de salida.
     unsafe { SetFilePointerEx(file.raw(), 0, None, FILE_BEGIN) }
-        .map_err(|e| hresult_message(e.code()))
+        .map_err(|e| hresult_error(e.code()))
 }
 
 /// La firma incrustada en el archivo. `name` solo lo nombra: se lee de `file`.
 fn embedded(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Outcome {
-    if let Err(reason) = rewind(file) {
-        return Outcome::Error(reason);
+    if let Err(error) = rewind(file) {
+        return Outcome::Error(SignatureReason::Windows(error));
     }
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: struct_size::<WINTRUST_FILE_INFO>(),
@@ -359,7 +348,7 @@ impl Roots {
     /// Las raíces en las que confía el equipo: el almacén `Root` de la máquina
     /// (`LocalMachine\Root`). Trae también las de directiva de grupo, las de empresa y las de
     /// terceros (`AuthRoot`), que solo cambia un administrador; no las de `CurrentUser\Root`.
-    fn machine() -> Result<Self, String> {
+    fn machine() -> Result<Self, SignatureReason> {
         let flags = CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_LOCAL_MACHINE)
             | CERT_STORE_READONLY_FLAG
             | CERT_STORE_OPEN_EXISTING_FLAG;
@@ -376,11 +365,8 @@ impl Roots {
             )
         }
         .map(Self)
-        .map_err(|e| {
-            format!(
-                "no se pudo abrir el almacén de raíces del equipo: {}",
-                hresult_message(e.code())
-            )
+        .map_err(|e| SignatureReason::RootStore {
+            error: hresult_error(e.code()),
         })
     }
 
@@ -468,9 +454,18 @@ fn member_tag(hash: &[u8]) -> String {
     tag
 }
 
+/// No se pudo mirar en los catálogos. Sin el motivo, que no se enseña: del archivo solo se dice que
+/// no tiene firma incrustada.
+#[derive(Debug)]
+struct CatalogUnread;
+
 /// La firma de catálogo: `Ok(None)` si el archivo no está en ningún catálogo del sistema.
 /// `name` solo lo nombra: se lee de `file`.
-fn catalog(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Result<Option<Outcome>, String> {
+fn catalog(
+    name: PCWSTR,
+    file: &OwnedHandle,
+    roots: &Roots,
+) -> Result<Option<Outcome>, CatalogUnread> {
     // SHA-256 primero; si no está, SHA-1 (`PCWSTR::null()`), que usan los catálogos antiguos.
     for algorithm in [BCRYPT_SHA256_ALGORITHM, PCWSTR::null()] {
         let mut handle = 0isize;
@@ -485,11 +480,11 @@ fn catalog(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Result<Option<Out
                 None,
             )
         }
-        .map_err(|e| hresult_message(e.code()))?;
+        .map_err(|_| CatalogUnread)?;
         let admin = CatAdmin(handle);
 
         // El resumen se calcula desde el principio del archivo.
-        rewind(file)?;
+        rewind(file).map_err(|_| CatalogUnread)?;
         let mut hash = [0u8; MAX_HASH];
         let mut hash_len = MAX_HASH as u32;
         // SAFETY: el contexto y el handle son válidos; `hash` es nuestro y mide `hash_len`
@@ -503,10 +498,10 @@ fn catalog(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Result<Option<Out
                 None,
             )
         }
-        .map_err(|e| hresult_message(e.code()))?;
+        .map_err(|_| CatalogUnread)?;
         let hash = hash
             .get_mut(..usize::try_from(hash_len).unwrap_or(usize::MAX))
-            .ok_or("el resumen del archivo no cabe")?;
+            .ok_or(CatalogUnread)?;
 
         // SAFETY: el contexto es válido y `hash` es nuestro; sin catálogo anterior.
         let info = unsafe { CryptCATAdminEnumCatalogFromHash(admin.0, hash, None, None) };
@@ -523,12 +518,12 @@ fn catalog(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Result<Option<Out
         };
         // SAFETY: `info.info` es un catálogo vivo y `catalog_info` es nuestra, con su tamaño.
         unsafe { CryptCATCatalogInfoFromContext(info.info, &mut catalog_info, 0) }
-            .map_err(|e| hresult_message(e.code()))?;
+            .map_err(|_| CatalogUnread)?;
         // La ruta del catálogo tiene que terminar en cero dentro del array.
         if !catalog_info.wszCatalogFile.contains(&0) {
-            return Err("la ruta del catálogo no termina en cero".into());
+            return Err(CatalogUnread);
         }
-        let tag = crate::wide(&member_tag(hash)).ok_or("etiqueta no válida")?;
+        let tag = crate::wide(&member_tag(hash)).ok_or(CatalogUnread)?;
         let mut member = WINTRUST_CATALOG_INFO {
             cbStruct: struct_size::<WINTRUST_CATALOG_INFO>(),
             dwCatalogVersion: 0,
@@ -599,15 +594,14 @@ fn verify_with(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Verified {
     // SAFETY: el handle es válido mientras viva `file`; `size` es nuestro.
     if let Err(e) = unsafe { GetFileSizeEx(file.raw(), &mut size) } {
         return Verified::only(Signature::Unknown {
-            reason: hresult_message(e.code()),
+            reason: SignatureReason::Windows(hresult_error(e.code())),
         });
     }
     if size > MAX_SIGNED_FILE {
         return Verified::only(Signature::Unknown {
-            reason: format!(
-                "el archivo mide más de {} MiB y no se comprueba su firma",
-                MAX_SIGNED_FILE >> 20
-            ),
+            reason: SignatureReason::TooLarge {
+                max_mib: MAX_SIGNED_FILE.unsigned_abs() >> 20,
+            },
         });
     }
     // Solo un ejecutable: Windows elige el SIP por el contenido, y el de PE es el que lee la
@@ -615,7 +609,7 @@ fn verify_with(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Verified {
     // vale también para la rama de catálogo (X-ebf7ebaeff).
     if !pe::is_image(file) {
         return Verified::only(Signature::Unknown {
-            reason: "no es un ejecutable (PE): no se comprueba su firma".to_owned(),
+            reason: SignatureReason::NotExecutable,
         });
     }
     match embedded(name, file, roots) {
@@ -639,7 +633,7 @@ fn verify_with(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Verified {
 fn signed(
     signer: Option<String>,
     source: SignatureSource,
-    result: Result<Option<SignerId>, String>,
+    result: Result<Option<SignerId>, SignatureReason>,
 ) -> Verified {
     match result {
         Ok(id) => Verified {
@@ -742,6 +736,7 @@ fn blob(data: *const u8, len: u32) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::files::{LocalPath, Want};
+    use rewall_model::ProbeSubject;
     use windows::Win32::Foundation::{CERT_E_UNTRUSTEDROOT, E_ACCESSDENIED, TRUST_E_BAD_DIGEST};
     use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
 
@@ -770,14 +765,15 @@ mod tests {
 
     #[test]
     fn el_mensaje_de_un_hresult_lleva_su_numero() {
-        assert!(hresult_message(TRUST_E_NOSIGNATURE).ends_with("(0x800B0100)"));
+        let text = hresult_error(TRUST_E_NOSIGNATURE).to_string();
+        assert!(text.ends_with("(0x800B0100)"), "{text}");
     }
 
     /// Abre un archivo de Windows sin seguir enlaces, como lo hace `program_identity`.
     fn open_windows_file(relative: &str) -> crate::files::OpenedPath {
         let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let path = std::path::PathBuf::from(windows).join(relative);
-        let local = LocalPath::new(&path, "test").expect("ruta local");
+        let local = LocalPath::new(&path, &ProbeSubject::AnyExists).expect("ruta local");
         local
             .open_no_follow(FILE_GENERIC_READ, Want::File)
             .expect("se abre sin seguir enlaces")
@@ -840,7 +836,7 @@ mod tests {
         }
 
         fn open(&self) -> crate::files::OpenedPath {
-            LocalPath::new(&self.path, "test")
+            LocalPath::new(&self.path, &ProbeSubject::AnyExists)
                 .expect("ruta local")
                 .open_no_follow(FILE_GENERIC_READ, Want::File)
                 .expect("se abre sin seguir enlaces")
@@ -882,7 +878,10 @@ mod tests {
     fn assert_not_an_image(what: &str, signature: &Signature) {
         match signature {
             Signature::Unknown { reason } => {
-                assert!(reason.contains("ejecutable"), "{what}: {reason}");
+                assert!(
+                    reason.to_string().contains("ejecutable"),
+                    "{what}: {reason}"
+                );
             }
             other => panic!("{what} no es un ejecutable: no se verifica su firma: {other:?}"),
         }
@@ -998,7 +997,7 @@ mod tests {
             } => {
                 assert!(signer.contains("Microsoft"), "{what}: {signer}");
                 assert_eq!(*source, expected, "{what}");
-                assert!(reason.contains("raíz"), "{what}: {reason}");
+                assert!(reason.to_string().contains("raíz"), "{what}: {reason}");
             }
             other => panic!("{what}: su raíz no está en el almacén del equipo: {other:?}"),
         }

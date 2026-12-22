@@ -241,6 +241,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   archivo simple validado, `KEY_QUERY_VALUE` y los límites de `RegKey` (I10); `console::CtrlC`
   instala un manejador estático que solo enciende un atómico; `send_ctrl_break` solo existe con
   `test-support`.
+- additions (prompt 18) (assumed): `lang::ui_lang` lee los idiomas preferidos de la interfaz de
+  Windows (`GetUserPreferredUILanguages`; P2 los controla por `HKCU`) con un tope de `MAX_LIST`
+  caracteres, y solo mira si el primero es español: decide el idioma de los textos y nada más.
 
 ### S3 Motor de diagnóstico
 - paths: `crates/rewall-diag/src/**`
@@ -349,7 +352,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   `crates/rewall-diag/src/lib.rs`, `crates/rewall-cli/src/lib.rs` y
   `crates/rewall-cli/src/main.rs`.
 - G2 `SystemProbe` nunca toca la red, y "no se pudo comprobar" (`ProbeError`) no es lo mismo que
-  "no existe". Enforced: `crates/rewall-model/src/probe.rs` `SystemProbe`, `ProbeError`;
+  "no existe". Enforced: `crates/rewall-model/src/probe.rs` `SystemProbe`,
+  `crates/rewall-model/src/probe_error.rs` `ProbeError`;
   `crates/rewall-sys/src/files.rs` `file_exists`.
 - G3 Los objetos de ReWALL y los de los tests tienen proveedor y subcapa con GUID fijos y
   distintos, y el diagnóstico los reconoce como propios. Enforced:

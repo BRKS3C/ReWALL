@@ -10,6 +10,7 @@
 //! - **CA3**: `curl.exe` sin evento está permitido por su «Allow curl.exe», de más peso que el
 //!   catch-all (golden `curl-estatico`).
 //! - **CA6** (parte estática): explicar un programa sobre el fixture tarda menos de 1 s.
+//! - Los tres, también **en inglés** (R42): golden `.en.txt`.
 //! - Descartes reales del Firewall de Windows del mismo fixture: "Query User" (caso A) y el
 //!   callout "Port scan" (caso E).
 
@@ -22,7 +23,7 @@ use rewall_diag::{
     RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,
 };
 use rewall_model::{
-    Direction, Guid, Key, KnownFolder, NetEvent, NetEventKind, ProbeError, ProgramIdentity,
+    Direction, Guid, Key, KnownFolder, Lang, NetEvent, NetEventKind, ProbeError, ProgramIdentity,
     ServiceState, Signature, SignatureSource, StartType, SystemProbe, UninstallEntry, UtcTime,
     VersionInfo, WfpSnapshot, wellknown,
 };
@@ -260,16 +261,47 @@ fn ca1_el_evento_de_java_se_explica_como_resto_de_amwall() {
     assert_eq!(others.permits, 45);
     assert_eq!(others.programs, 45);
     assert_eq!(others.own, 0);
-    let text = flat(&render_text(&d));
+    let text = flat(&render_text(&d, Lang::Es));
     assert!(text.contains("para otros 45 programas"), "{text}");
     assert!(text.contains("Ninguno es para java.exe."), "{text}");
 
-    let json = render_json(&d).expect("el diagnóstico se serializa");
+    let json = render_json(&d, Lang::Es).expect("el diagnóstico se serializa");
     assert_golden(
         "wfp/2026-12-18-amwall/java-evento.json",
         &format!("{json}\n"),
     );
-    assert_golden("wfp/2026-12-18-amwall/java-evento.txt", &render_text(&d));
+    assert_golden(
+        "wfp/2026-12-18-amwall/java-evento.txt",
+        &render_text(&d, Lang::Es),
+    );
+    assert_in_english(&d, "java-evento");
+}
+
+/// El mismo diagnóstico, en inglés (R42, D9; prompt 18): el texto es el de su golden, escrito a
+/// mano a partir del español, y el JSON es el del golden en español salvo las notas, que son la
+/// única frase que lleva en este caso.
+fn assert_in_english(d: &Diagnosis, name: &str) {
+    assert_golden(
+        &format!("wfp/2026-12-18-amwall/{name}.en.txt"),
+        &render_text(d, Lang::En),
+    );
+    let json = render_json(d, Lang::En).expect("el diagnóstico se serializa");
+    let mut english: serde_json::Value = serde_json::from_str(&json).expect("es JSON");
+    let spanish = crate::golden::path(&format!("wfp/2026-12-18-amwall/{name}.json"));
+    let spanish = std::fs::read_to_string(spanish).expect("se lee el golden");
+    let mut spanish: serde_json::Value = serde_json::from_str(&spanish).expect("es JSON");
+    let notes = english["notes"].take();
+    assert_eq!(
+        notes.as_array().map(Vec::len),
+        spanish["notes"].take().as_array().map(Vec::len)
+    );
+    assert_eq!(english, spanish);
+    // Las notas del JSON son las del texto.
+    let text = flat(&render_text(d, Lang::En));
+    for note in notes.as_array().into_iter().flatten() {
+        let note = note.as_str().expect("una nota es texto");
+        assert!(text.contains(note), "{note}\n{text}");
+    }
 }
 
 /// El texto en una sola línea: las frases se pueden partir en cualquier espacio.
@@ -342,12 +374,16 @@ fn ca2_java_sin_evento_llega_a_la_misma_conclusion_que_ca1() {
     );
     assert_eq!(d.others, event.others);
 
-    let json = render_json(&d).expect("el diagnóstico se serializa");
+    let json = render_json(&d, Lang::Es).expect("el diagnóstico se serializa");
     assert_golden(
         "wfp/2026-12-18-amwall/java-estatico.json",
         &format!("{json}\n"),
     );
-    assert_golden("wfp/2026-12-18-amwall/java-estatico.txt", &render_text(&d));
+    assert_golden(
+        "wfp/2026-12-18-amwall/java-estatico.txt",
+        &render_text(&d, Lang::Es),
+    );
+    assert_in_english(&d, "java-estatico");
 }
 
 #[test]
@@ -389,7 +425,7 @@ fn ca3_curl_sin_evento_lo_permite_allow_curl_con_mas_peso_que_el_catch_all() {
     assert_eq!(d.provider.as_ref().expect("proveedor").name, "amwall");
     assert_eq!(d.case, None);
     assert!(d.actions.is_empty());
-    let text = flat(&render_text(&d));
+    let text = flat(&render_text(&d, Lang::Es));
     // El titular, con el nombre legible de su recurso de versión (prompt 10).
     assert!(
         text.starts_with("The curl executable (curl.exe) tiene internet."),
@@ -400,12 +436,16 @@ fn ca3_curl_sin_evento_lo_permite_allow_curl_con_mas_peso_que_el_catch_all() {
         "{text}"
     );
 
-    let json = render_json(&d).expect("el diagnóstico se serializa");
+    let json = render_json(&d, Lang::Es).expect("el diagnóstico se serializa");
     assert_golden(
         "wfp/2026-12-18-amwall/curl-estatico.json",
         &format!("{json}\n"),
     );
-    assert_golden("wfp/2026-12-18-amwall/curl-estatico.txt", &render_text(&d));
+    assert_golden(
+        "wfp/2026-12-18-amwall/curl-estatico.txt",
+        &render_text(&d, Lang::Es),
+    );
+    assert_in_english(&d, "curl-estatico");
 }
 
 #[test]
@@ -448,7 +488,7 @@ fn query_user_del_firewall_de_windows_es_el_caso_a() {
         |a| matches!(a, Action::ChangeFirewallRule { rule_name } if rule_name == "Query User")
     ));
     assert!(
-        render_text(&d)
+        render_text(&d, Lang::Es)
             .starts_with("Java(TM) Platform SE binary (java.exe) no puede recibir conexiones.")
     );
 }

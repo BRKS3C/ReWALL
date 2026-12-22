@@ -1,11 +1,19 @@
 //! `Diagnosis`: lo que ReWALL sabe de un descarte, listo para pintarlo como texto o JSON
 //! (`PLANS.md`, "Especificación del diagnóstico" → "Salida").
+//!
+//! **Son datos, sin frases en ningún idioma** (R42): las notas ([`Note`]), los motivos
+//! ([`ProbeReason`], [`ProbeError`]) y los nombres que pone ReWALL ([`OwnerName`]) se redactan al
+//! pintarlos, en el idioma de quien los lee. Los únicos textos son los de fuera: nombres,
+//! descripciones, rutas y mensajes de Windows.
 
 use std::net::IpAddr;
 
-use rewall_model::{Condition, Direction, Key, ProgramIdentity, ServiceState, UtcTime};
+use rewall_model::{
+    Condition, Direction, Key, ProbeError, ProbeReason, ProgramIdentity, ServiceState, UtcTime,
+};
 use serde::{Deserialize, Serialize};
 
+use crate::known::KnownName;
 use crate::query::Query;
 
 /// El diagnóstico de un descarte o de una consulta sin evento.
@@ -43,8 +51,52 @@ pub struct Diagnosis {
     pub case: Option<Case>,
     /// Paso 10: lo que se puede hacer, de más a menos recomendable.
     pub actions: Vec<Action>,
-    /// Observaciones para el usuario, en español.
-    pub notes: Vec<String>,
+    /// Observaciones para el usuario.
+    pub notes: Vec<Note>,
+}
+
+/// Una observación para el usuario, con sus valores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Note {
+    /// El evento no es un descarte: no hay nada que explicar.
+    NotADrop { event_type: u32 },
+    /// La capa del evento no está en la foto de WFP.
+    LayerMissing { layer_id: u16 },
+    /// La capa solo ve lo que ya se descartó.
+    DiscardLayer { layer: String },
+    /// El filtro del evento ya no está en la foto.
+    FilterGone { filter_id: u64 },
+    /// El filtro está en otra capa que la del evento.
+    OtherLayer {
+        filter_id: u64,
+        filter_layer: String,
+        event_layer: String,
+    },
+    /// La consulta no dice qué programa es.
+    ProgramNotGiven,
+    /// Hay filtros del mismo peso que el que decide, y no se sabe cuál consulta antes Windows.
+    SameWeightFilters,
+    /// La subcapa del filtro no está en la foto.
+    SubLayerMissing { key: Key },
+    /// El proveedor del filtro no está en la foto.
+    ProviderMissing { key: Key },
+    /// La acción del filtro (`FWP_ACTION_PERMIT`…) no es un bloqueo.
+    NotABlock { action: String },
+    /// La app de la Store no declara que necesite la red.
+    Capability,
+    /// Lo decide un driver.
+    Callout,
+    /// Un permiso duro anularía el bloqueo, que puede ser el *kill switch* de una VPN.
+    HardPermitOverrides { owner: OwnerName },
+    /// La subcapa que bloquea pesa lo mismo que la de ReWALL.
+    TieWithRewall { weight: u16 },
+    /// No se sabe si el dueño sigue instalado.
+    OwnerUnknown { owner: OwnerName },
+    /// El filtro sigue ahí aunque se desinstale el programa que lo creó.
+    PersistentOrphan,
+    /// Sin la subcapa del filtro no se sabe si una regla de ReWALL podría ganarle.
+    CannotCompare,
 }
 
 /// El programa (R03): qué es, dónde está, quién lo hizo y quién lo firma.
@@ -77,7 +129,7 @@ pub enum IdentityStatus {
     /// El archivo ya no existe en esa ruta.
     Missing,
     /// No se sabe (una ruta de red, que ReWALL no consulta; acceso denegado…).
-    Unknown { reason: String },
+    Unknown { reason: ProbeReason },
 }
 
 /// Qué le pasa al programa (o a una capa, en el simulador).
@@ -326,9 +378,8 @@ pub enum RewallPosition {
 /// El dueño del filtro y si sigue instalado (pasos 6 y 7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnerStatus {
-    /// Nombre para mostrar: "Firewall de Windows", "ReWALL", el de la tabla de proveedores
-    /// conocidos o el del proveedor.
-    pub name: String,
+    /// Nombre para mostrar.
+    pub name: OwnerName,
     pub category: OwnerCategory,
     /// Qué clase de programa es, si es de otro fabricante ([`OwnerCategory::ThirdParty`]).
     pub kind: Option<ProductKind>,
@@ -337,6 +388,16 @@ pub struct OwnerStatus {
     pub state: InstallState,
     /// Las pruebas, de más a menos fiables.
     pub evidence: Vec<Evidence>,
+}
+
+/// Cómo se llama un dueño.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnerName {
+    /// Está en la tabla de proveedores conocidos: el nombre lo pone ReWALL, en cada idioma.
+    Known(KnownName),
+    /// El de su proveedor o su subcapa, tal como llega de WFP (o su clave, si no está en la foto).
+    Given(String),
 }
 
 /// Categoría del dueño.
@@ -421,7 +482,7 @@ pub enum Evidence {
     /// Estado del servicio del proveedor.
     Service { name: String, state: ServiceState },
     /// No se pudo comprobar el servicio.
-    ServiceUnchecked { name: String, error: String },
+    ServiceUnchecked { name: String, error: ProbeError },
     /// Un programa de sus filtros que parece suyo (su ejecutable o su carpeta se llaman como
     /// el proveedor).
     Program {
@@ -433,7 +494,7 @@ pub enum Evidence {
         folder: Option<String>,
         folder_exists: Option<bool>,
         /// Por qué no se pudo comprobar, si falló.
-        error: Option<String>,
+        error: Option<ProbeError>,
     },
     /// Sus filtros nombran más programas que parecen suyos de los que se comprueban
     /// (`checked`, el tope): los demás se quedan sin mirar, como un programa sin comprobar.
@@ -448,13 +509,13 @@ pub enum Evidence {
     /// Ninguna entrada de "Programas instalados" se parece al dueño.
     NoUninstallEntry,
     /// No se pudo leer la lista de programas instalados.
-    UninstallUnchecked { error: String },
+    UninstallUnchecked { error: ProbeError },
     /// Un servicio que la tabla de proveedores conocidos asocia al producto. `state` es `None`
     /// si no se pudo comprobar.
     KnownService {
         name: String,
         state: Option<ServiceState>,
-        error: Option<String>,
+        error: Option<ProbeError>,
     },
     /// Donde la tabla de proveedores conocidos dice que se instala su programa.
     KnownProgram {
@@ -467,7 +528,7 @@ pub enum Evidence {
         folder: Option<String>,
         folder_exists: Option<bool>,
         /// Por qué no se pudo comprobar, si falló.
-        error: Option<String>,
+        error: Option<ProbeError>,
     },
 }
 
@@ -538,12 +599,12 @@ pub enum Action {
     HardPermit {
         app_id: String,
         /// Lo que se anularía, para avisar (por ejemplo, el *kill switch* de una VPN).
-        overrides: String,
+        overrides: OwnerName,
     },
     /// Cambiar la regla del Firewall de Windows.
     ChangeFirewallRule { rule_name: String },
     /// Revisar la configuración del programa dueño: ReWALL no puede ganarle.
-    AskOwner { owner_name: String },
+    AskOwner { owner_name: OwnerName },
     /// Cambiar o quitar la regla de ReWALL.
     EditRewallRule {
         filter_key: Key,

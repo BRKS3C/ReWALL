@@ -229,7 +229,7 @@ Cómo se decide en `rewall-diag` (prompt 07):
 ### Salida
 
 - Una estructura (`Diagnosis`): programa, veredicto, filtro y subcapa que deciden, proveedor,
-  dueño con sus pruebas, caso, acciones y notas. Se pinta como texto en español o como JSON
+  dueño con sus pruebas, caso, acciones y notas. Se pinta como texto, en español o inglés, o como JSON
   (`--json`), que usarán los tests y el servicio.
 - Ejemplo del texto que se busca para el caso amwall:
 
@@ -463,7 +463,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-19 | Los GUID fijos de ReWALL y de los tests, y el peso `0xFFFF` de su subcapa, viven en `rewall_model::identity`, con un test que los compara con `CLAUDE.md` | Los necesitan el diagnóstico, `rewall-sys` y el servicio; un solo sitio evita copias que diverjan |
 | 2026-12-19 | `SystemProbe` gana `nt_to_dos_path` y **nunca toca la red**: con una ruta que no es de una unidad local responde que no lo sabe | El dueño se comprueba con rutas sacadas de filtros ajenos; abrir una ruta UNC desde el servicio entregaría la autenticación del equipo a otro servidor |
 | 2026-12-19 | Simulador: el veredicto de cada capa es el del **caso general** y los filtros dudosos que lo cambiarían van como **excepciones**; *depende* solo si decide un callout o empatan filtros que harían cosas distintas. Un callout empatado con un filtro normal no decide (ver "Simulador de arbitraje") | Con *depende* en cuanto hay un filtro dudoso antes, `curl.exe` (CA3) saldría *depende* por los `spy_<ip>` de amwall y `java.exe` (CA2) por el callout TCP templates, que empata con el catch-all; el evento real del 2026-12-18 citó el catch-all |
-| 2026-12-19 | `Diagnosis` es serializable y lleva los pasos 1–8 y 10 por separado (capa, filtro, subcapa, proveedor, fuerza, arbitraje, dueño con pruebas, caso, acciones y notas); se pinta con `render_text` y `render_json`. Reglas de los casos en "Casos y lo que ReWALL dice y ofrece" | Lo usan los tests (golden), la CLI y el servicio por el pipe |
+| 2026-12-19 | `Diagnosis` es serializable y lleva los pasos 1–8 y 10 por separado (capa, filtro, subcapa, proveedor, fuerza, arbitraje, dueño con pruebas, caso, acciones y notas); se pinta con `render_text` y `render_json`. **Desde el prompt 18 son datos sin frases en ningún idioma**: notas (`Note`), motivos (`ProbeReason`, `SignatureReason`) y nombres que pone ReWALL (`OwnerName`), que redacta quien los enseña, en su `Lang`. Hay dos JSON: el de `serde`, con esos datos, que va por el pipe y se vuelve a leer, y el de `render_json` (`DiagnosisJson`), con los textos, para `--json`. Reglas de los casos en "Casos y lo que ReWALL dice y ofrece" | Lo usan los tests (golden), la CLI y el servicio por el pipe |
 | 2026-12-19 | **D8**: ReWALL **se publicará**: un `.exe` para que lo use quien quiera, no solo el usuario. Requisito R41 | Decisión del usuario. Afecta a la firma (D3), el idioma (D9), la licencia y el repositorio (D13) |
 | 2026-12-19 | **D9**: la interfaz y los textos de ReWALL, en **español e inglés**, según el idioma de Windows. Requisito R42 | Decisión del usuario, por publicarlo (D8) |
 | 2026-12-20 | **R40** con la skill **`security-audit`** de Cloudflare: *diff review* de cada cambio, `scan-deps.cjs --advisories` (OSV) si cambia `Cargo.lock` y *unit review* (auditoría completa) al cerrar cada fase y antes de publicar, con `THREAT-MODEL.md` en la raíz. Sustituye a `/security-review` y `cargo audit` | Decisión del usuario: todas las búsquedas de vulnerabilidades y auditorías, con esa skill. Su revisión sacó un hallazgo medio en `install.ps1` que `/security-review` había dejado bajo su umbral |
@@ -507,8 +507,8 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
 
 - Primero, el prototipo de interfaz que decide D1 (RAM y arranque medidos).
 - Antes de los textos de la bandeja y los avisos, separar los textos que ve el usuario para
-  traducirlos (R42, D9). Los del diagnóstico están hoy en español dentro de
-  `rewall-diag/src/render.rs`, y también se separan.
+  traducirlos (R42, D9). Los del diagnóstico ya lo están (prompt 18, `rewall-diag/src/texts.rs`);
+  faltan los de `status` y la CLI (prompt 19).
 - Servicio (sin escribir en WFP, salvo activar la recogida si está apagada), historial
   propio, named pipe con ACL y verificación del cliente, bandeja y avisos agrupados y
   limitados, y comandos de desarrollo para instalar y quitar el servicio.

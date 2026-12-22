@@ -92,7 +92,7 @@ fn la_tabla_reconoce_a_amwall_aunque_su_proveedor_se_llame_de_otra_forma() {
             key: Key::Guid(AMWALL_PROVIDER)
         }
     );
-    assert_eq!(owner.name, "amwall");
+    assert_eq!(owner.name.text(Lang::Es), "amwall");
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn un_filtro_sin_proveedor_en_la_subcapa_de_simplewall_es_de_simplewall() {
         )],
     );
     let (d, owner) = owner_of(&snap, &FakeProbe::default());
-    assert_eq!(owner.name, "simplewall");
+    assert_eq!(owner.name.text(Lang::Es), "simplewall");
     assert_eq!(owner.kind, Some(ProductKind::Firewall));
     assert_eq!(
         owner.identified_by,
@@ -239,7 +239,7 @@ fn un_componente_de_windows_de_la_tabla_da_su_nombre_legible() {
     let probe = FakeProbe::default();
     let (d, owner) = owner_of(&snap, &probe);
     assert_eq!(owner.category, OwnerCategory::Windows);
-    assert_eq!(owner.name, "Plantillas TCP de Windows");
+    assert_eq!(owner.name.text(Lang::Es), "Plantillas TCP de Windows");
     assert_eq!(owner.evidence, vec![Evidence::BuiltIn]);
     assert_eq!(owner.state, InstallState::Installed);
     // Lo de Windows es parte del sistema: no se buscan programas ni desinstalaciones.
@@ -262,7 +262,7 @@ fn el_firewall_de_windows_sale_de_la_tabla() {
     );
     let (_, owner) = owner_of(&snap, &FakeProbe::default().with_service("mpssvc", true));
     assert_eq!(owner.category, OwnerCategory::WindowsFirewall);
-    assert_eq!(owner.name, "Firewall de Windows");
+    assert_eq!(owner.name.text(Lang::Es), "Firewall de Windows");
     assert_eq!(
         owner.identified_by,
         CategorySource::Table {
@@ -290,7 +290,7 @@ fn un_proveedor_ajeno_en_una_subcapa_del_firewall_de_windows_es_ajeno() {
     let probe = FakeProbe::default().with_service("otrowallsvc", true);
     let (d, owner) = owner_of(&snap, &probe);
     assert_eq!(owner.category, OwnerCategory::ThirdParty);
-    assert_eq!(owner.name, "OtroWall");
+    assert_eq!(owner.name.text(Lang::Es), "OtroWall");
     assert_ne!(d.case, Some(Case::WindowsFirewall));
 }
 
@@ -374,7 +374,7 @@ fn si_no_se_puede_leer_la_lista_de_programas_se_dice_y_no_cambia_lo_demas() {
     // Sin servicio y sin su programa ni su carpeta: sigue siendo "no instalado".
     assert_eq!(owner.state, InstallState::NotInstalled);
     assert!(owner.evidence.iter().any(
-        |e| matches!(e, Evidence::UninstallUnchecked { error } if error.contains("acceso denegado"))
+        |e| matches!(e, Evidence::UninstallUnchecked { error } if error.text(Lang::Es).contains("acceso denegado"))
     ));
     assert!(flat_text(&d).contains("no se pudo consultar la lista de programas instalados"));
 }
@@ -425,7 +425,7 @@ fn los_textos_del_registro_se_citan_limpios_y_cortos() {
     assert!(display_name.chars().count() <= 120);
     assert!(display_name.ends_with('…'));
     assert_eq!(publisher.as_deref(), Some("Editor"));
-    for line in render_text(&d).lines() {
+    for line in render_text(&d, Lang::Es).lines() {
         assert!(!line.chars().any(char::is_control), "{line:?}");
     }
 }
@@ -507,7 +507,10 @@ fn si_no_se_sabe_donde_esta_program_files_no_se_sabe() {
         exists: None,
         folder: None,
         folder_exists: None,
-        error: Some("no se pudo comprobar la carpeta de programas: acceso denegado".into()),
+        error: Some(ProbeError {
+            what: ProbeSubject::AnyFolder,
+            reason: denied()
+        }),
     }));
     assert_eq!(owner.state, InstallState::Unknown);
     assert_ne!(d.case, Some(Case::Orphan));
@@ -616,7 +619,7 @@ fn simplewall_portable_con_su_programa_sin_comprobar_no_se_sabe() {
     ];
     for (nt_path, probe) in cases {
         let (d, owner) = owner_of(&simplewall_portable(nt_path), &probe);
-        assert_eq!(owner.name, "simplewall");
+        assert_eq!(owner.name.text(Lang::Es), "simplewall");
         // Las pruebas siguen ahí, se muestran todas: lo que cambia es lo que se concluye.
         assert!(
             owner.evidence.iter().any(|e| matches!(
@@ -695,7 +698,7 @@ fn known_service(state: Option<ServiceState>) -> Evidence {
     Evidence::KnownService {
         name: "psvc".into(),
         state,
-        error: state.is_none().then(|| "acceso denegado".into()),
+        error: state.is_none().then(denied_error),
     }
 }
 
@@ -711,7 +714,7 @@ fn uninstall_entry() -> Evidence {
 fn unchecked_service() -> Evidence {
     Evidence::ServiceUnchecked {
         name: "svc".into(),
-        error: "acceso denegado".into(),
+        error: denied_error(),
     }
 }
 
@@ -776,7 +779,9 @@ fn decision_no_instalado() {
         decide(&[
             Evidence::NoServiceDeclared,
             program(Some(false), Some(false)),
-            Evidence::UninstallUnchecked { error: "x".into() }
+            Evidence::UninstallUnchecked {
+                error: denied_error()
+            }
         ]),
         NotInstalled
     );
@@ -835,7 +840,9 @@ fn decision_no_se_sabe() {
             program(None, None),
             known_program(None, None),
             known_service(None),
-            Evidence::UninstallUnchecked { error: "x".into() },
+            Evidence::UninstallUnchecked {
+                error: denied_error()
+            },
         ]),
         Unknown
     );
@@ -937,13 +944,15 @@ fn cada_prueba_tiene_su_frase() {
             "no aparece entre los programas instalados",
         ),
         (
-            Evidence::UninstallUnchecked { error: "x".into() },
+            Evidence::UninstallUnchecked {
+                error: denied_error(),
+            },
             "no se pudo consultar la lista de programas instalados",
         ),
     ];
     for (e, phrase) in evidence {
         assert_eq!(
-            crate::owner::evidence_phrase(&e).as_deref(),
+            crate::texts::owner::evidence_phrase(Lang::Es, &e).as_deref(),
             Some(phrase),
             "{e:?}"
         );
@@ -953,19 +962,18 @@ fn cada_prueba_tiene_su_frase() {
         Evidence::BuiltIn,
         Evidence::TestObjects,
     ] {
-        assert_eq!(crate::owner::evidence_phrase(&e), None);
+        assert_eq!(crate::texts::owner::evidence_phrase(Lang::Es, &e), None);
     }
 }
 
 #[test]
 fn el_dueno_completo_va_en_el_json_y_vuelve() {
     let (d, _) = owner_of(&amwall(), &FakeProbe::default());
-    let json = render_json(&d).unwrap();
+    let json = render_json(&d, Lang::Es).unwrap();
     assert!(json.contains(r#""kind": "firewall""#), "{json}");
     assert!(json.contains(r#""source": "table""#), "{json}");
     assert!(json.contains(r#""kind": "known_program""#), "{json}");
-    let back: Diagnosis = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, d);
+    assert_eq!(round_trip(&d), d);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1052,7 +1060,7 @@ fn el_proveedor_de_edge_traversal_es_de_windows_aunque_cambie_su_guid() {
     let (d, owner) = owner_of(&snap, &probe);
     assert_eq!(owner.category, OwnerCategory::Windows);
     assert_eq!(
-        owner.name,
+        owner.name.text(Lang::Es),
         "Autorización de cruce seguro del perímetro de Windows"
     );
     assert_eq!(owner.state, InstallState::Installed);

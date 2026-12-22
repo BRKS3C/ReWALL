@@ -6,9 +6,9 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{
-    CachedProbe, Diagnosis, DropGroup, DropGroups, EventClass, Grouped, NoiseReason, Query,
-    TextOptions, app_id_key, classify_event, display_text, explain_event, explain_program,
-    group_events, json_for_terminal, render_json, render_text_with,
+    CachedProbe, Diagnosis, DiagnosisJson, DropGroup, DropGroups, EventClass, Grouped, NoiseReason,
+    Query, TextOptions, app_id_key, classify_event, display_text, explain_event, explain_program,
+    group_events, json_for_terminal, render_text_with,
 };
 use rewall_model::{NetEvent, NetEventKind, UtcTime, WfpSnapshot};
 use serde::Serialize;
@@ -139,10 +139,12 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         query.remote_port = target.port;
         query.loopback = Some(target.addr.is_loopback());
     }
-    let mut diagnosis = explain_program(&snapshot, &query, sys.probe());
+    let diagnosis = explain_program(&snapshot, &query, sys.probe());
+    // Lo que sabe la CLI y no el diagnóstico: de dónde sale el programa y qué se ha analizado.
+    let mut extra_notes: Vec<String> = Vec::new();
 
     if let Some(local) = &chosen.local_nt_path {
-        diagnosis.notes.push(format!(
+        extra_notes.push(format!(
             "En la copia, este programa está en {}, y en este PC en {local}: se usa la ruta de \
              la copia, que es la que comparan sus reglas.",
             chosen.nt_path
@@ -150,7 +152,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
     }
     if chosen.origins.iter().all(|o| o.is_foreign()) {
         let from: Vec<&str> = chosen.origins.iter().map(|o| o.name_text()).collect();
-        diagnosis.notes.push(format!(
+        extra_notes.push(format!(
             "Se eligió por su nombre entre {}, no en el PATH ni en App Paths: comprueba que la \
              ruta es la del programa que buscas antes de darle paso.",
             from.join(" y ")
@@ -168,7 +170,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         } else {
             String::new()
         };
-        diagnosis.notes.push(format!(
+        extra_notes.push(format!(
             "Este es el {} {}. Hay otros con el mismo nombre: {}{more}. Para explicar uno de \
              ellos, pasa su ruta: rewall why \"<ruta>\".",
             exe_of(&chosen.nt_path),
@@ -192,7 +194,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         .filter(|e| classify_event(e, &snapshot).is_relevant())
         .count();
     if recent > 0 {
-        diagnosis.notes.push(format!(
+        extra_notes.push(format!(
             "En el registro de WFP hay {} de este programa: rewall why --last {} los explica \
              con el filtro que lo bloqueó de verdad.",
             if recent == 1 {
@@ -204,7 +206,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         ));
     }
     if let Some(file) = &copy {
-        diagnosis.notes.push(format!(
+        extra_notes.push(format!(
             "Se ha analizado una copia del estado de WFP («{file}»), no el de este PC. Quién es \
              el dueño de cada filtro y si sigue instalado se ha comprobado en este PC: si la \
              copia es de otro equipo, puede no coincidir."
@@ -212,13 +214,19 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
     }
 
     if args.json {
-        print_json(&render_json(&diagnosis), io)?;
+        let json = DiagnosisJson::new(&diagnosis, io.lang).with_notes(&extra_notes);
+        print_json(
+            &serde_json::to_string_pretty(&json).map(|j| json_for_terminal(&j)),
+            io,
+        )?;
     } else {
         io.out(&render_text_with(
             &diagnosis,
+            io.lang,
             &TextOptions {
                 details: args.details,
                 details_command: Some(details_command(raw)),
+                extra_notes,
             },
         ));
     }
@@ -388,7 +396,7 @@ struct RelevantJson<'a> {
     count: u64,
     first_seen: UtcTime,
     last_seen: UtcTime,
-    diagnosis: &'a Diagnosis,
+    diagnosis: DiagnosisJson<'a>,
 }
 
 #[derive(Serialize)]
@@ -454,7 +462,7 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                     count: g.count,
                     first_seen: g.first_seen,
                     last_seen: g.last_seen,
-                    diagnosis: d,
+                    diagnosis: DiagnosisJson::new(d, io.lang),
                 })
                 .collect(),
             noise: noise.iter().map(|g| noise_json(g)).collect(),
@@ -500,9 +508,10 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
         ));
         out.push_str(&render_text_with(
             diagnosis,
+            io.lang,
             &TextOptions {
                 details: args.details,
-                details_command: None,
+                ..TextOptions::default()
             },
         ));
     }
@@ -599,7 +608,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let (mut relevant, mut noise) = (0u64, 0u64);
     let options = TextOptions {
         details: args.details,
-        details_command: None,
+        ..TextOptions::default()
     };
     loop {
         if sys.interrupted() {
@@ -646,7 +655,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                             count: 1,
                             first_seen: event.time,
                             last_seen: event.time,
-                            diagnosis: &diagnosis,
+                            diagnosis: DiagnosisJson::new(&diagnosis, io.lang),
                         };
                         match serde_json::to_string(&line) {
                             Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
@@ -656,7 +665,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                         io.out(&format!(
                             "\n── {} ──\n\n{}",
                             event.time,
-                            render_text_with(&diagnosis, &options)
+                            render_text_with(&diagnosis, io.lang, &options)
                         ))
                     }
                 }

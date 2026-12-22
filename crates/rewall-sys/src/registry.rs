@@ -11,7 +11,9 @@
 
 use std::path::PathBuf;
 
-use rewall_model::{KnownFolder, ProbeError, UninstallEntry};
+use rewall_model::{
+    KnownFolder, ProbeError, ProbeReason, ProbeSubject, RegistryView, UninstallEntry,
+};
 use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
     ERROR_UNSUPPORTED_TYPE, WIN32_ERROR,
@@ -23,7 +25,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::core::{PCWSTR, PWSTR};
 
-use crate::{wide, win32_message};
+use crate::{wide, win32_error};
 
 /// Como mucho se leen estas entradas de cada vista de "Programas instalados".
 pub(crate) const MAX_SUBKEYS: usize = 4096;
@@ -176,13 +178,20 @@ impl RegKey {
 /// Programas instalados, de la máquina (64 y 32 bits) y del usuario.
 pub(crate) fn uninstall_entries() -> Result<Vec<UninstallEntry>, ProbeError> {
     let views = [
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "HKLM, 64 bits"),
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "HKLM, 32 bits"),
-        (HKEY_CURRENT_USER, REG_SAM_FLAGS::default(), "HKCU"),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, RegistryView::Machine64),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, RegistryView::Machine32),
+        (
+            HKEY_CURRENT_USER,
+            REG_SAM_FLAGS::default(),
+            RegistryView::User,
+        ),
     ];
-    let fail = |label: &str, code: WIN32_ERROR| ProbeError {
-        what: "los programas instalados".into(),
-        reason: format!("{label}: {}", win32_message(code)),
+    let fail = |view: RegistryView, code: WIN32_ERROR| ProbeError {
+        what: ProbeSubject::InstalledPrograms,
+        reason: ProbeReason::Registry {
+            view,
+            error: win32_error(code),
+        },
     };
     let mut entries = Vec::new();
     for (root, view, label) in views {
@@ -225,8 +234,8 @@ pub(crate) fn program_files(folder: KnownFolder) -> Result<Option<PathBuf>, Prob
         KnownFolder::ProgramFilesX86 => "ProgramFilesDir (x86)",
     };
     let fail = |code: WIN32_ERROR| ProbeError {
-        what: format!("la carpeta {}", folder.env_name()),
-        reason: win32_message(code),
+        what: ProbeSubject::Folder { folder },
+        reason: ProbeReason::Windows(win32_error(code)),
     };
     let Some(key) = RegKey::open(
         HKEY_LOCAL_MACHINE,

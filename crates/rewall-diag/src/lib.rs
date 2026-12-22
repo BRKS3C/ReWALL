@@ -9,9 +9,11 @@
 //!   ([`eval_filter`], [`Truth`]).
 //! - El programa ([`Program`]) lleva su identidad ([`IdentityStatus`]): nombre legible, editor
 //!   y firma digital, que da el sistema.
-//! - [`render_text`] lo pinta en español para el usuario (con detalles, [`render_text_with`]) y
-//!   [`render_json`], como JSON para los tests y el servicio. Los textos de fuera se limpian
-//!   antes de imprimirlos ([`display_text`]).
+//! - El diagnóstico son **datos, sin frases en ningún idioma** (R42): así viaja del servicio a la
+//!   interfaz, con `serde`. Lo redacta quien lo enseña, en el [`Lang`](rewall_model::Lang) del
+//!   usuario: [`render_text`], como texto (con detalles, [`render_text_with`]), y
+//!   [`render_json`], como JSON para personas y scripts. Los textos, con sus dos idiomas, están
+//!   juntos en `texts.rs`. Los de fuera se limpian antes de imprimirlos ([`display_text`]).
 //! - El dueño del filtro ([`OwnerStatus`]) sale de la tabla de proveedores conocidos
 //!   ([`known_objects`]) y de las pruebas que da el sistema (servicio, programas, "Programas
 //!   instalados" y pistas de la tabla).
@@ -27,6 +29,7 @@ mod cache;
 mod diagnosis;
 mod eval;
 mod explain;
+mod json;
 mod known;
 mod noise;
 mod owner;
@@ -35,28 +38,31 @@ mod render;
 mod simulate;
 mod status;
 mod text;
+mod texts;
 
 pub use appid::{app_id_key, windows_fold};
 pub use cache::CachedProbe;
 pub use diagnosis::{
     Action, Arbitration, BlockStrength, Case, CategorySource, Connection, Diagnosis, Evidence,
     ExceptionGroup, ExceptionReason, FilterRef, FilterSummary, IdentityStatus, InstallState,
-    LayerSimulation, LayerSummary, OthersAllowed, OwnerCategory, OwnerStatus, ProductKind, Program,
-    ProviderSummary, RewallPosition, SubLayerDecision, SubLayerResult, SubLayerSummary,
-    UninstallMatch, Verdict,
+    LayerSimulation, LayerSummary, Note, OthersAllowed, OwnerCategory, OwnerName, OwnerStatus,
+    ProductKind, Program, ProviderSummary, RewallPosition, SubLayerDecision, SubLayerResult,
+    SubLayerSummary, UninstallMatch, Verdict,
 };
 pub use eval::{FilterMatch, eval_condition, eval_field, eval_filter};
 pub use explain::{explain_event, explain_program};
+pub use json::{DiagnosisJson, render_json};
 pub use known::{
-    InstallHints, KnownCategory, KnownObject, KnownObjectKind, VolatileProvider, known_objects,
-    known_provider, known_sublayer, known_volatile_provider, known_volatile_providers,
+    InstallHints, KnownCategory, KnownName, KnownObject, KnownObjectKind, VolatileProvider,
+    known_objects, known_provider, known_sublayer, known_volatile_provider,
+    known_volatile_providers,
 };
 pub use noise::{
     Destination, DropGroup, DropGroups, DropKey, EventClass, Grouped, LOCAL_DISCOVERY_UDP_PORTS,
     NoiseReason, classify_event, group_events,
 };
 pub use query::{NULL_SID, Query, Truth};
-pub use render::{TextOptions, render_json, render_text, render_text_with};
+pub use render::{TextOptions, render_text, render_text_with};
 pub use simulate::simulate_layer;
 pub use status::{
     EventCollection, ProviderStatus, StateSource, StatusReport, SubLayerStatus, WeightTie,

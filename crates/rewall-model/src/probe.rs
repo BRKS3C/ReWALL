@@ -9,16 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// No se pudo responder a una pregunta (por ejemplo, acceso denegado). No es lo mismo que
-/// "no existe": el diagnóstico debe decir que no lo sabe.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("no se pudo comprobar {what}: {reason}")]
-pub struct ProbeError {
-    /// Qué se quería comprobar.
-    pub what: String,
-    /// Por qué no se pudo.
-    pub reason: String,
-}
+use crate::{ProbeError, SignatureReason};
 
 /// Tipo de arranque de un servicio (`SERVICE_*_START`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,14 +131,14 @@ pub enum Signature {
         signer: Option<String>,
         source: SignatureSource,
         /// Por qué no es válida.
-        reason: String,
+        reason: SignatureReason,
     },
     /// Sin firma. `catalog_checked` dice si también se buscó en los catálogos de Windows (muchos
     /// ejecutables de Windows solo están firmados ahí); si es `false`, solo se sabe que no
     /// tiene firma incrustada.
     Unsigned { catalog_checked: bool },
     /// No se pudo comprobar.
-    Unknown { reason: String },
+    Unknown { reason: SignatureReason },
 }
 
 /// Dónde está la firma.
@@ -201,6 +192,7 @@ pub trait SystemProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ProbeReason, ProbeSubject};
 
     /// Una sonda falsa, para comprobar que el *trait* se puede implementar y usar como objeto.
     struct Fake;
@@ -223,8 +215,8 @@ mod tests {
                     running: true,
                 }),
                 "secreto" => Err(ProbeError {
-                    what: format!("el servicio {name}"),
-                    reason: "acceso denegado".into(),
+                    what: ProbeSubject::Service { name: name.into() },
+                    reason: ProbeReason::windows_message("acceso denegado"),
                 }),
                 _ => Ok(ServiceState::Missing),
             }
@@ -269,7 +261,7 @@ mod tests {
         let err = probe.service_state("secreto").unwrap_err();
         assert_eq!(
             err.to_string(),
-            "no se pudo comprobar el servicio secreto: acceso denegado"
+            "no se pudo comprobar el servicio «secreto»: acceso denegado"
         );
         assert!(probe.uninstall_entries().unwrap().is_empty());
         assert_eq!(
