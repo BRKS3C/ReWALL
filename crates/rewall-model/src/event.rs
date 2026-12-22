@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::net::IpAddr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,13 @@ impl UtcTime {
     pub fn from_unix_seconds(secs: i64) -> Self {
         let since_1601 = u64::try_from(secs.saturating_add(SECS_1601_TO_1970)).unwrap_or(0);
         Self(since_1601.saturating_mul(TICKS_PER_SEC))
+    }
+
+    /// Desde la hora del reloj del sistema. Antes de 1970 se queda en 1970.
+    pub fn from_system_time(time: SystemTime) -> Self {
+        let since_1970 = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let ticks = u64::try_from(since_1970.as_nanos() / 100).unwrap_or(u64::MAX);
+        Self(Self::from_unix_seconds(0).0.saturating_add(ticks))
     }
 
     /// Segundos Unix (puede ser negativo antes de 1970).
@@ -278,6 +286,21 @@ mod tests {
         assert_eq!(unknown.is_collecting(), None);
         assert!(!unknown.has_default_keywords());
         assert!(unknown.keyword_names().is_empty());
+    }
+
+    #[test]
+    fn la_hora_del_sistema_pasa_a_filetime() {
+        use std::time::Duration;
+
+        let time = UNIX_EPOCH + Duration::new(1_797_613_014, 1_500);
+        assert_eq!(
+            UtcTime::from_system_time(time),
+            UtcTime(UtcTime::from_unix_seconds(1_797_613_014).0 + 15)
+        );
+        assert_eq!(
+            UtcTime::from_system_time(UNIX_EPOCH - Duration::from_secs(1)),
+            UtcTime::from_unix_seconds(0)
+        );
     }
 
     #[test]

@@ -3,12 +3,12 @@
 
 use std::cmp::Reverse;
 use std::ffi::OsString;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rewall_diag::{
     CachedProbe, Diagnosis, DiagnosisJson, DropGroup, DropGroups, EventClass, Grouped, Query,
     TextOptions, app_id_key, classify_event, display_text, explain_event, explain_program,
-    group_events, json_for_terminal, render_text_with,
+    filter_is_gone, group_events, json_for_terminal, render_text_with,
 };
 use rewall_model::{Lang, NetEvent, NetEventKind, UtcTime, WfpSnapshot};
 use serde::Serialize;
@@ -16,9 +16,9 @@ use serde::Serialize;
 use crate::args::{Protocol, UsageError, WhyArgs, WhyMode};
 use crate::resolve::{Candidate, NotFoundReason, ProgramFilter, Resolution, resolve};
 use crate::system::{Next, System};
-use crate::texts::why::{self as texts, NoiseGroup};
+use crate::texts::why::{self as texts, GoneCount, NoiseGroup};
 use crate::texts::{WfpPart, json_failed};
-use crate::{Io, copy_name, exit, read_copy, read_live, system_error};
+use crate::{Io, copy_name, exit, read_copy, read_live, require_admin, system_error};
 
 /// Como mucho se citan estos programas con el mismo nombre en una nota.
 const MAX_OTHERS: usize = 5;
@@ -258,6 +258,19 @@ fn filter_id(event: &NetEvent) -> Option<u64> {
     }
 }
 
+/// Los filtros que ya no existen que junta un grupo, si es de esos.
+fn gone_count(group: &DropGroup) -> Option<GoneCount> {
+    group.key.gone.map(|_| GoneCount {
+        count: group.gone_filters.len(),
+        more: group.more_gone_filters,
+    })
+}
+
+/// Lo mismo, solo si son varios: con uno no se ha juntado nada.
+fn several_gone(group: &DropGroup) -> Option<GoneCount> {
+    gone_count(group).filter(|g| g.count > 1)
+}
+
 /// Una línea de un grupo de ruido.
 fn noise_line(lang: Lang, group: &DropGroup, snapshot: &WfpSnapshot) -> String {
     texts::noise_line(
@@ -311,6 +324,8 @@ struct RelevantJson<'a> {
     count: u64,
     first_seen: UtcTime,
     last_seen: UtcTime,
+    /// Los filtros que ya no existen que junta el grupo; `null` si el filtro existe.
+    gone_filters: Option<GoneCount>,
     diagnosis: DiagnosisJson<'a>,
 }
 
@@ -320,7 +335,9 @@ struct NoiseJson<'a> {
     first_seen: UtcTime,
     last_seen: UtcTime,
     class: EventClass,
+    /// El filtro del último descarte.
     filter_id: Option<u64>,
+    gone_filters: Option<GoneCount>,
     app_id: Option<&'a str>,
 }
 
@@ -340,17 +357,20 @@ fn noise_json(group: &DropGroup) -> NoiseJson<'_> {
         first_seen: group.first_seen,
         last_seen: group.last_seen,
         class: group.class(),
-        filter_id: group.key.filter_id,
+        filter_id: filter_id(&group.latest),
+        gone_filters: gone_count(group),
         app_id: group.key.app_id.as_deref(),
     }
 }
 
 fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let filter = program_filter(args, io, sys)?;
-    let snapshot = read_live(sys, io)?;
+    require_admin(sys, io)?;
+    // Primero los descartes y después la foto: así, un filtro que no está en ella ya no existe.
     let events = sys
         .net_events()
         .map_err(|e| system_error(&e, WfpPart::Log, io))?;
+    let snapshot = read_live(sys, io)?;
     let total = events.len();
     let events = events
         .into_iter()
@@ -366,6 +386,12 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
         .iter()
         .map(|g| explain_event(&snapshot, &g.latest, &probe))
         .collect();
+    let gone_note = |group: &DropGroup| -> Vec<String> {
+        several_gone(group)
+            .map(|gone| texts::gone_filters_note(io.lang, group.count, gone))
+            .into_iter()
+            .collect()
+    };
 
     if args.json {
         let report = LastJson {
@@ -377,7 +403,8 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                     count: g.count,
                     first_seen: g.first_seen,
                     last_seen: g.last_seen,
-                    diagnosis: DiagnosisJson::new(d, io.lang),
+                    gone_filters: gone_count(g),
+                    diagnosis: DiagnosisJson::new(d, io.lang).with_notes(&gone_note(g)),
                 })
                 .collect(),
             noise: noise.iter().map(|g| noise_json(g)).collect(),
@@ -414,6 +441,7 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
             io.lang,
             &TextOptions {
                 details: args.details,
+                extra_notes: gone_note(group),
                 ..TextOptions::default()
             },
         ));
@@ -455,6 +483,9 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
 
 fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let filter = program_filter(args, io, sys)?;
+    // La hora de antes de leer la foto: lo que pasó hasta entonces es anterior a ella.
+    let now = || UtcTime::from_system_time(SystemTime::now());
+    let mut snapshot_time = now();
     let mut snapshot = read_live(sys, io)?;
     if let Ok(status) = sys.event_collection()
         && status.is_collecting() == Some(false)
@@ -504,13 +535,17 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
             && snapshot.filter_by_id(id).is_none()
             && last_refresh.elapsed() >= REFRESH_EVERY
         {
+            let before = now();
             if let Ok(fresh) = sys.snapshot() {
                 snapshot = fresh;
+                snapshot_time = before;
             }
             last_refresh = Instant::now();
         }
         let class = classify_event(&event, &snapshot);
-        let grouped = groups.add_classified(event.clone(), class);
+        // Con una foto anterior al descarte no se sabe: el filtro puede ser nuevo.
+        let gone = event.time <= snapshot_time && filter_is_gone(&event, &snapshot);
+        let grouped = groups.add_classified(event.clone(), class, gone);
         let group = match grouped {
             Grouped::New(i) | Grouped::Repeated(i) => groups.groups().get(i),
             Grouped::Dropped => None,
@@ -518,7 +553,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
         let written = if class.is_relevant() {
             relevant += 1;
             match (grouped, group) {
-                (Grouped::New(_), _) => {
+                (Grouped::New(_), group) => {
                     if probe_since.elapsed() >= CACHE_TTL {
                         uncached = uncached.saturating_add(probe.not_stored());
                         probe = CachedProbe::new(sys.probe());
@@ -530,6 +565,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                             count: 1,
                             first_seen: event.time,
                             last_seen: event.time,
+                            gone_filters: group.and_then(gone_count),
                             diagnosis: DiagnosisJson::new(&diagnosis, io.lang),
                         };
                         match serde_json::to_string(&line) {
@@ -561,6 +597,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                                 event.time,
                                 app,
                                 g.count,
+                                several_gone(g),
                                 (g.first_seen, g.last_seen),
                             ),
                         ))

@@ -26,6 +26,8 @@ mod dueno;
 mod identidad;
 /// Los dos idiomas (prompt 18).
 mod idiomas;
+/// Una regla que no casa solo por las mayúsculas de su ruta (prompt 20, D14).
+mod letras;
 /// Lo que se imprime (prompt 13): textos limpios, detalles y `rewall status`.
 mod salida;
 use crate::{

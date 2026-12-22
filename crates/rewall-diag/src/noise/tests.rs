@@ -741,3 +741,229 @@ fn la_tabla_de_grupos_tiene_tope_en_bytes() {
     assert_eq!(normal.groups().len(), DropGroups::MAX_GROUPS);
     assert_eq!(normal.dropped(), 0);
 }
+
+// --- Filtros que ya no existen (caso G, prompt 20) --------------------------------------------
+
+/// El mismo evento, descartado por otro filtro.
+fn by(mut event: NetEvent, id: u64) -> NetEvent {
+    if let NetEventKind::ClassifyDrop { filter_id, .. } = &mut event.kind {
+        *filter_id = id;
+    }
+    event
+}
+
+fn firefox() -> NetEvent {
+    outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", 443)
+}
+
+/// Un cortafuegos con sesiones dinámicas crea sus filtros cada vez que arranca: los descartes del
+/// mismo programa y destino salían en un bloque por filtro.
+#[test]
+fn los_descartes_de_filtros_que_ya_no_existen_se_juntan() {
+    let events = [
+        at(by(firefox(), 1), 10),
+        at(by(firefox(), 2), 20),
+        at(by(firefox(), 2), 30),
+        at(by(firefox(), 3), 40),
+    ];
+    let groups = group_events(events, &snapshot());
+    assert_eq!(groups.groups().len(), 1);
+    let group = &groups.groups()[0];
+    assert_eq!(group.count, 4, "se suman las veces");
+    assert_eq!(group.gone_filters, [1, 2, 3], "y se sabe cuántos filtros");
+    assert!(!group.more_gone_filters);
+    assert_eq!(group.first_seen, UtcTime::from_unix_seconds(10));
+    assert_eq!(group.last_seen, UtcTime::from_unix_seconds(40));
+    // Se explica el último.
+    assert_eq!(group.latest, at(by(firefox(), 3), 40));
+}
+
+/// Dos filtros que siguen existiendo no se juntan, aunque se parezcan, ni entre ellos ni con los
+/// que ya no existen.
+#[test]
+fn dos_filtros_que_siguen_existiendo_no_se_juntan() {
+    const TWIN: u64 = BLOCK_FILTER + 1;
+    let base = snapshot();
+    let mut filters = base.filters().to_vec();
+    filters.push(Filter {
+        filter_id: TWIN,
+        key: Key::Guid(Guid::from_u128(u128::from(TWIN))),
+        ..base.filter_by_id(BLOCK_FILTER).expect("está").clone()
+    });
+    let snapshot = WfpSnapshot::new(SnapshotParts {
+        providers: Vec::new(),
+        sublayers: Vec::new(),
+        layers: base.layers().to_vec(),
+        filters,
+    });
+    let events = [BLOCK_FILTER, 1, TWIN, 2, BLOCK_FILTER].map(|id| by(firefox(), id));
+    let groups = group_events(events, &snapshot);
+    let seen: Vec<_> = groups
+        .groups()
+        .iter()
+        .map(|g| (g.key.filter_id, g.count, g.gone_filters.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some(BLOCK_FILTER), 2, vec![]),
+            (None, 2, vec![1, 2]),
+            (Some(TWIN), 1, vec![]),
+        ]
+    );
+}
+
+/// Juntar no esconde nada: otro programa, otro destino, otra capa u otra dirección son otro
+/// bloqueo. Con el filtro en la clave, la capa y la dirección iban con él.
+#[test]
+fn los_filtros_que_ya_no_existen_no_juntan_bloqueos_distintos() {
+    let mut other_port = firefox();
+    other_port.remote_port = Some(80);
+    let mut udp = firefox();
+    udp.ip_protocol = Some(17);
+    // Abrir un puerto y conectar, con el mismo destino.
+    let resource = |direction| {
+        let mut event = firefox();
+        event.kind = drop(RESOURCE_V4, 5, direction).kind;
+        event
+    };
+    // Lo que entra al 443 de 192.0.2.1 y lo que sale hacia allí tienen el mismo destino.
+    let entering = inbound(
+        CONNECT_V4,
+        Some(FIREFOX),
+        TCP,
+        ("192.0.2.1", 443),
+        ("198.51.100.7", 61_000),
+    );
+    let events = [
+        by(firefox(), 1),
+        by(outbound(CONNECT_V4, Some(SERVER), TCP, "192.0.2.1", 443), 2),
+        by(other_port, 3),
+        by(udp, 4),
+        resource(Direction::Outbound),
+        by(entering, 6),
+    ];
+    let total = events.len();
+    let groups = group_events(events, &snapshot());
+    assert_eq!(groups.groups().len(), total);
+    assert!(groups.groups().iter().all(|g| g.count == 1));
+}
+
+/// Solo es del caso G lo que explica un filtro desaparecido: el ruido y las capacidades de la
+/// Store (caso H) se agrupan como siempre.
+#[test]
+fn el_ruido_y_las_capacidades_se_siguen_agrupando_por_filtro() {
+    let scan = |id| drop(INBOUND_TRANSPORT_V4_DISCARD, id, Direction::Inbound);
+    let capability = |id| {
+        let mut event = firefox();
+        event.kind = NetEventKind::CapabilityDrop {
+            capability: 0,
+            filter_id: id,
+            is_loopback: false,
+        };
+        event
+    };
+    let groups = group_events(
+        [scan(1), scan(2), capability(3), capability(4)],
+        &snapshot(),
+    );
+    let ids: Vec<_> = groups.groups().iter().map(|g| g.key.filter_id).collect();
+    assert_eq!(ids, [Some(1), Some(2), Some(3), Some(4)]);
+    assert!(groups.groups().iter().all(|g| g.gone_filters.is_empty()));
+}
+
+/// Mientras se vigila, un filtro puede desaparecer después de abrir su grupo: sus descartes que
+/// aún estaban en la cola siguen en él. Y si no se sabe si el filtro existe (la foto es anterior
+/// al descarte), no se junta con nada.
+#[test]
+fn un_filtro_que_desaparece_despues_sigue_en_su_grupo() {
+    let mut groups = DropGroups::new();
+    let relevant = EventClass::Relevant;
+    let mut add = |id, gone| groups.add_classified(by(firefox(), id), relevant, gone);
+    assert_eq!(add(1, false), Grouped::New(0));
+    assert_eq!(add(1, true), Grouped::Repeated(0));
+    // Sin saberlo, cada filtro tiene su grupo.
+    assert_eq!(add(2, false), Grouped::New(1));
+    // Dos que ya no existen y que no se habían visto.
+    assert_eq!(add(3, true), Grouped::New(2));
+    assert_eq!(add(4, true), Grouped::Repeated(2));
+    // El 3 no se había visto antes de desaparecer: si la foto siguiente sí lo tiene, es que
+    // existe, y se explica aparte.
+    assert_eq!(add(3, false), Grouped::New(3));
+    let counts: Vec<_> = groups.groups().iter().map(|g| g.count).collect();
+    assert_eq!(counts, [2, 1, 2, 1]);
+}
+
+#[test]
+fn un_filtro_ya_no_existe_si_la_foto_no_lo_tiene() {
+    let snapshot = snapshot();
+    assert!(filter_is_gone(&by(firefox(), 1), &snapshot));
+    assert!(!filter_is_gone(&firefox(), &snapshot));
+    let mut other = firefox();
+    other.kind = NetEventKind::Other(1);
+    assert!(!filter_is_gone(&other, &snapshot));
+}
+
+/// La lista de filtros de un grupo tiene tope: a partir de él se cuentan los descartes y se sabe
+/// que hubo más filtros.
+#[test]
+fn la_lista_de_filtros_que_ya_no_existen_tiene_tope() {
+    let max = u64::try_from(DropGroups::MAX_GONE_FILTERS).expect("cabe");
+    let snapshot = snapshot();
+    let mut groups = DropGroups::new();
+    for id in 1..=max {
+        groups.add(by(firefox(), id), &snapshot);
+    }
+    // Llena, pero con todos: uno ya visto no es "más".
+    groups.add(by(firefox(), 1), &snapshot);
+    assert_eq!(
+        groups.groups()[0].gone_filters.len(),
+        DropGroups::MAX_GONE_FILTERS
+    );
+    assert!(!groups.groups()[0].more_gone_filters);
+    for id in max + 1..=10 * max {
+        groups.add(by(firefox(), id), &snapshot);
+    }
+    let group = &groups.groups()[0];
+    assert_eq!(groups.groups().len(), 1);
+    assert_eq!(group.count, 10 * max + 1);
+    assert_eq!(group.gone_filters.len(), DropGroups::MAX_GONE_FILTERS);
+    assert!(group.more_gone_filters);
+}
+
+/// Los filtros guardados cuentan en el tope de bytes de la tabla, también al sacar grupos (I33).
+#[test]
+fn los_filtros_que_ya_no_existen_cuentan_en_el_tope_de_bytes() {
+    let snapshot = snapshot();
+    let app = format!(
+        r"\device\harddiskvolume3\{}\largo.exe",
+        "x".repeat(16 * 1024)
+    );
+    let mut groups = DropGroups::new();
+    for port in 0..600u16 {
+        for id in 0..3 {
+            let event = outbound(CONNECT_V4, Some(&app), TCP, "192.0.2.1", port);
+            let id = 1 + u64::from(port) * 3 + id;
+            groups.add(at(by(event, id), i64::from(port)), &snapshot);
+        }
+    }
+    assert!(groups.dropped() > 0, "la tabla se llenó");
+    let ids: usize = groups
+        .groups()
+        .iter()
+        .map(|g| g.gone_filters.capacity() * size_of::<u64>())
+        .sum();
+    assert!(ids > 0);
+    assert!(retained(&groups) + ids <= groups.bytes);
+    assert!(groups.bytes <= DropGroups::MAX_BYTES);
+    // Lo que se cobra al entrar es lo que se devuelve al salir.
+    let charged: usize = groups
+        .groups()
+        .iter()
+        .map(|g| group_bytes(&g.key, &g.latest))
+        .sum();
+    assert_eq!(groups.bytes, charged);
+    assert_eq!(groups.relevant_bytes, charged);
+    let counted: u64 = groups.groups().iter().map(|g| g.count).sum();
+    assert_eq!(counted + groups.dropped(), 1800);
+}

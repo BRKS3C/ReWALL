@@ -81,6 +81,34 @@ pub(crate) fn app_id_matches(query: &str, filter: &str, prefix: bool) -> Truth {
     result
 }
 
+/// Si la ruta de un filtro no casa con la de la consulta **solo por las mayúsculas**, la primera
+/// letra del filtro que lo impide: la que lleva en mayúscula y el kernel escribe en minúscula
+/// (`Ñ`, también una ASCII). `None` si casan o si se diferencian en algo más.
+///
+/// Solo cuentan las letras que está comprobado que el kernel pliega ([`kernel_fold_is_known`]).
+/// Con las demás, una minúscula que coincide no basta para decir que es la misma carpeta: la del
+/// signo Ohm es la omega, y para NTFS son dos.
+pub(crate) fn letter_case_mismatch(query: &str, filter: &str, prefix: bool) -> Option<char> {
+    let known = |c: char| c.is_ascii() || kernel_fold_is_known(c);
+    let mut query = query.chars();
+    let mut mismatch = None;
+    for f in filter.chars() {
+        let q = query.next()?;
+        let kernel = if known(q) { windows_fold(q) } else { q };
+        if f == kernel {
+            continue;
+        }
+        if !known(f) || windows_fold(f) != kernel {
+            return None;
+        }
+        mismatch = mismatch.or(Some(f));
+    }
+    if !prefix && query.next().is_some() {
+        return None;
+    }
+    mismatch
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

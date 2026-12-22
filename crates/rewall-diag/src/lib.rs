@@ -20,7 +20,8 @@
 //! - [`status_report`] dice qué cortafuegos tienen objetos en WFP, por peso, y avisa de los
 //!   huérfanos y de los empates (`rewall status`, R10); [`render_status_text`] lo pinta.
 //! - [`classify_event`] separa el ruido de los descartes que importan (requisito R08), y
-//!   [`DropGroups`] agrupa los repetidos (mismo programa, filtro y destino).
+//!   [`DropGroups`] agrupa los repetidos (mismo programa, filtro y destino; los filtros que ya no
+//!   existen, juntos).
 
 #![forbid(unsafe_code)]
 
@@ -58,8 +59,8 @@ pub use known::{
     known_volatile_providers,
 };
 pub use noise::{
-    Destination, DropGroup, DropGroups, DropKey, EventClass, Grouped, LOCAL_DISCOVERY_UDP_PORTS,
-    NoiseReason, classify_event, group_events,
+    Destination, DropGroup, DropGroups, DropKey, EventClass, GoneFilters, Grouped,
+    LOCAL_DISCOVERY_UDP_PORTS, NoiseReason, classify_event, filter_is_gone, group_events,
 };
 pub use query::{NULL_SID, Query, Truth};
 pub use render::{TextOptions, render_text, render_text_with};

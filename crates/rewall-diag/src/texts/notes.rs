@@ -3,6 +3,7 @@
 use rewall_model::{Lang, tr};
 
 use super::weight;
+use crate::appid::windows_fold;
 use crate::diagnosis::Note;
 
 pub(crate) fn note(lang: Lang, note: &Note) -> String {
@@ -132,5 +133,40 @@ pub(crate) fn note(lang: Lang, note: &Note) -> String {
                  sublayer is missing.",
             )
             .to_owned(),
+        Note::PermitLetterCase {
+            filter_id,
+            filter_name,
+            owner,
+            letter,
+            more,
+        } => {
+            let owner = owner.text(lang);
+            let written = windows_fold(*letter);
+            let more = match more {
+                0 => String::new(),
+                1 => lang
+                    .pick(
+                        " Hay otra regla en el mismo caso.",
+                        " There is another rule in the same situation.",
+                    )
+                    .to_owned(),
+                n => tr!(
+                    lang,
+                    " Hay otras {n} reglas en el mismo caso.",
+                    " There are {n} other rules in the same situation."
+                ),
+            };
+            tr!(
+                lang,
+                "Hay una regla que permite este programa, «{filter_name}» (filtro {filter_id}, \
+                 dueño: {owner}), pero Windows no la aplica: compara la ruta letra a letra, y la \
+                 regla lleva en mayúscula una letra que Windows escribe en minúscula («{letter}» \
+                 en vez de «{written}»).{more}",
+                "There is a rule that allows this program, “{filter_name}” (filter {filter_id}, \
+                 owner: {owner}), but Windows does not apply it: it compares the path letter by \
+                 letter, and the rule has an uppercase letter that Windows writes in lowercase \
+                 (“{letter}” instead of “{written}”).{more}"
+            )
+        }
     }
 }

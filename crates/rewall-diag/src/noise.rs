@@ -216,17 +216,51 @@ impl Destination {
     }
 }
 
+/// El `filterId` del filtro que descartó, si el evento lo trae.
+fn filter_id_of(event: &NetEvent) -> Option<u64> {
+    match event.kind {
+        NetEventKind::ClassifyDrop { filter_id, .. }
+        | NetEventKind::CapabilityDrop { filter_id, .. } => Some(filter_id),
+        NetEventKind::Other(_) => None,
+    }
+}
+
+/// Si el filtro que descartó no está en la foto (caso G). Solo quiere decir que **ya no existe** si
+/// la foto es posterior al descarte: si es anterior, el filtro puede ser nuevo.
+pub fn filter_is_gone(event: &NetEvent, snapshot: &WfpSnapshot) -> bool {
+    match event.kind {
+        NetEventKind::ClassifyDrop { filter_id, .. } => snapshot.filter_by_id(filter_id).is_none(),
+        NetEventKind::CapabilityDrop { .. } | NetEventKind::Other(_) => false,
+    }
+}
+
+/// Lo que tienen en común los descartes de un grupo de filtros que ya no existen, además del
+/// programa y el destino: lo que decía de ellos su filtro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GoneFilters {
+    pub layer_id: u16,
+    pub direction: Direction,
+}
+
 /// Lo que tienen en común los descartes de un grupo: el mismo programa, el mismo filtro y el
 /// mismo destino (y la misma clase, para que algo que importa nunca se esconda en un grupo de
 /// ruido). El ruido no se agrupa por destino: un escaneo de puertos, que trae un puerto local
 /// distinto en cada descarte, es un solo grupo y no llena la tabla (revisión de seguridad del
 /// prompt 12).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+///
+/// Los filtros que ya no existen (caso G) cuentan como uno solo por capa y dirección: un
+/// cortafuegos con sesiones dinámicas los crea de nuevo cada vez, y de ellos no queda nada que
+/// explicar por separado.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DropKey {
     /// El `appId` en minúsculas (las rutas de Windows no distinguen mayúsculas).
     pub app_id: Option<String>,
-    /// El `filterId` del filtro que descartó, si el evento lo trae.
+    /// El `filterId` del filtro que descartó, si el evento lo trae y no es un grupo de filtros
+    /// que ya no existen (`gone`).
     pub filter_id: Option<u64>,
+    /// En un grupo de filtros que ya no existen, su capa y su dirección. Los filtros están en
+    /// [`DropGroup::gone_filters`].
+    pub gone: Option<GoneFilters>,
     /// Adónde iba, en lo que importa; vacío en el ruido.
     pub destination: Destination,
     pub class: EventClass,
@@ -234,11 +268,6 @@ pub struct DropKey {
 
 impl DropKey {
     pub fn of(event: &NetEvent, class: EventClass) -> Self {
-        let filter_id = match event.kind {
-            NetEventKind::ClassifyDrop { filter_id, .. }
-            | NetEventKind::CapabilityDrop { filter_id, .. } => Some(filter_id),
-            NetEventKind::Other(_) => None,
-        };
         Self {
             app_id: event
                 .app_id
@@ -248,13 +277,34 @@ impl DropKey {
                 // minúscula Unicode juntaría el signo Kelvin con la `k`, que es otro programa
                 // (auditoría de la fase 1, X-e45e7450ad).
                 .map(str::to_ascii_lowercase),
-            filter_id,
+            filter_id: filter_id_of(event),
+            gone: None,
             destination: if class.is_relevant() {
                 Destination::of(event)
             } else {
                 Destination::default()
             },
             class,
+        }
+    }
+
+    /// La clave del grupo en el que se juntan los descartes de filtros que ya no existen. El
+    /// ruido y las capacidades de la Store se quedan con la suya.
+    fn of_gone(self, event: &NetEvent) -> Self {
+        match event.kind {
+            NetEventKind::ClassifyDrop {
+                layer_id,
+                direction,
+                ..
+            } if self.class.is_relevant() => Self {
+                filter_id: None,
+                gone: Some(GoneFilters {
+                    layer_id,
+                    direction,
+                }),
+                ..self
+            },
+            _ => self,
         }
     }
 }
@@ -269,11 +319,31 @@ pub struct DropGroup {
     pub last_seen: UtcTime,
     /// El evento más reciente del grupo, para explicarlo.
     pub latest: NetEvent,
+    /// Los `filterId` distintos de un grupo de filtros que ya no existen ([`DropKey::gone`]), en
+    /// el orden en que se vieron, hasta [`DropGroups::MAX_GONE_FILTERS`]. Vacío en los demás.
+    pub gone_filters: Vec<u64>,
+    /// Si hubo más filtros que ya no existen que los que caben en `gone_filters`.
+    pub more_gone_filters: bool,
 }
 
 impl DropGroup {
     pub fn class(&self) -> EventClass {
         self.key.class
+    }
+
+    /// Apunta el filtro de un descarte si el grupo es de filtros que ya no existen.
+    fn note_gone_filter(&mut self, filter_id: Option<u64>) {
+        let Some(filter_id) = filter_id.filter(|_| self.key.gone.is_some()) else {
+            return;
+        };
+        if self.gone_filters.contains(&filter_id) {
+            return;
+        }
+        if self.gone_filters.len() < DropGroups::MAX_GONE_FILTERS {
+            self.gone_filters.push(filter_id);
+        } else {
+            self.more_gone_filters = true;
+        }
     }
 }
 
@@ -289,12 +359,12 @@ pub enum Grouped {
     Dropped,
 }
 
-/// Los descartes agrupados por programa, filtro y destino (el ruido, sin destino), en el orden
-/// en que apareció cada grupo. Tiene un tope de grupos y otro de bytes: los eventos los escribe
-/// el sistema y otros programas o equipos pueden provocar muchos distintos, así que la memoria
-/// no crece sin límite. Con la tabla llena, un grupo nuevo echa al visto hace más tiempo,
-/// primero del ruido: lo último que pasó siempre se ve (revisión de seguridad del prompt 12;
-/// el tope de bytes, de la auditoría de la fase 1).
+/// Los descartes agrupados por programa, filtro y destino (el ruido, sin destino; los filtros que
+/// ya no existen, juntos), en el orden en que apareció cada grupo. Tiene un tope de grupos y otro
+/// de bytes: los eventos los escribe el sistema y otros programas o equipos pueden provocar muchos
+/// distintos, así que la memoria no crece sin límite. Con la tabla llena, un grupo nuevo echa al
+/// visto hace más tiempo, primero del ruido: lo último que pasó siempre se ve (revisión de
+/// seguridad del prompt 12; el tope de bytes, de la auditoría de la fase 1).
 #[derive(Debug, Clone, Default)]
 pub struct DropGroups {
     groups: Vec<DropGroup>,
@@ -323,14 +393,20 @@ fn event_text_bytes(event: &NetEvent) -> usize {
 
 /// Lo que ocupa un grupo: el grupo, su clave en el índice, su número de orden y los textos de
 /// las dos copias de la clave y del último evento (sin el sobrecoste del mapa, que no depende
-/// de lo que llega de fuera).
+/// de lo que llega de fuera). La lista de filtros que ya no existen se cobra llena desde el
+/// principio: así no crece después de haber entrado.
 fn group_bytes(key: &DropKey, latest: &NetEvent) -> usize {
     let key_text = key.app_id.as_ref().map_or(0, String::len);
+    let gone_filters = match key.gone {
+        Some(_) => DropGroups::MAX_GONE_FILTERS * std::mem::size_of::<u64>(),
+        None => 0,
+    };
     std::mem::size_of::<DropGroup>()
         .saturating_add(std::mem::size_of::<(DropKey, u64)>())
         .saturating_add(std::mem::size_of::<u64>())
         .saturating_add(key_text.saturating_mul(2))
         .saturating_add(event_text_bytes(latest))
+        .saturating_add(gone_filters)
 }
 
 impl DropGroups {
@@ -348,23 +424,36 @@ impl DropGroups {
     /// unos 4-8 MiB. El registro de WFP trae de 100 a 150 eventos.
     pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
+    /// Los filtros que ya no existen que recuerda cada grupo, para decir cuántos eran. Uno que
+    /// los crea sin parar no llena la memoria: se siguen contando los descartes, y de los filtros
+    /// se sabe que hubo más. El registro de WFP trae de 100 a 150 eventos en total.
+    pub const MAX_GONE_FILTERS: usize = 64;
+
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Clasifica un evento con la foto del momento y lo suma a su grupo.
+    /// Clasifica un evento con una foto **posterior** a él y lo suma a su grupo.
     pub fn add(&mut self, event: NetEvent, snapshot: &WfpSnapshot) -> Grouped {
         let class = classify_event(&event, snapshot);
-        self.add_classified(event, class)
+        let gone = filter_is_gone(&event, snapshot);
+        self.add_classified(event, class, gone)
     }
 
-    /// Suma un evento ya clasificado a su grupo.
-    pub fn add_classified(&mut self, event: NetEvent, class: EventClass) -> Grouped {
-        let key = DropKey::of(&event, class);
+    /// Suma un evento ya clasificado a su grupo. `gone`: se sabe que su filtro ya no existe
+    /// ([`filter_is_gone`], con una foto posterior al evento); si no se sabe, `false`, y no se
+    /// junta con los de otros filtros.
+    pub fn add_classified(&mut self, event: NetEvent, class: EventClass, gone: bool) -> Grouped {
+        let mut key = DropKey::of(&event, class);
+        // Si el filtro ya tenía su grupo, de cuando existía, sus descartes siguen en él.
+        if gone && !self.index.contains_key(&key) {
+            key = key.of_gone(&event);
+        }
         if let Some(i) = self.position(&key)
             && let Some(group) = self.groups.get_mut(i)
         {
             group.count = group.count.saturating_add(1);
+            group.note_gone_filter(filter_id_of(&event));
             group.first_seen = group.first_seen.min(event.time);
             if event.time >= group.last_seen {
                 group.last_seen = event.time;
@@ -415,13 +504,18 @@ impl DropGroups {
         self.index.insert(key.clone(), self.next);
         self.order.push(self.next);
         self.next = self.next.saturating_add(1);
-        self.groups.push(DropGroup {
+        let filter_id = filter_id_of(&event);
+        let mut group = DropGroup {
             key,
             count: 1,
             first_seen: event.time,
             last_seen: event.time,
             latest: event,
-        });
+            gone_filters: Vec::new(),
+            more_gone_filters: false,
+        };
+        group.note_gone_filter(filter_id);
+        self.groups.push(group);
         Grouped::New(i)
     }
 
@@ -485,7 +579,8 @@ impl DropGroups {
     }
 }
 
-/// Clasifica y agrupa una lista de eventos (por ejemplo, los del registro de WFP).
+/// Clasifica y agrupa una lista de eventos (por ejemplo, los del registro de WFP) con una foto
+/// **posterior** a ellos.
 pub fn group_events(
     events: impl IntoIterator<Item = NetEvent>,
     snapshot: &WfpSnapshot,
