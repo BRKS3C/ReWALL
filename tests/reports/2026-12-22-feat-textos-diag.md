@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-22
 - **Rama**: `feat/textos-diag`
-- **Commit probado**: `9e4c6f6`
+- **Commit probado**: `e090894`
 - **Qué cambia**: los textos del diagnóstico salen en español o en inglés (R42, D9) y `Diagnosis`
   pasa a llevar solo datos: notas, motivos y nombres se redactan al enseñarlos. `rewall-sys` lee el
   idioma de la interfaz de Windows. La CLI sigue en español hasta el prompt 19.
