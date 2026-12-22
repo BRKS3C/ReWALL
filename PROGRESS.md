@@ -53,8 +53,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Protocolo del pipe** (`rewall-ipc`, prompt 21): fusionado; aún no lo usa nadie. El pipe es del
-  prompt 22.
+- **Named pipe**: el protocolo (`rewall-ipc`, prompt 21) está fusionado; el pipe (`rewall_sys::pipe`,
+  prompt 22), en la rama `feat/pipe`, a falta de los tests de administrador y la revisión (prompt 23).
 - **Para que lo mire el usuario** (prompts 18 a 21):
   - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`, y la superficie nueva S6
     (I44–I49, el protocolo del pipe) y `rewall-ipc` en G1;
@@ -66,6 +66,37 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   sin fusionar).
 
 ## Historial
+
+### 2026-12-22 — Prompt 22: el named pipe en `rewall-sys`
+
+- **En la rama `feat/pipe`, sin fusionar**: servidor, cliente y verificación (`rewall_sys::pipe`). Diseño
+  en `PLANS.md`, "Named pipe (fase 2)"; cómo se usa, en `SKILLS.md`, "Named pipe (`rewall_sys::pipe`)".
+- **Probado sin administrador**: ida y vuelta, topes (de clientes y por usuario), cliente que gotea, que
+  calla, que no lee o que se va a medias, parada, segundo servidor, ACL real, dueño del pipe, que el
+  servidor no puede suplantar al cliente, y quién puede pedir un cambio: solo el `rewall-ui.exe`
+  instalado; ni otro programa, ni una copia, ni un enlace duro, ni una carpeta cambiada por un enlace.
+- **Falta por probar como administrador (prompt 23)**:
+  - servidor elevado y cliente sin elevar, con `TestServer::Elevated`: hasta ahora los dos son del mismo
+    usuario, y conectar solo se ha probado con el permiso de más de `TestServer::ThisUser`;
+  - que el cliente acepta un pipe cuyo dueño es Administradores o SYSTEM;
+  - el servicio de verdad como servidor (`TestServer::Service`);
+  - el rechazo de una conexión por la red (`\\localhost\pipe\…`);
+  - una carpeta de instalación en `%ProgramFiles%`;
+  - y, si se puede montar, dos usuarios a la vez y una sesión desconectada o de Escritorio remoto.
+- **Dos cosas que Windows hace de otra forma**:
+  - Al abrir el pipe **como cliente** no mira `FILE_CREATE_PIPE_INSTANCE`, tampoco con `GENERIC_WRITE`.
+    Un test nuevo esperaba que se rechazara y se le quitó esa parte antes de subirlo. Crear una
+    instancia, que es lo que importa, sí se deniega.
+  - Lanzada por una *junction*, la interfaz instalada **es** la interfaz: Windows da su ruta de verdad y
+    se acepta. El prompt 23 pide que no valga «un enlace que lleve a él»: está cubierto el enlace duro y
+    el cambio de carpeta, y este caso lo tiene que decidir el usuario.
+- **Para el prompt 30** (`rewall-ui`): que solo cargue DLL de System32 (`SetDefaultDllDirectories` y
+  `/DEPENDENTLOADFLAG:0x800`), porque lanzada por un enlace las buscaría en la carpeta del enlace.
+- **Dependencias**: ninguna nueva; en `Cargo.lock` solo cambia que `rewall-sys` usa `rewall-ipc`, por
+  `VerifiedClient`.
+- **Tests**: `check.ps1` pasa, 596 en verde (40 nuevos). Sin *diff review* ni informe: son del prompt 23.
+- Prompt 22 borrado (también del historial de `main`, `feat/pipe` y `proto/ui`).
+- **Siguiente**: `prompts/23-pipe-tests-y-fusion.md`.
 
 ### 2026-12-22 — Prompt 21: `rewall-ipc`, el protocolo del named pipe
 
