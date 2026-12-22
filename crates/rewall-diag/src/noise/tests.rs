@@ -971,6 +971,44 @@ fn los_filtros_que_ya_no_existen_cuentan_en_el_tope_de_bytes() {
     assert_eq!(counted + groups.dropped(), 1800);
 }
 
+/// D19: el mismo programa, bloqueado por el mismo filtro hacia el mismo sitio, a dos usuarios: ninguno
+/// puede ver lo del otro, así que tampoco se cuentan juntos. El ruido sí se junta.
+#[test]
+fn los_descartes_de_dos_usuarios_no_se_juntan() {
+    let by_user = |user: Option<&str>| NetEvent {
+        user_sid: user.map(str::to_owned),
+        ..firefox()
+    };
+    let users = [Some("S-1-5-21-1001"), Some("S-1-5-21-1002"), None];
+    for gone in [false, true] {
+        let mut groups = DropGroups::new();
+        for user in users.into_iter().cycle().take(7) {
+            groups.add_classified(by_user(user), EventClass::Relevant, gone);
+        }
+        let seen: Vec<_> = groups
+            .groups()
+            .iter()
+            .map(|g| (g.latest.user_sid.as_deref(), g.count))
+            .collect();
+        assert_eq!(seen, [(users[0], 3), (users[1], 2), (users[2], 2)]);
+        // Lo que ocupa el usuario en la clave también se cobra.
+        let users_in_keys: usize = groups
+            .groups()
+            .iter()
+            .filter_map(|g| g.latest.user_sid.as_ref())
+            .map(|sid| 2 * sid.len())
+            .sum();
+        let fixed = size_of::<DropGroup>() + size_of::<(DropKey, u64)>() + size_of::<u64>();
+        assert!(retained(&groups) + users_in_keys + 3 * fixed <= groups.bytes);
+    }
+    let noise = EventClass::Noise(NoiseReason::OtherLayer);
+    let mut groups = DropGroups::new();
+    for user in users {
+        groups.add_classified(by_user(user), noise, false);
+    }
+    assert_eq!(groups.groups().len(), 1);
+}
+
 /// Un grupo se encuentra por su número aunque otros salgan de la tabla, y uno olvidado vuelve a ser nuevo.
 #[test]
 fn un_grupo_se_encuentra_por_su_numero_y_se_puede_olvidar() {
