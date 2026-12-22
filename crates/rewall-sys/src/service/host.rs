@@ -115,9 +115,16 @@ fn status(phase: Phase, failure: Option<u32>) -> SERVICE_STATUS {
 
 /// El servicio, visto desde lo que hace ([`Body`]).
 #[derive(Debug)]
-pub struct Host(());
+pub struct Host {
+    name: String,
+}
 
 impl Host {
+    /// El nombre con el que está instalado.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Ya funciona. Hasta entonces, para Windows está arrancando y no se puede parar.
     pub fn ready(&self) {
         SHARED.advance(Phase::Running, None);
@@ -156,7 +163,7 @@ pub fn run(body: Body) -> Result<(), ServiceError> {
 
 /// Lo llama Windows en un hilo nuevo. Un pánico aquí aborta el proceso (no puede salir de una función
 /// `extern`), y Windows lo trata como una caída: vuelve a arrancar el servicio.
-unsafe extern "system" fn service_main(_count: u32, _arguments: *mut PWSTR) {
+unsafe extern "system" fn service_main(count: u32, arguments: *mut PWSTR) {
     let name = [0u16];
     // SAFETY: el nombre termina en cero y vive durante la llamada; `on_control` tiene la firma que se pide
     // y vive todo el proceso. No recibe ningún puntero nuestro.
@@ -168,8 +175,31 @@ unsafe extern "system" fn service_main(_count: u32, _arguments: *mut PWSTR) {
     };
     SHARED.lock().handle = Some(StatusHandle(handle));
     SHARED.advance(Phase::Starting, None);
-    let result = BODY.get().map_or(Ok(()), |body| body(&Host(())));
+    // SAFETY: son los argumentos que da Windows, sin tocar.
+    let host = Host {
+        name: unsafe { own_name(count, arguments) },
+    };
+    let result = BODY.get().map_or(Ok(()), |body| body(&host));
     SHARED.advance(Phase::Stopped, result.err());
+}
+
+/// El nombre del servicio: Windows lo da siempre como primer argumento.
+///
+/// # Safety
+/// `arguments` es nulo o apunta a `count` textos terminados en cero, como los que recibe [`service_main`].
+unsafe fn own_name(count: u32, arguments: *const PWSTR) -> String {
+    if count == 0 || arguments.is_null() {
+        return String::new();
+    }
+    // SAFETY: hay al menos uno, y es nulo o termina en cero: lo garantiza quien llama.
+    unsafe {
+        let name = arguments.read();
+        if name.is_null() {
+            String::new()
+        } else {
+            String::from_utf16_lossy(name.as_wide())
+        }
+    }
 }
 
 /// Las órdenes de Windows. Solo avisa: quien para es el servicio.
@@ -193,6 +223,12 @@ unsafe extern "system" fn on_control(
 mod tests {
     use super::*;
 
+    fn host() -> Host {
+        Host {
+            name: "ReWALL".to_owned(),
+        }
+    }
+
     #[test]
     fn a_mano_no_es_un_servicio() {
         assert_eq!(run(|_| Ok(())), Err(ServiceError::NotStartedByWindows));
@@ -214,10 +250,27 @@ mod tests {
         assert_eq!(failed.dwServiceSpecificExitCode, 7);
     }
 
+    #[test]
+    fn su_nombre_es_el_primer_argumento_que_da_windows() {
+        let mut texts = ["ReWALL ñ\0", "otro\0"].map(|t| t.encode_utf16().collect::<Vec<u16>>());
+        let arguments = texts.each_mut().map(|text| PWSTR(text.as_mut_ptr()));
+        // SAFETY: dos textos vivos terminados en cero.
+        assert_eq!(unsafe { own_name(2, arguments.as_ptr()) }, "ReWALL ñ");
+        let nothing = [PWSTR::null()];
+        for (count, arguments) in [
+            (0, arguments.as_ptr()),
+            (1, std::ptr::null()),
+            (1, nothing.as_ptr()),
+        ] {
+            // SAFETY: nulo, sin textos o con uno nulo.
+            assert_eq!(unsafe { own_name(count, arguments) }, "");
+        }
+    }
+
     /// Una parada que llega tarde no resucita un servicio ya parado.
     #[test]
     fn la_parada_avisa_a_quien_espera_y_no_se_vuelve_atras() {
-        let host = Host(());
+        let host = host();
         SHARED.advance(Phase::Running, None);
         assert!(!host.wait_stop(Duration::from_millis(10)));
         // SAFETY: se le llama como Windows, sin datos.
@@ -226,7 +279,7 @@ mod tests {
         assert_eq!(ask(SERVICE_CONTROL_INTERROGATE), NO_ERROR.0);
         assert_eq!(ask(200), ERROR_CALL_NOT_IMPLEMENTED.0);
         assert!(!host.wait_stop(Duration::ZERO));
-        let waiting = std::thread::spawn(|| Host(()).wait_stop(Duration::MAX));
+        let waiting = std::thread::spawn(|| self::host().wait_stop(Duration::MAX));
         assert_eq!(ask(SERVICE_CONTROL_STOP), NO_ERROR.0);
         assert!(waiting.join().unwrap());
         SHARED.advance(Phase::Stopped, None);

@@ -3,6 +3,8 @@
 //!
 //! - [`Engine::event_collection_status`] lee `FWPM_ENGINE_COLLECT_NET_EVENTS` y las palabras
 //!   clave con `FwpmEngineGetOption0`. **No cambia nada.**
+//! - [`Engine::set_event_collection`] enciende o apaga la recogida. Las palabras clave no se tocan
+//!   nunca.
 //! - [`Engine::net_events`] lee el registro (`FwpmNetEventEnum5`, por páginas): una foto del
 //!   momento, de unos 100 a 150 eventos, que se vacía al reiniciar.
 //! - [`Engine::subscribe`] y [`subscribe`] se suscriben con `FwpmNetEventSubscribe4`. El
@@ -26,9 +28,9 @@ use std::time::Duration;
 use rewall_model::{EventCollectionStatus, NetEvent};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FWP_UINT32, FWP_VALUE0, FWPM_ENGINE_COLLECT_NET_EVENTS,
+    FWP_UINT32, FWP_VALUE0, FWP_VALUE0_0, FWPM_ENGINE_COLLECT_NET_EVENTS,
     FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS, FWPM_ENGINE_OPTION, FWPM_NET_EVENT_SUBSCRIPTION0,
-    FWPM_NET_EVENT5, FwpmEngineGetOption0, FwpmNetEventCreateEnumHandle0,
+    FWPM_NET_EVENT5, FwpmEngineGetOption0, FwpmEngineSetOption0, FwpmNetEventCreateEnumHandle0,
     FwpmNetEventDestroyEnumHandle0, FwpmNetEventEnum5, FwpmNetEventSubscribe4,
     FwpmNetEventUnsubscribe0,
 };
@@ -85,6 +87,22 @@ impl Engine {
         })
     }
 
+    /// Enciende o apaga la recogida de eventos de red (`FWPM_ENGINE_COLLECT_NET_EVENTS`). Es de todo el
+    /// PC y sigue así después de reiniciar. Exige administrador.
+    pub fn set_event_collection(&self, on: bool) -> Result<(), WfpError> {
+        let value = FWP_VALUE0 {
+            r#type: FWP_UINT32,
+            Anonymous: FWP_VALUE0_0 {
+                uint32: u32::from(on),
+            },
+        };
+        // SAFETY: motor abierto y un valor del tipo que pide la opción, vivo durante la llamada; WFP lo
+        // copia.
+        let code =
+            unsafe { FwpmEngineSetOption0(self.handle, FWPM_ENGINE_COLLECT_NET_EVENTS, &value) };
+        check("FwpmEngineSetOption0", code)
+    }
+
     /// Los eventos del registro circular de WFP, en el orden en que los da. Con la recogida
     /// apagada falla con `FWP_E_NET_EVENTS_DISABLED` ([`WfpError::is_net_events_disabled`]).
     pub fn net_events(&self) -> Result<Vec<NetEvent>, WfpError> {
@@ -130,6 +148,39 @@ impl Engine {
 /// [`DEFAULT_CHANNEL_CAPACITY`]. Exige administrador.
 pub fn subscribe() -> Result<NetEventSubscription, WfpError> {
     Engine::open()?.subscribe(DEFAULT_CHANNEL_CAPACITY)
+}
+
+/// Lo que da una suscripción a los eventos de WFP al esperar uno.
+#[derive(Debug)]
+pub enum Next {
+    Event(Box<NetEvent>),
+    /// No llegó nada en ese tiempo.
+    Timeout,
+    /// La suscripción se cerró.
+    Closed,
+}
+
+/// Una suscripción a los eventos de WFP, la de verdad ([`NetEventSubscription`]) o una falsa. Soltarla
+/// la cancela.
+pub trait EventSource {
+    /// Espera un evento como mucho `timeout`.
+    fn next(&mut self, timeout: Duration) -> Next;
+    /// Eventos que no cupieron en la cola y se perdieron.
+    fn lost(&self) -> u64;
+}
+
+impl EventSource for NetEventSubscription {
+    fn next(&mut self, timeout: Duration) -> Next {
+        match self.recv_timeout(timeout) {
+            Ok(event) => Next::Event(Box::new(event)),
+            Err(RecvTimeoutError::Timeout) => Next::Timeout,
+            Err(RecvTimeoutError::Disconnected) => Next::Closed,
+        }
+    }
+
+    fn lost(&self) -> u64 {
+        self.lost()
+    }
 }
 
 /// Lo que comparte el *callback* con la suscripción. No tiene cerrojos: el *callback* nunca

@@ -42,7 +42,7 @@ mod text;
 mod texts;
 
 pub use appid::{app_id_key, windows_fold};
-pub use cache::CachedProbe;
+pub use cache::{CACHE_TTL, CachedProbe, RenewedProbe};
 pub use diagnosis::{
     Action, Arbitration, BlockStrength, Case, CategorySource, Connection, Diagnosis, Evidence,
     ExceptionGroup, ExceptionReason, FilterRef, FilterSummary, IdentityStatus, InstallState,

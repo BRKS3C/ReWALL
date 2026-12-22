@@ -4,35 +4,17 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::mpsc::RecvTimeoutError;
-use std::time::Duration;
 
 use rewall_model::{EventCollectionStatus, Lang, NetEvent, SystemProbe, WfpReason, WfpSnapshot};
 use rewall_service::setup::{self, Failure, Setup};
 use rewall_sys::LiveProbe;
 use rewall_sys::console::CtrlC;
-use rewall_sys::wfp::{self, Engine, NetEventSubscription};
+use rewall_sys::wfp::{self, Engine};
+
+pub use rewall_sys::wfp::{EventSource, Next};
 
 /// Por qué falló una consulta a WFP: son datos, y se redacta en el idioma de quien lo lee.
 pub type SystemError = WfpReason;
-
-/// Lo que da una suscripción a los eventos de WFP al esperar uno.
-#[derive(Debug)]
-pub enum Next {
-    Event(Box<NetEvent>),
-    /// No llegó nada en ese tiempo.
-    Timeout,
-    /// La suscripción se cerró.
-    Closed,
-}
-
-/// Una suscripción a los eventos de WFP. Soltarla la cancela.
-pub trait EventSource {
-    /// Espera un evento como mucho `timeout`.
-    fn next(&mut self, timeout: Duration) -> Next;
-    /// Eventos que no cupieron en la cola y se perdieron.
-    fn lost(&self) -> u64;
-}
 
 /// El sistema, para la CLI.
 pub trait System {
@@ -97,23 +79,6 @@ impl Default for LiveSystem {
     }
 }
 
-/// La suscripción de verdad: cancelarla es soltarla.
-struct LiveEvents(NetEventSubscription);
-
-impl EventSource for LiveEvents {
-    fn next(&mut self, timeout: Duration) -> Next {
-        match self.0.recv_timeout(timeout) {
-            Ok(event) => Next::Event(Box::new(event)),
-            Err(RecvTimeoutError::Timeout) => Next::Timeout,
-            Err(RecvTimeoutError::Disconnected) => Next::Closed,
-        }
-    }
-
-    fn lost(&self) -> u64 {
-        self.0.lost()
-    }
-}
-
 impl System for LiveSystem {
     fn lang(&self) -> Lang {
         self.lang
@@ -156,7 +121,7 @@ impl System for LiveSystem {
     }
 
     fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
-        Ok(Box::new(LiveEvents(wfp::subscribe()?)))
+        Ok(Box::new(wfp::subscribe()?))
     }
 
     fn install_service(&self) -> Result<PathBuf, Failure> {

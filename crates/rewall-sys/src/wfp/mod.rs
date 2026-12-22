@@ -3,9 +3,10 @@
 //! [`WfpSnapshot`] que saca `rewall-netsh` de una copia de `netsh wfp show state`, pero leído de
 //! la API en el momento.
 //!
-//! - **Solo lectura**: la sesión con el motor es normal (no dinámica) y no añade, cambia ni
-//!   borra nada. La única excepción es [`test_support`] (feature `test-support`, solo para los
-//!   tests de administrador), que crea objetos en una sesión dinámica.
+//! - **No añade, cambia ni borra ningún objeto**: la sesión con el motor es normal (no dinámica) y
+//!   solo lee. Hay dos excepciones: [`Engine::set_event_collection`], que enciende o apaga la
+//!   recogida de eventos (la usa el servicio), y [`test_support`] (feature `test-support`, solo para
+//!   los tests de administrador), que crea objetos en una sesión dinámica.
 //! - Leer exige administrador (o ser uno de los servicios con permiso): sin él, abrir el motor
 //!   funciona, pero enumerar devuelve acceso denegado ([`WfpError::is_access_denied`]).
 //! - Los handles y la memoria de WFP se liberan con `Drop`: el motor (`FwpmEngineClose0`), los
@@ -53,7 +54,9 @@ use windows::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 use windows::core::{HRESULT, PCWSTR};
 
 pub use crate::token::is_elevated;
-pub use events::{DEFAULT_CHANNEL_CAPACITY, MAX_EVENT_BYTES, NetEventSubscription, subscribe};
+pub use events::{
+    DEFAULT_CHANNEL_CAPACITY, EventSource, MAX_EVENT_BYTES, NetEventSubscription, Next, subscribe,
+};
 
 /// Lo más que se copia de WFP en una lectura ([`Engine::snapshot`], una enumeración o
 /// [`Engine::filter_by_id`]): 256 MiB, lo mismo que se deja leer de una copia de netsh
@@ -247,8 +250,8 @@ impl Drop for ReadTransaction<'_> {
     }
 }
 
-/// Sesión con el motor de filtrado (BFE), solo para leer. No es dinámica: cerrarla no borra
-/// nada, porque nunca crea nada.
+/// Sesión con el motor de filtrado (BFE). No es dinámica: cerrarla no borra nada, porque nunca crea
+/// nada.
 pub struct Engine {
     handle: HANDLE,
 }
