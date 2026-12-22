@@ -941,7 +941,19 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - `ImpersonateNamedPipeClient` falla hasta que se ha leído algo del cliente.
   - Lanzado por una *junction*, la ruta de un proceso (`QueryFullProcessImageNameW`) es la de verdad; por
     un enlace duro, la del enlace.
-- **Comprobado**: 2026-12-22 (prompt 22), en Windows 11 y sin administrador.
+- **Con el servidor elevado** (`tests/admin/named_pipe.rs`):
+  - Un cliente sin administrador desde un test elevado: `test_support::unelevated::Unelevated::spawn`. El
+    token sale de `CreateRestrictedToken(LUA_TOKEN)`, con integridad media y **otra ACL por defecto**: con la
+    del administrador, el proceso muere al arrancar (`0xC0000142`), porque no puede abrir lo suyo.
+  - Las órdenes van como un filtro más de `cargo test` (`cliente:<orden>:<pipe>:<proceso>`), que no casa con
+    ningún test: sirve también donde no se pueden pasar variables de entorno.
+  - Otro usuario, SYSTEM en la sesión 0: una tarea de `schtasks` (`AsSystem`), solo con un programa de
+    `%ProgramFiles%`.
+  - Por la red hacen falta los servicios `LanmanServer` y `LanmanWorkstation`. En este PC están
+    deshabilitados, y el test lo dice con «NO PROBADO».
+  - Para medir un tope en un test, contar en el hilo que acepta: contando en el de cada conexión sale de
+    menos.
+- **Comprobado**: 2026-12-22, en Windows 11: sin administrador (prompt 22) y con el servidor elevado (23).
 
 ### CLI `rewall`: estructura, tests y prueba a mano
 - **Cuándo**: para cambiar `rewall why` o `rewall status`, o probarlos.

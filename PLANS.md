@@ -399,6 +399,11 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     marcha. La carpeta de instalación es la del propio servicio.
   - El cliente comprueba el dueño del pipe (SYSTEM o Administradores) **y** que su servidor es el
     proceso del servicio. El número de proceso solo no basta, porque se reutiliza.
+  - Probado con un servidor elevado y clientes sin administrador (prompt 23). El tope por usuario solo
+    cuenta las conexiones ya aceptadas, así que un programa que conecta sin parar compite por los huecos:
+    por eso el cliente insiste cuando queda uno. Y el servicio mantiene abierto `rewall-ui.exe`, para que
+    nadie lo abra en exclusiva e impida comprobarlo. El rechazo de la red está sin probar en este PC, que
+    tiene SMB deshabilitado: se prueba en la máquina virtual del prompt 33.
 
 ### Bandeja y ventana (fase 2 y 5)
 
