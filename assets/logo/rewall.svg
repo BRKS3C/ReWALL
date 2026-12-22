@@ -1,22 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <defs>
-    <linearGradient id="verde" gradientUnits="userSpaceOnUse" x1="0" y1="8" x2="0" y2="248">
-      <stop offset="0" stop-color="#6BFFB0"/>
-      <stop offset="1" stop-color="#00B25A"/>
+    <linearGradient id="borde" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5CFFA8"/>
+      <stop offset="1" stop-color="#00B85C"/>
     </linearGradient>
-    <radialGradient id="placa" gradientUnits="userSpaceOnUse" cx="128" cy="118" r="120">
-      <stop offset="0" stop-color="#11633A"/>
-      <stop offset="0.55" stop-color="#0A331F"/>
+    <linearGradient id="placa" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0C3D25"/>
       <stop offset="1" stop-color="#04140C"/>
-    </radialGradient>
+    </linearGradient>
   </defs>
-  <path d="M128 15 225.900 71.500v113L128 241 30.100 184.500v-113z" fill="url(#placa)" stroke="url(#verde)" stroke-width="15" stroke-linejoin="round"/>
-  <!-- Pistas: la sirena va soldada al marco -->
-  <path d="M128 194v42M100 194v10l-16 16M156 194v10l16 16" fill="none" stroke="#12C76B" stroke-width="8" stroke-linejoin="round"/>
-  <!-- Destellos -->
-  <path d="M128 45v24M74.500 65.500 89 83M181.500 65.500 167 83M46 113l21 6M210 113l-21 6" fill="none" stroke="#7CFFBA" stroke-width="12" stroke-linecap="round"/>
-  <!-- Cupula, con el indicador de la terminal en hueco, y base -->
-  <path d="M84 162v-32a44 44 0 0 1 88 0v32z" fill="url(#verde)"/>
-  <path d="M103 119l18 15.500-18 15.500M130 149.500h24" fill="none" stroke="#04140C" stroke-width="10"/>
-  <rect x="70" y="170" width="116" height="24" rx="6" fill="#7CFFBA"/>
+  <path d="M128 14c28 20 60 30 94 32v78c0 56-36 94-94 118C70 218 34 180 34 124V46c34-2 66-12 94-32z" fill="url(#placa)"/>
+  <!-- Marco abierto por donde pasa el pulso -->
+  <path d="M34 106V46c34-2 66-12 94-32 28 20 60 30 94 32v60M220.500 146c-7 44-40 76-92.500 96-52.500-20-85.500-52-92.500-96" fill="none" stroke="url(#borde)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M10 126h66l16-30 26 82 24-116 22 88 12-24h30" fill="none" stroke="#5CFFA8" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="216" y="115" width="32" height="22" fill="#B8FFD8"/>
 </svg>
