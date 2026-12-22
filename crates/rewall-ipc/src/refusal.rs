@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 pub enum Refusal {
     /// Es un cambio y quien lo pide no es la interfaz de ReWALL.
     NotAllowed,
-    /// Ese bloqueo no está en el historial, o es de otro usuario: no se dice cuál de las dos.
-    NoSuchBlock,
     /// Demasiadas peticiones seguidas o demasiados clientes.
     Busy,
     /// No cabe otro programa silenciado.
@@ -32,10 +30,6 @@ impl Refusal {
             Self::NotAllowed => fixed(
                 "solo la interfaz de ReWALL puede pedir ese cambio",
                 "only the ReWALL interface can request that change",
-            ),
-            Self::NoSuchBlock => fixed(
-                "ese bloqueo ya no está en el historial",
-                "that block is no longer in the history",
             ),
             Self::Busy => fixed(
                 "el servicio está ocupado: vuelve a probar en unos segundos",
@@ -66,7 +60,6 @@ impl Refusal {
     pub(crate) fn examples() -> Vec<Self> {
         vec![
             Self::NotAllowed,
-            Self::NoSuchBlock,
             Self::Busy,
             Self::TooManyMuted,
             Self::TooLarge,

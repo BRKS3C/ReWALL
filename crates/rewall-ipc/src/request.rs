@@ -31,8 +31,11 @@ pub enum QueryRequest {
     /// Los bloqueos, del `id` más alto al más bajo. Contesta
     /// [`Response::History`](crate::Response::History).
     History {
-        /// Por dónde empezar, incluido: [`HistoryPage::next`](crate::HistoryPage::next) para seguir
-        /// o un bloqueo concreto para verlo (el de un aviso). `None`, por el último.
+        /// Desde ese `id`, incluido, hacia abajo: [`HistoryPage::next`](crate::HistoryPage::next)
+        /// para seguir o el de un aviso para ver ese bloqueo. `None`, desde el último.
+        ///
+        /// Si ya no está o es de otro usuario, la página empieza en el siguiente, sin decir cuál de
+        /// las dos cosas pasa: quien quería justo ese mira si el primero lleva su `id`.
         from: Option<BlockId>,
         limit: PageLimit,
     },
