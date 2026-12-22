@@ -6,9 +6,10 @@
 
 use super::*;
 use crate::{
-    DiagnosisJson, EventCollection, StateSource, TextOptions, render_status_json,
-    render_status_text, render_text_with, status_report,
+    DiagnosisJson, EventCollection, HistoryProblem, HistoryStatus, StateSource, StatusReport,
+    TextOptions, render_status_json, render_status_text, render_text_with, status_report,
 };
+use rewall_model::FolderProblem;
 
 /// Un nombre que intenta colorear la consola de rojo (ESC [ 31 m) y darle la vuelta al texto
 /// (U+202E), y una descripción que intenta empezar una línea que parezca de ReWALL.
@@ -412,6 +413,70 @@ fn status_dice_las_respuestas_que_no_cupieron_en_la_cache() {
     );
     let json = render_status_json(&report, Lang::Es).unwrap();
     assert!(json.contains("\"uncached_answers\": 3"), "{json}");
+}
+
+/// Prompt 26: `status` dice si el historial del servicio no se guarda en el disco, y por qué. Si no se le ha
+/// preguntado al servicio, no dice nada de él.
+#[test]
+fn status_dice_como_esta_el_historial() {
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let mut report = status_report(&orphan_snapshot(), &probe, StateSource::Live);
+    let text = |report: &StatusReport, lang| {
+        let text = render_status_text(report, lang);
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert!(!text(&report, Lang::Es).contains("Historial"));
+    let json = render_status_json(&report, Lang::Es).unwrap();
+    assert!(!json.contains("history"), "{json}");
+
+    report.history = Some(HistoryStatus::default());
+    let good = text(&report, Lang::Es);
+    assert!(good.contains("Historial de bloqueos"), "{good}");
+    assert!(good.contains("Se guarda en el disco: 30 días o 10 MB"));
+    assert!(!good.contains("no se pudieron leer") && !good.contains("no cabían"));
+
+    report.history = Some(HistoryStatus {
+        problem: Some(HistoryProblem::Folder {
+            why: FolderProblem::ForeignOwner,
+        }),
+        damaged: 2,
+        lost: 3,
+    });
+    let bad = text(&report, Lang::Es);
+    for part in [
+        "NO se guarda en el disco",
+        r"%ProgramData%\ReWALL",
+        "es de otra cuenta.",
+        "Partes que no se pudieron leer: 2.",
+        "porque no cabían: 3.",
+    ] {
+        assert!(bad.contains(part), "falta «{part}»: {bad}");
+    }
+    let english = text(&report, Lang::En);
+    assert!(english.contains("NOT saved on disk"), "{english}");
+    assert!(english.contains("belongs to another account."));
+    let json: serde_json::Value =
+        serde_json::from_str(&render_status_json(&report, Lang::En).unwrap()).unwrap();
+    let history = &json["history"];
+    assert_eq!(
+        (&history["saved"], &history["lost"]),
+        (&false.into(), &3.into())
+    );
+    assert!(
+        history["problem"]
+            .as_str()
+            .unwrap()
+            .contains("another account")
+    );
+
+    report.history = Some(HistoryStatus {
+        problem: Some(HistoryProblem::Disk {
+            reason: ProbeReason::windows_message("Espacio en disco insuficiente."),
+        }),
+        ..HistoryStatus::default()
+    });
+    let full = text(&report, Lang::Es);
+    assert!(full.ends_with(": Espacio en disco insuficiente."), "{full}");
 }
 
 /// Revisión de la rama (prompt 14d, W5): en una copia manipulada, miles de proveedores pueden

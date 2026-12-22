@@ -18,10 +18,12 @@ use crate::diagnosis::{
 };
 use crate::query::Query;
 use crate::status::{
-    EventCollection, ProviderStatus, StateSource, StatusReport, SubLayerStatus, WeightTie,
+    EventCollection, HistoryStatus, ProviderStatus, StateSource, StatusReport, SubLayerStatus,
+    WeightTie,
 };
 use crate::text::json_for_terminal;
 use crate::texts::notes::note;
+use crate::texts::status::history_problem;
 
 /// El diagnóstico como JSON legible (con sangría) y con los textos en el idioma `lang`, sin salto
 /// de línea al final. Los caracteres que podrían engañar a una consola van escapados
@@ -391,6 +393,9 @@ pub(crate) struct StatusJson<'a> {
     ties: &'a [WeightTie],
     top_windows_weight: Option<u16>,
     events: Option<EventCollectionJson<'a>>,
+    /// Solo si se le ha preguntado al servicio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history: Option<HistoryStatusJson>,
     unchecked_owners: usize,
     uncached_answers: usize,
 }
@@ -404,6 +409,7 @@ impl<'a> StatusJson<'a> {
             ties,
             top_windows_weight,
             events,
+            history,
             unchecked_owners,
             uncached_answers,
         } = report;
@@ -420,6 +426,7 @@ impl<'a> StatusJson<'a> {
             ties,
             top_windows_weight: *top_windows_weight,
             events: events.as_ref().map(|e| EventCollectionJson::new(e, lang)),
+            history: history.as_ref().map(|h| HistoryStatusJson::new(h, lang)),
             unchecked_owners: *unchecked_owners,
             uncached_answers: *uncached_answers,
         }
@@ -444,6 +451,34 @@ impl<'a> EventCollectionJson<'a> {
                 reason: reason.text(lang),
             },
             EventCollection::NotChecked => Self::NotChecked,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct HistoryStatusJson {
+    /// Si se guarda en el disco.
+    saved: bool,
+    /// Por qué no.
+    problem: Option<String>,
+    damaged: u64,
+    lost: u64,
+}
+
+impl HistoryStatusJson {
+    fn new(history: &HistoryStatus, lang: Lang) -> Self {
+        let HistoryStatus {
+            problem,
+            damaged,
+            lost,
+        } = history;
+        Self {
+            saved: problem.is_none(),
+            problem: problem
+                .as_ref()
+                .map(|problem| history_problem(lang, problem)),
+            damaged: *damaged,
+            lost: *lost,
         }
     }
 }
