@@ -5,17 +5,19 @@
 //! [`TestBlockSession`] abre una sesión **dinámica** (`FWPM_SESSION_FLAG_DYNAMIC`) y crea en
 //! ella el proveedor y la subcapa **de los tests** (GUID de `CLAUDE.md`, nunca los de ReWALL)
 //! y un único filtro de bloqueo, fijo: TCP hacia [`TEST_BLOCK_ADDR`]:[`TEST_BLOCK_PORT`]
-//! (`192.0.2.1:9`, una dirección de documentación) en `ALE_AUTH_CONNECT_V4`. No admite
-//! parámetros, así que no se puede usar para bloquear otra cosa. Nada es persistente: Windows
-//! lo borra todo al cerrar la sesión o si el proceso muere.
+//! (`192.0.2.1:9`, una dirección de documentación) en `ALE_AUTH_CONNECT_V4`. Lo único que se
+//! puede pedir es que se limite además a un programa ([`TestBlockSession::open_for_app`]), así
+//! que no se puede usar para bloquear otra cosa. Nada es persistente: Windows lo borra todo al
+//! cerrar la sesión o si el proceso muere.
 
 use std::net::Ipv4Addr;
 
 use rewall_model::Guid;
 use rewall_model::identity::{TEST_PROVIDER, TEST_SUBLAYER};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FWP_ACTION_BLOCK, FWP_CONDITION_VALUE0, FWP_CONDITION_VALUE0_0, FWP_EMPTY, FWP_MATCH_EQUAL,
-    FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_VALUE0, FWPM_ACTION0, FWPM_CONDITION_IP_PROTOCOL,
+    FWP_ACTION_BLOCK, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_VALUE0,
+    FWP_CONDITION_VALUE0_0, FWP_EMPTY, FWP_MATCH_EQUAL, FWP_UINT8, FWP_UINT16, FWP_UINT32,
+    FWP_VALUE0, FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_IP_PROTOCOL,
     FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_DISPLAY_DATA0,
     FWPM_FILTER_CONDITION0, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT, FWPM_FILTER0,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_PROVIDER0, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0,
@@ -67,6 +69,17 @@ impl TestBlockSession {
     /// Abre la sesión dinámica y crea el proveedor, la subcapa y el filtro. Si algo falla, lo
     /// creado se borra al soltar el motor. Exige administrador.
     pub fn open() -> Result<Self, WfpError> {
+        Self::open_with_app(None)
+    }
+
+    /// Como [`TestBlockSession::open`], pero el filtro lleva además la condición `ALE_APP_ID`
+    /// igual a `app_id`: la ruta NT **tal cual**, sin tocar las mayúsculas, en UTF-16 terminado
+    /// en cero (el *blob* que daría `FwpmGetAppIdFromFileName0`). Solo bloquea a ese programa.
+    pub fn open_for_app(app_id: &str) -> Result<Self, WfpError> {
+        Self::open_with_app(Some(app_id))
+    }
+
+    fn open_with_app(app_id: Option<&str>) -> Result<Self, WfpError> {
         let mut session_name = wide("ReWALL tests");
         let mut session_description = wide("Sesion dinamica de los tests de ReWALL");
         let session = FWPM_SESSION0 {
@@ -108,7 +121,7 @@ impl TestBlockSession {
             FwpmSubLayerAdd0(engine.handle, &sublayer, None)
         })?;
 
-        let mut conditions = [
+        let mut conditions = vec![
             FWPM_FILTER_CONDITION0 {
                 fieldKey: FWPM_CONDITION_IP_PROTOCOL,
                 matchType: FWP_MATCH_EQUAL,
@@ -139,6 +152,27 @@ impl TestBlockSession {
                 },
             },
         ];
+        // Los bytes del *blob* y el propio `FWP_BYTE_BLOB` viven hasta el final de la función:
+        // la condición solo guarda un puntero.
+        let mut app_id_bytes: Vec<u8> = app_id
+            .map(|path| wide(path).into_iter().flat_map(u16::to_le_bytes).collect())
+            .unwrap_or_default();
+        let mut app_id_blob = FWP_BYTE_BLOB {
+            size: app_id_bytes.len() as u32,
+            data: app_id_bytes.as_mut_ptr(),
+        };
+        if app_id.is_some() {
+            conditions.push(FWPM_FILTER_CONDITION0 {
+                fieldKey: FWPM_CONDITION_ALE_APP_ID,
+                matchType: FWP_MATCH_EQUAL,
+                conditionValue: FWP_CONDITION_VALUE0 {
+                    r#type: FWP_BYTE_BLOB_TYPE,
+                    Anonymous: FWP_CONDITION_VALUE0_0 {
+                        byteBlob: &mut app_id_blob,
+                    },
+                },
+            });
+        }
         let mut filter_name = wide("ReWALL tests: bloquear TCP a 192.0.2.1:9");
         let mut filter_description = wide("Filtro de prueba de los tests de ReWALL (dinamico)");
         let filter = FWPM_FILTER0 {
@@ -166,7 +200,8 @@ impl TestBlockSession {
         let mut filter_id = 0u64;
         // SAFETY: motor abierto y un filtro válido durante la llamada (WFP lo copia): sus
         // punteros (`displayData`, `providerKey`, `filterCondition` con
-        // `numFilterConditions` condiciones) apuntan a datos vivos. `filter_id` es una salida
+        // `numFilterConditions` condiciones, y la de `ALE_APP_ID` con `app_id_blob`, cuyo
+        // `size` es el de `app_id_bytes`) apuntan a datos vivos. `filter_id` es una salida
         // válida.
         check("FwpmFilterAdd0", unsafe {
             FwpmFilterAdd0(engine.handle, &filter, None, Some(&mut filter_id))
