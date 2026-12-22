@@ -7,10 +7,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rewall_diag::{
     CachedProbe, Diagnosis, DiagnosisJson, DropGroup, DropGroups, EventClass, Grouped, Query,
-    TextOptions, app_id_key, classify_event, display_text, explain_event, explain_program,
-    filter_is_gone, group_events, json_for_terminal, render_text_with,
+    RenewedProbe, TextOptions, app_id_key, classify_event, display_text, explain_event,
+    explain_program, filter_is_gone, group_events, json_for_terminal, render_text_with,
 };
-use rewall_model::{Lang, NetEvent, NetEventKind, UtcTime, WfpSnapshot};
+use rewall_model::{Lang, UtcTime, WfpSnapshot};
 use serde::Serialize;
 
 use crate::args::{Protocol, UsageError, WhyArgs, WhyMode};
@@ -29,10 +29,6 @@ const POLL: Duration = Duration::from_millis(250);
 /// `--watch` vuelve a leer el estado de WFP, si llega un descarte de un filtro que no conoce,
 /// como mucho una vez en este tiempo: los eventos los provoca cualquiera y leer WFP cuesta.
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
-
-/// `--watch` recuerda las respuestas del sistema (servicios, archivos, "Programas instalados")
-/// durante este tiempo.
-const CACHE_TTL: Duration = Duration::from_secs(60);
 
 pub(crate) fn run(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) -> u8 {
     let result = match args.mode {
@@ -250,14 +246,6 @@ fn program_filter(
     }
 }
 
-fn filter_id(event: &NetEvent) -> Option<u64> {
-    match event.kind {
-        NetEventKind::ClassifyDrop { filter_id, .. }
-        | NetEventKind::CapabilityDrop { filter_id, .. } => Some(filter_id),
-        NetEventKind::Other(_) => None,
-    }
-}
-
 /// Los filtros que ya no existen que junta un grupo, si es de esos.
 fn gone_count(group: &DropGroup) -> Option<GoneCount> {
     group.key.gone.map(|_| GoneCount {
@@ -357,7 +345,7 @@ fn noise_json(group: &DropGroup) -> NoiseJson<'_> {
         first_seen: group.first_seen,
         last_seen: group.last_seen,
         class: group.class(),
-        filter_id: filter_id(&group.latest),
+        filter_id: group.latest.filter_id(),
         gone_filters: gone_count(group),
         app_id: group.key.app_id.as_deref(),
     }
@@ -504,13 +492,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
 
     let mut groups = DropGroups::new();
     let mut last_refresh = Instant::now();
-    // Las respuestas del sistema se recuerdan durante CACHE_TTL: un grupo nuevo cuesta buscar
-    // en la foto, no recorrer el registro (revisión de seguridad del prompt 13).
-    let mut probe = CachedProbe::new(sys.probe());
-    let mut probe_since = Instant::now();
-    // Respuestas que no cupieron en las cachés ya renovadas (auditoría de la fase 1,
-    // F-e51df0231a): se dicen al final.
-    let mut uncached = 0u64;
+    let mut probe = RenewedProbe::new(sys.probe(), Instant::now());
     let (mut relevant, mut noise) = (0u64, 0u64);
     let options = TextOptions {
         details: args.details,
@@ -531,7 +513,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
         if !filter.as_ref().is_none_or(|f| f.matches(&event)) {
             continue;
         }
-        if let Some(id) = filter_id(&event)
+        if let Some(id) = event.filter_id()
             && snapshot.filter_by_id(id).is_none()
             && last_refresh.elapsed() >= REFRESH_EVERY
         {
@@ -554,12 +536,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
             relevant += 1;
             match (grouped, group) {
                 (Grouped::New(_), group) => {
-                    if probe_since.elapsed() >= CACHE_TTL {
-                        uncached = uncached.saturating_add(probe.not_stored());
-                        probe = CachedProbe::new(sys.probe());
-                        probe_since = Instant::now();
-                    }
-                    let diagnosis = explain_event(&snapshot, &event, &probe);
+                    let diagnosis = explain_event(&snapshot, &event, probe.at(Instant::now()));
                     if args.json {
                         let line = RelevantJson {
                             count: 1,
@@ -631,10 +608,9 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let lost = subscription.lost();
     // Soltar la suscripción la cancela (`FwpmNetEventUnsubscribe0`).
     drop(subscription);
-    let uncached = uncached.saturating_add(probe.not_stored());
     io.err(&paragraph(
         "",
-        &texts::watch_summary(io.lang, relevant, noise, lost, uncached),
+        &texts::watch_summary(io.lang, relevant, noise, lost, probe.not_stored()),
     ));
     Ok(exit::OK)
 }

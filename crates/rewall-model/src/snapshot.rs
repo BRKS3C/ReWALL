@@ -192,6 +192,54 @@ impl WfpSnapshot {
             .and_then(|&i| self.parts.layers.get(i))
     }
 
+    /// Añade un filtro que se ha leído después que la foto.
+    pub fn add_filter(&mut self, filter: Filter) {
+        let i = self.parts.filters.len();
+        if let Some(provider) = self.effective_provider(&filter).cloned() {
+            self.filters_by_provider
+                .entry(provider)
+                .or_default()
+                .push(i);
+        }
+        self.filter_by_id.entry(filter.filter_id).or_insert(i);
+        self.parts.filters.push(filter);
+    }
+
+    /// Conserva de una foto anterior un filtro que ya no está en esta, con su subcapa y su proveedor:
+    /// un cortafuegos con una sesión dinámica se los lleva todos a la vez al cerrarse.
+    pub fn keep_filter(&mut self, older: &Self, filter_id: u64) {
+        if self.filter_by_id(filter_id).is_some() {
+            return;
+        }
+        let Some(filter) = older.filter_by_id(filter_id) else {
+            return;
+        };
+        if let Some(provider) = older
+            .effective_provider(filter)
+            .and_then(|key| older.provider(key))
+            .filter(|provider| self.provider(&provider.key).is_none())
+        {
+            let i = self.parts.providers.len();
+            self.provider_by_key.insert(provider.key.clone(), i);
+            self.parts.providers.push(provider.clone());
+        }
+        if let Some(sublayer) = older
+            .sublayer(&filter.sublayer_key)
+            .filter(|sublayer| self.sublayer(&sublayer.key).is_none())
+        {
+            let i = self.parts.sublayers.len();
+            self.sublayer_by_key.insert(sublayer.key.clone(), i);
+            if let Some(provider) = &sublayer.provider_key {
+                self.sublayers_by_provider
+                    .entry(provider.clone())
+                    .or_default()
+                    .push(i);
+            }
+            self.parts.sublayers.push(sublayer.clone());
+        }
+        self.add_filter(filter.clone());
+    }
+
     /// Proveedor que responde de un filtro: su `providerKey` o, si no tiene, el de su subcapa
     /// (un filtro sin proveedor dentro de la subcapa de otro cortafuegos, requisito R05). En
     /// las copias del caso amwall todos sus filtros llevaban `providerKey`.
@@ -321,6 +369,49 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    /// Lo que se añade queda como si la foto se hubiera leído con ello.
+    #[test]
+    fn un_filtro_anadido_o_conservado_esta_en_todos_los_indices() {
+        let old = snapshot();
+        let same_as_read = |snap: &WfpSnapshot| {
+            let read = WfpSnapshot::new(snap.parts().clone());
+            assert_eq!(snap.filter_by_id, read.filter_by_id);
+            assert_eq!(snap.sublayer_by_key, read.sublayer_by_key);
+            assert_eq!(snap.provider_by_key, read.provider_by_key);
+            assert_eq!(snap.filters_by_provider, read.filters_by_provider);
+            assert_eq!(snap.sublayers_by_provider, read.sublayers_by_provider);
+        };
+
+        let mut snap = snapshot();
+        snap.add_filter(filter(7, ActionType::Block, 0, Key::Guid(AMWALL_SUBLAYER)));
+        assert_eq!(snap.filters().len(), 4);
+        same_as_read(&snap);
+
+        // El cortafuegos se ha cerrado: se fueron el filtro, su subcapa y su proveedor.
+        let mut now = WfpSnapshot::new(SnapshotParts {
+            layers: old.layers().to_vec(),
+            ..SnapshotParts::default()
+        });
+        now.keep_filter(&old, 90255);
+        now.keep_filter(&old, 90255);
+        now.keep_filter(&old, 4);
+        let kept = now.filter_by_id(90255).unwrap();
+        let provider = now.effective_provider(kept).unwrap();
+        assert_eq!(now.provider(provider).unwrap().name, "amwall");
+        assert_eq!(now.filters().len(), 1, "ni repetido ni inventado");
+        same_as_read(&now);
+
+        // Lo que sigue ahí es lo de ahora, no lo de antes.
+        let mut parts = snapshot().into_parts();
+        parts.filters.clear();
+        parts.sublayers[0].weight = 7;
+        let mut now = WfpSnapshot::new(parts);
+        now.keep_filter(&old, 90255);
+        let sublayer = now.sublayer(&Key::Guid(AMWALL_SUBLAYER)).unwrap();
+        assert_eq!((sublayer.weight, now.sublayers().len()), (7, 1));
+        same_as_read(&now);
     }
 
     #[test]

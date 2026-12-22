@@ -216,15 +216,6 @@ impl Destination {
     }
 }
 
-/// El `filterId` del filtro que descartó, si el evento lo trae.
-fn filter_id_of(event: &NetEvent) -> Option<u64> {
-    match event.kind {
-        NetEventKind::ClassifyDrop { filter_id, .. }
-        | NetEventKind::CapabilityDrop { filter_id, .. } => Some(filter_id),
-        NetEventKind::Other(_) => None,
-    }
-}
-
 /// Si el filtro que descartó no está en la foto (caso G). Solo quiere decir que **ya no existe** si
 /// la foto es posterior al descarte: si es anterior, el filtro puede ser nuevo.
 pub fn filter_is_gone(event: &NetEvent, snapshot: &WfpSnapshot) -> bool {
@@ -277,7 +268,7 @@ impl DropKey {
                 // minúscula Unicode juntaría el signo Kelvin con la `k`, que es otro programa
                 // (auditoría de la fase 1, X-e45e7450ad).
                 .map(str::to_ascii_lowercase),
-            filter_id: filter_id_of(event),
+            filter_id: event.filter_id(),
             gone: None,
             destination: if class.is_relevant() {
                 Destination::of(event)
@@ -331,6 +322,11 @@ impl DropGroup {
         self.key.class
     }
 
+    /// Lo que ocupa en [`DropGroups`], con su entrada del índice.
+    pub fn bytes(&self) -> usize {
+        group_bytes(&self.key, &self.latest)
+    }
+
     /// Apunta el filtro de un descarte si el grupo es de filtros que ya no existen.
     fn note_gone_filter(&mut self, filter_id: Option<u64>) {
         let Some(filter_id) = filter_id.filter(|_| self.key.gone.is_some()) else {
@@ -365,8 +361,10 @@ pub enum Grouped {
 /// distintos, así que la memoria no crece sin límite. Con la tabla llena, un grupo nuevo echa al
 /// visto hace más tiempo, primero del ruido: lo último que pasó siempre se ve (revisión de
 /// seguridad del prompt 12; el tope de bytes, de la auditoría de la fase 1).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct DropGroups {
+    max_groups: usize,
+    max_bytes: usize,
     groups: Vec<DropGroup>,
     /// El número de orden de cada grupo, a la par que `groups`. Crece siempre, así que está
     /// ordenado: la posición de un grupo se busca sin recorrerlos y echar uno no obliga a
@@ -381,6 +379,13 @@ pub struct DropGroups {
     bytes: usize,
     /// Los de los grupos que importan, que el ruido no puede echar.
     relevant_bytes: usize,
+}
+
+/// Con [`DropGroups::MAX_GROUPS`] y [`DropGroups::MAX_BYTES`].
+impl Default for DropGroups {
+    fn default() -> Self {
+        Self::with_limits(Self::MAX_GROUPS, Self::MAX_BYTES)
+    }
 }
 
 /// Los bytes de los textos de un evento.
@@ -433,6 +438,21 @@ impl DropGroups {
         Self::default()
     }
 
+    /// Con otros topes: de grupos, y de bytes entre todos.
+    pub fn with_limits(max_groups: usize, max_bytes: usize) -> Self {
+        Self {
+            max_groups,
+            max_bytes,
+            groups: Vec::new(),
+            order: Vec::new(),
+            index: HashMap::new(),
+            next: 0,
+            dropped: 0,
+            bytes: 0,
+            relevant_bytes: 0,
+        }
+    }
+
     /// Clasifica un evento con una foto **posterior** a él y lo suma a su grupo.
     pub fn add(&mut self, event: NetEvent, snapshot: &WfpSnapshot) -> Grouped {
         let class = classify_event(&event, snapshot);
@@ -453,7 +473,7 @@ impl DropGroups {
             && let Some(group) = self.groups.get_mut(i)
         {
             group.count = group.count.saturating_add(1);
-            group.note_gone_filter(filter_id_of(&event));
+            group.note_gone_filter(event.filter_id());
             group.first_seen = group.first_seen.min(event.time);
             if event.time >= group.last_seen {
                 group.last_seen = event.time;
@@ -463,7 +483,7 @@ impl DropGroups {
                 let old = event_text_bytes(&group.latest);
                 let new = event_text_bytes(&event);
                 let total = self.bytes.saturating_sub(old).saturating_add(new);
-                if new <= old || total <= Self::MAX_BYTES {
+                if new <= old || total <= self.max_bytes {
                     if class.is_relevant() {
                         self.relevant_bytes =
                             self.relevant_bytes.saturating_sub(old).saturating_add(new);
@@ -481,12 +501,12 @@ impl DropGroups {
         } else {
             self.relevant_bytes
         };
-        if fixed.saturating_add(needed) > Self::MAX_BYTES {
+        if fixed.saturating_add(needed) > self.max_bytes {
             self.dropped = self.dropped.saturating_add(1);
             return Grouped::Dropped;
         }
-        while self.groups.len() >= Self::MAX_GROUPS
-            || self.bytes.saturating_add(needed) > Self::MAX_BYTES
+        while self.groups.len() >= self.max_groups
+            || self.bytes.saturating_add(needed) > self.max_bytes
         {
             match self.victim(class) {
                 Some(victim) => self.evict(victim),
@@ -504,7 +524,7 @@ impl DropGroups {
         self.index.insert(key.clone(), self.next);
         self.order.push(self.next);
         self.next = self.next.saturating_add(1);
-        let filter_id = filter_id_of(&event);
+        let filter_id = event.filter_id();
         let mut group = DropGroup {
             key,
             count: 1,
@@ -517,6 +537,30 @@ impl DropGroups {
         group.note_gone_filter(filter_id);
         self.groups.push(group);
         Grouped::New(i)
+    }
+
+    /// Si un descarte de esa clase se sumaría a un grupo que ya está, de un filtro que existía cuando se
+    /// abrió: entonces no hace falta saber si sigue existiendo.
+    pub fn contains(&self, event: &NetEvent, class: EventClass) -> bool {
+        self.index.contains_key(&DropKey::of(event, class))
+    }
+
+    /// El número del grupo que está en `i` ([`Self::groups`]). No cambia ni se repite, aunque otros
+    /// grupos salgan de la tabla.
+    pub fn number(&self, i: usize) -> Option<u64> {
+        self.order.get(i).copied()
+    }
+
+    /// El grupo con ese número, si sigue en la tabla.
+    pub fn by_number(&self, number: u64) -> Option<&DropGroup> {
+        self.groups.get(self.order.binary_search(&number).ok()?)
+    }
+
+    /// Olvida un grupo: si se repite, será uno nuevo. Sus eventos cuentan en [`Self::dropped`].
+    pub fn forget(&mut self, number: u64) {
+        if let Ok(i) = self.order.binary_search(&number) {
+            self.evict(i);
+        }
     }
 
     /// Todos los grupos, en el orden en que apareció cada uno.

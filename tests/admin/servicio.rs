@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rewall_model::{Lang, NetEventKind};
+use rewall_model::{EventCollectionStatus, Lang, NetEventKind};
 use rewall_service::SERVICE_PROGRAM;
 use rewall_service::setup::{self, CLI_PROGRAM, Failure, Leftover, Setup, SetupError};
 use rewall_sys::service::{self, Host, Service, ServiceError, State};
@@ -27,7 +27,7 @@ use rewall_sys::wfp::{self, Engine};
 use crate::{TempDir, require_admin};
 
 /// De sobra para cualquier paso en un PC cargado.
-const PLENTY: Duration = Duration::from_secs(60);
+pub(crate) const PLENTY: Duration = Duration::from_secs(60);
 
 /// El servicio de Windows que da WFP: sin él, ReWALL no tiene nada que hacer.
 const BFE: &str = "BFE";
@@ -57,12 +57,49 @@ fn built(name: &str) -> PathBuf {
 
 /// Una instalación con un nombre propio. Al soltarla se quita todo a la fuerza y sin pasar por ReWALL,
 /// también si el test falla.
-struct Trial {
-    name: String,
+pub(crate) struct Trial {
+    pub(crate) name: String,
     setup: Setup,
     folder: PathBuf,
     /// De donde se copian los programas.
-    from: TempDir,
+    pub(crate) from: TempDir,
+    /// El servicio la enciende. Se suelta al final, ya sin él.
+    _collection: Collection,
+}
+
+/// La recogida de eventos de WFP, que al soltarla queda como estaba, también si el test falla.
+pub(crate) struct Collection {
+    before: EventCollectionStatus,
+}
+
+impl Collection {
+    pub(crate) fn status() -> EventCollectionStatus {
+        Engine::open()
+            .and_then(|engine| engine.event_collection_status())
+            .expect("se lee la recogida")
+    }
+
+    pub(crate) fn keep() -> Self {
+        Self {
+            before: Self::status(),
+        }
+    }
+
+    pub(crate) fn set(on: bool) {
+        Engine::open()
+            .and_then(|engine| engine.set_event_collection(on))
+            .expect("se cambia la recogida");
+    }
+}
+
+impl Drop for Collection {
+    fn drop(&mut self) {
+        if let Some(on) = self.before.is_collecting()
+            && Self::status() != self.before
+        {
+            Self::set(on);
+        }
+    }
 }
 
 impl Trial {
@@ -81,10 +118,11 @@ impl Trial {
             setup,
             folder,
             from,
+            _collection: Collection::keep(),
         }
     }
 
-    fn installed() -> Self {
+    pub(crate) fn installed() -> Self {
         let trial = Self::new();
         trial.install().expect("se instala");
         trial
@@ -94,7 +132,26 @@ impl Trial {
         setup::install(&self.setup, Lang::Es)
     }
 
-    fn uninstall(&self) -> Result<bool, Failure> {
+    /// Pone en su lugar este ejecutable, que como servicio hace lo que diga ese test, y lo arranca. La cuenta, los
+    /// privilegios y lo demás siguen como los dejó la instalación. Devuelve el archivo en el que lo cuenta.
+    pub(crate) fn run_instead(&self, test: &str) -> PathBuf {
+        self.service().stop(PLENTY).expect("se para");
+        let own = std::env::current_exe().expect("este ejecutable");
+        wait_until("que suelte su programa", || {
+            std::fs::copy(&own, self.program()).is_ok()
+        });
+        let report = self.from.path().join("informe.txt");
+        let command = format!(
+            "\"{}\" --exact {test} --nocapture \"{ORDER}{}\"",
+            self.program().display(),
+            report.display()
+        );
+        assert_eq!(sc(&["config", &self.name, "binPath=", &command]), 0);
+        self.service().start(PLENTY).expect("arranca");
+        report
+    }
+
+    pub(crate) fn uninstall(&self) -> Result<bool, Failure> {
         setup::uninstall(&self.setup)
     }
 
@@ -102,7 +159,7 @@ impl Trial {
         self.folder.join(SERVICE_PROGRAM)
     }
 
-    fn service(&self) -> Service {
+    pub(crate) fn service(&self) -> Service {
         Service::open(&self.name)
             .expect("se abre el servicio")
             .expect("existe")
@@ -136,7 +193,7 @@ impl Trial {
     }
 
     /// Ni servicio, ni clave del registro, ni carpeta, ni proceso.
-    fn assert_nothing_left(&self) {
+    pub(crate) fn assert_nothing_left(&self) {
         assert_eq!(sc(&["query", &self.name]), NO_SUCH_SERVICE, "queda él");
         assert_ne!(status("reg", &["query", &self.key()]), 0, "queda su clave");
         assert!(!self.folder.exists(), "queda su carpeta");
@@ -190,7 +247,7 @@ fn process_paths() -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+pub(crate) fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + PLENTY;
     while !done() {
         assert!(Instant::now() < deadline, "no ocurre: {what}");
@@ -341,21 +398,36 @@ fn servicio_en_otro_proceso() {
     service::run(probe).expect("lo arranca Windows");
 }
 
-fn report_path() -> Option<PathBuf> {
+pub(crate) fn report_path() -> Option<PathBuf> {
     std::env::args().find_map(|arg| Some(PathBuf::from(arg.strip_prefix(ORDER)?)))
+}
+
+/// Lo que cuenta este ejecutable cuando hace de servicio.
+pub(crate) struct Report {
+    path: PathBuf,
+    text: String,
+}
+
+impl Report {
+    pub(crate) fn new() -> Option<Self> {
+        let path = report_path()?;
+        let text = String::new();
+        Some(Self { path, text })
+    }
+
+    /// Añade una línea. El archivo se cambia entero o nada: el test lo lee mientras tanto.
+    pub(crate) fn tell(&mut self, line: &str) {
+        let _ = writeln!(self.text, "{line}");
+        let draft = self.path.with_extension("borrador");
+        let _ = std::fs::write(&draft, &self.text);
+        let _ = std::fs::rename(&draft, &self.path);
+    }
 }
 
 /// Cuenta quién es, abre WFP como lo abrirá ReWALL y espera el descarte de prueba.
 fn probe(host: &Host) -> Result<(), u32> {
-    let path = report_path().ok_or(1u32)?;
-    let mut report = String::new();
-    let mut tell = |line: &str| {
-        let _ = writeln!(report, "{line}");
-        // Entera o nada: el test lee mientras tanto.
-        let draft = path.with_extension("borrador");
-        let _ = std::fs::write(&draft, &report);
-        let _ = std::fs::rename(&draft, &path);
-    };
+    let mut report = Report::new().ok_or(1u32)?;
+    let mut tell = |line: &str| report.tell(line);
     host.ready();
     for args in [["/user", "/fo"], ["/groups", "/fo"], ["/priv", "/fo"]] {
         let out = Command::new("whoami")
@@ -395,19 +467,7 @@ fn probe(host: &Host) -> Result<(), u32> {
 fn con_un_solo_privilegio_lee_wfp_y_recibe_los_descartes() {
     require_admin();
     let trial = Trial::installed();
-    trial.service().stop(PLENTY).expect("se para");
-    let own = std::env::current_exe().expect("este ejecutable");
-    wait_until("que suelte su programa", || {
-        std::fs::copy(&own, trial.program()).is_ok()
-    });
-    let report = trial.from.path().join("informe.txt");
-    let command = format!(
-        "\"{}\" --exact servicio::servicio_en_otro_proceso --nocapture \"{ORDER}{}\"",
-        trial.program().display(),
-        report.display()
-    );
-    assert_eq!(sc(&["config", &trial.name, "binPath=", &command]), 0);
-    trial.service().start(PLENTY).expect("arranca");
+    let report = trial.run_instead("servicio::servicio_en_otro_proceso");
     let read = || std::fs::read_to_string(&report).unwrap_or_default();
     wait_until("que se suscriba", || {
         let text = read();

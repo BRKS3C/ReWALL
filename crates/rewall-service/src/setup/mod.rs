@@ -1,5 +1,5 @@
-//! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%` y su servicio. Exige
-//! administrador.
+//! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%` y su servicio, y la recogida de
+//! eventos de WFP como estaba. Exige administrador.
 //!
 //! Son para el desarrollo (`rewall service install` y `uninstall`); el instalador llega en la fase 5.
 //!
@@ -15,13 +15,15 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rewall_model::{KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _};
+use rewall_model::{
+    KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _, WfpReason,
+};
 use rewall_sys::service::{NewService, Service, ServiceError, State, quoted, wait_gone};
 use rewall_sys::{LiveProbe, read_local_file};
 
 pub use error::{Failure, Leftover, SetupError};
 
-use crate::{NAME, SERVICE_PROGRAM};
+use crate::{NAME, SERVICE_PROGRAM, collection};
 
 /// La línea de órdenes, que se instala con el servicio.
 pub const CLI_PROGRAM: &str = "rewall.exe";
@@ -191,6 +193,9 @@ impl Made<'_> {
         if let Some(service) = self.service {
             // Si no se para, se borra igual: desaparece cuando termine.
             let _ = service.stop(SERVICE_LIMIT);
+            if collection::restore(&self.setup.name).is_err() {
+                left.push(Leftover::Collection);
+            }
             let deleted = service.delete().is_ok();
             drop(service);
             if !(deleted && wait_gone(&self.setup.name, FILE_LIMIT).unwrap_or(false)) {
@@ -231,14 +236,18 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
     let mut problem = None;
     let mut left = Vec::new();
     if let Some(service) = service {
-        remove_service(&service)?;
-        drop(service);
-        match wait_gone(&setup.name, FILE_LIMIT) {
-            Ok(true) => {}
-            Ok(false) => problem = Some(ServiceError::BeingDeleted.into()),
-            Err(error) => problem = Some(error.into()),
+        if let Err(reason) = remove_service(&service, &setup.name)? {
+            problem = Some(SetupError::Collection(reason));
+            left.push(Leftover::Collection);
         }
-        if problem.is_some() {
+        drop(service);
+        let still_there = match wait_gone(&setup.name, FILE_LIMIT) {
+            Ok(true) => None,
+            Ok(false) => Some(ServiceError::BeingDeleted),
+            Err(error) => Some(error),
+        };
+        if let Some(error) = still_there {
+            problem.get_or_insert(error.into());
             left.push(Leftover::Service(setup.name.clone()));
         }
     }
@@ -293,15 +302,22 @@ fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> 
 }
 
 /// Para el servicio y lo borra. Si no se puede borrar, lo deja como estaba.
-fn remove_service(service: &Service) -> Result<(), SetupError> {
+///
+/// Entre medias, parado y con su clave del registro todavía, deja la recogida de eventos de WFP como la
+/// encontró. Que eso falle no impide borrarlo: se devuelve aparte.
+fn remove_service(service: &Service, name: &str) -> Result<Result<(), WfpReason>, SetupError> {
     let was_running = service.status()?.state != State::Stopped;
     service.stop(SERVICE_LIMIT)?;
-    service.delete().map_err(|error| {
-        if was_running {
-            let _ = service.start(SERVICE_LIMIT);
+    let restored = collection::restore(name);
+    match service.delete() {
+        Ok(()) => Ok(restored),
+        Err(error) => {
+            if was_running {
+                let _ = service.start(SERVICE_LIMIT);
+            }
+            Err(error.into())
         }
-        error.into()
-    })
+    }
 }
 
 /// Borra la carpeta con lo que tenga, sin seguir enlaces. Si algo no se deja, borra todo lo demás.

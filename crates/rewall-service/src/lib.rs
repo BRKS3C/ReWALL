@@ -1,18 +1,22 @@
-//! El servicio de Windows de ReWALL (`PLANS.md`, "Servicio (fase 2)"). De momento arranca, espera y se
-//! para (prompt 24).
+//! El servicio de Windows de ReWALL (`PLANS.md`, "Servicio (fase 2)").
 //!
 //! - [`main`]: lo que ejecuta `rewall-service.exe`, que arranca Windows.
+//! - [`watch`]: recibe los descartes y los explica al momento.
 //! - [`setup`]: instalarlo y quitarlo, para `rewall service install` y `rewall service uninstall`.
 
 #![forbid(unsafe_code)]
 
+mod collection;
 pub mod setup;
+pub mod watch;
 
 use std::io::Write as _;
 use std::process::ExitCode;
-use std::time::Duration;
 
+use rewall_diag::{Diagnosis, DropGroup};
 use rewall_sys::service::{self, Host};
+
+use crate::watch::{Health, Listener, LiveSystem, watch};
 
 /// El nombre del servicio y el de su carpeta en `%ProgramFiles%`.
 pub const NAME: &str = "ReWALL";
@@ -34,7 +38,16 @@ pub fn main() -> ExitCode {
 }
 
 fn serve(host: &Host) -> Result<(), u32> {
+    // También sin WFP: el servicio sigue intentándolo, y mientras tanto puede decir qué pasa.
     host.ready();
-    host.wait_stop(Duration::MAX);
+    watch(&LiveSystem::new(host), &mut Nobody);
     Ok(())
+}
+
+/// Todavía no hay a quién contárselo: el historial llega en el prompt 26 y el named pipe, en el 28.
+struct Nobody;
+
+impl Listener for Nobody {
+    fn explained(&mut self, _: &DropGroup, _: Diagnosis) {}
+    fn health(&mut self, _: &Health) {}
 }

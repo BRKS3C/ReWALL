@@ -7,12 +7,14 @@
 //! Cada mapa guarda como mucho [`MAX_ENTRIES`] respuestas, y todos juntos como mucho
 //! [`MAX_CACHED_BYTES`]; las que no caben se preguntan sin guardarlas y se cuentan
 //! ([`CachedProbe::not_stored`]), así que la memoria tiene tope. Las respuestas no caducan:
-//! quien la use durante mucho tiempo la cambia por una nueva cada cierto tiempo.
+//! quien vigila durante mucho tiempo usa [`RenewedProbe`], que la cambia por una nueva cada
+//! [`CACHE_TTL`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rewall_model::probe::{Signature, VersionInfo};
 use rewall_model::{
@@ -33,6 +35,10 @@ pub const MAX_ENTRIES: usize = 4096;
 /// 12 MiB. Un `rewall status` de una copia real de 600-1000 filtros, o el caso amwall, guarda
 /// unas decenas de respuestas, y `why --watch` renueva la caché cada minuto.
 pub const MAX_CACHED_BYTES: usize = 16 * 1024 * 1024;
+
+/// Lo que valen las respuestas de una [`RenewedProbe`]: un grupo nuevo de descartes cuesta buscar en la
+/// foto, no recorrer el registro (revisión de seguridad del prompt 13).
+pub const CACHE_TTL: Duration = Duration::from_secs(60);
 
 type Answer<T> = Result<T, ProbeError>;
 
@@ -94,6 +100,40 @@ impl<'a> CachedProbe<'a> {
             self.not_stored.set(self.not_stored.get().saturating_add(1));
         }
         value
+    }
+}
+
+/// Una [`CachedProbe`] que olvida lo que sabe cada [`CACHE_TTL`]. Para vigilar durante mucho tiempo.
+pub struct RenewedProbe<'a> {
+    cache: CachedProbe<'a>,
+    since: Instant,
+    /// Lo que no cupo en las cachés anteriores (auditoría de la fase 1, F-e51df0231a).
+    not_stored: u64,
+}
+
+impl<'a> RenewedProbe<'a> {
+    pub fn new(inner: &'a dyn SystemProbe, now: Instant) -> Self {
+        Self {
+            cache: CachedProbe::new(inner),
+            since: now,
+            not_stored: 0,
+        }
+    }
+
+    /// La sonda, con respuestas que no tienen más de [`CACHE_TTL`]. Llamarla cuando no hay nada que
+    /// preguntar suelta la memoria de las viejas.
+    pub fn at(&mut self, now: Instant) -> &CachedProbe<'a> {
+        if now.saturating_duration_since(self.since) >= CACHE_TTL {
+            self.not_stored = self.not_stored();
+            self.cache = CachedProbe::new(self.cache.inner);
+            self.since = now;
+        }
+        &self.cache
+    }
+
+    /// Cuántas respuestas no se han guardado desde el principio ([`CachedProbe::not_stored`]).
+    pub fn not_stored(&self) -> u64 {
+        self.not_stored.saturating_add(self.cache.not_stored())
     }
 }
 
@@ -395,6 +435,27 @@ mod tests {
             let _ = cached.file_exists(Path::new(&format!(r"C:\{i}.exe")));
         }
         assert_eq!(cached.files.borrow().len(), MAX_ENTRIES);
+    }
+
+    #[test]
+    fn la_que_se_renueva_vuelve_a_preguntar_pasado_un_tiempo() {
+        let counter = Counter::default();
+        let start = Instant::now();
+        let mut probe = RenewedProbe::new(&counter, start);
+        let last = start + CACHE_TTL - Duration::from_secs(1);
+        for now in [start, last, start + CACHE_TTL, last + CACHE_TTL] {
+            let _ = probe.at(now).service_state("BFE");
+        }
+        assert_eq!(counter.calls.get(), 2);
+        // Lo que no cabe se sigue sabiendo después de renovarla.
+        for i in 0..MAX_ENTRIES + 10 {
+            let path = format!(r"C:\{i}.exe");
+            let _ = probe.at(last + CACHE_TTL).file_exists(Path::new(&path));
+        }
+        assert_eq!(probe.not_stored(), 10);
+        let _ = probe.at(start + 10 * CACHE_TTL).service_state("BFE");
+        assert_eq!(probe.not_stored(), 10);
+        assert!(probe.cache.files.borrow().is_empty());
     }
 
     /// Un error de Windows con este mensaje.

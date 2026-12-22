@@ -812,6 +812,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - `Engine::open()?.event_collection_status()` → `EventCollectionStatus` (`is_collecting()`,
     `keyword_names()`); solo lee. `engine.net_events()` → `Vec<NetEvent>`; con la recogida
     apagada falla con `WfpError::is_net_events_disabled()`.
+  - `engine.set_event_collection(true | false)` la enciende o la apaga, para todo el PC y también después de
+    reiniciar. No toca las palabras clave. En un test, siempre con `Collection::keep()` (`tests/admin/servicio.rs`).
   - `wfp::subscribe()?` (o `engine.subscribe(capacidad)`) → `NetEventSubscription`. Los
     eventos se sacan con `recv_timeout(duración)` o `try_recv()` (el receptor es privado:
     así se devuelven sus bytes a la cola); `lost()` cuenta los que no cupieron. Soltarla
@@ -1094,6 +1096,32 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Un programa en marcha no se puede borrar, y cualquier usuario puede ejecutar los de `%ProgramFiles%`: nada
     que deba hacerse siempre puede depender de borrarlos.
 - **Comprobado**: 2026-12-22 (prompt 24), con 18 tests de administrador y con las órdenes reales en este PC.
+
+### Vigilar los descartes desde el servicio (`rewall_service::watch`): usarlo y probarlo
+- **Cuándo**: cambiar qué hace el servicio con los descartes, cuándo lee WFP o sus topes, o recibir lo que
+  explica (historial, avisos, pipe).
+- **Cómo**:
+  - `watch(&LiveSystem::new(host), &mut listener)` no vuelve hasta que Windows pide parar. Lo que hace falta
+    saber llega a un `Listener`: `explained(&grupo, diagnóstico)`, una vez por grupo, y `health(&estado)`, solo
+    cuando cambia. Va en el mismo hilo y su tiempo cuenta en el tope de trabajo: que no espere.
+  - Los topes y las esperas son constantes de `watch/mod.rs`, `state.rs`, `waiting.rs` y `effort.rs`.
+  - Un caso nuevo, primero con el PC falso de `watch/tests.rs` (`Pc`): filtros que existen entre dos momentos,
+    descartes con su hora de llegada, ratos en los que BFE no funciona y lo que tarda cada cosa. Su reloj solo
+    avanza cuando algo espera o tarda: una hora se prueba en milisegundos.
+  - En vivo: `tests/admin/servicio_descartes.rs`. `Trial::run_instead` pone este ejecutable a hacer de servicio
+    y `Collection::keep()` deja la recogida como estaba al soltarla.
+  - Medir RAM y CPU: un trabajo de `jobs\` que instala la versión `release` y lee
+    `Win32_PerfRawData_PerfProc_Process` (`WorkingSetPrivate`; `PercentProcessorTime`, en unidades de 100 ns).
+    Esperar más de 60 s después de una ráfaga: es lo que tardan en soltarse las cachés.
+- **Ojo**:
+  - **La hora de un descarte no sirve para saber si su filtro ya no existe**: el reloj del PC puede cambiar. Se
+    pregunta por el filtro (`filter_by_id`) después de recibir el descarte. Un `filterId` no se repite mientras BFE
+    no se reinicia; si se reinicia, los de antes no valen.
+  - Si BFE se cae, la suscripción se queda muda **sin avisar**: hay que preguntarle algo a WFP cada cierto tiempo.
+  - La nota va **antes** de encender la recogida: si el servicio se corta entre medias, apagar lo que ya está
+    apagado no cambia nada. Windows borra la clave `Parameters` con el servicio.
+- **Comprobado**: 2026-12-22 (prompt 25). ⚠️ Volver a conectar cuando BFE se cae solo está probado con el PC
+  falso: provocarlo de verdad dejaría el PC sin cortafuegos por un momento.
 
 ### Tests de administrador de Rust (`tests/admin/`)
 - **Cuándo**: lo que lee o escribe la WFP real, crea enlaces simbólicos o necesita

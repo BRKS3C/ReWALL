@@ -970,3 +970,46 @@ fn los_filtros_que_ya_no_existen_cuentan_en_el_tope_de_bytes() {
     let counted: u64 = groups.groups().iter().map(|g| g.count).sum();
     assert_eq!(counted + groups.dropped(), 1800);
 }
+
+/// Un grupo se encuentra por su número aunque otros salgan de la tabla, y uno olvidado vuelve a ser nuevo.
+#[test]
+fn un_grupo_se_encuentra_por_su_numero_y_se_puede_olvidar() {
+    let relevant = EventClass::Relevant;
+    let to = |port| outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", port);
+    let mut groups = DropGroups::with_limits(2, DropGroups::MAX_BYTES);
+    groups.add_classified(at(to(1), 1), relevant, false);
+    groups.add_classified(at(to(2), 2), relevant, false);
+    let (first, second) = (groups.number(0), groups.number(1));
+    let second = second.expect("está");
+    assert!(groups.contains(&to(1), relevant) && !groups.contains(&to(3), relevant));
+
+    // El tercero echa al primero.
+    assert_eq!(
+        groups.add_classified(at(to(3), 3), relevant, false),
+        Grouped::New(1)
+    );
+    assert!(groups.by_number(first.expect("estaba")).is_none());
+    assert!(!groups.contains(&to(1), relevant));
+    let found = groups.by_number(second).expect("sigue");
+    assert_eq!(found.key.destination.port, Some(2));
+
+    groups.forget(second);
+    groups.forget(second);
+    assert!(groups.by_number(second).is_none());
+    assert_eq!((groups.groups().len(), groups.dropped()), (1, 2));
+    let again = groups.add_classified(at(to(2), 4), relevant, false);
+    assert_eq!(again, Grouped::New(1));
+    assert_ne!(groups.number(1), Some(second), "los números no se repiten");
+}
+
+#[test]
+fn el_tope_de_bytes_de_la_tabla_se_puede_bajar() {
+    let limit = 64 * 1024;
+    let mut groups = DropGroups::with_limits(DropGroups::MAX_GROUPS, limit);
+    for port in 0..1000 {
+        let event = outbound(CONNECT_V4, Some(FIREFOX), TCP, "192.0.2.1", port);
+        groups.add_classified(at(event, i64::from(port)), EventClass::Relevant, false);
+    }
+    assert!(groups.bytes <= limit && !groups.groups().is_empty());
+    assert!(groups.dropped() > 0);
+}

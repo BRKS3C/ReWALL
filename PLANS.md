@@ -358,8 +358,8 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 
 ### Servicio (fase 2)
 
-- `rewall-service.exe`, hecho en el prompt 24: arranca, espera y se para. Ser un servicio, y crearlo y
-  borrarlo, está en `rewall_sys::service`; qué se instala y cómo, en `rewall_service::setup`.
+- `rewall-service.exe`. Ser un servicio, y crearlo y borrarlo, está en `rewall_sys::service`; qué se instala y
+  cómo, en `rewall_service::setup` (prompt 24).
   - Cuenta LocalSystem con **un solo privilegio**, `SeChangeNotifyPrivilege` (D7), y su propio SID
     (`S-1-5-80-…`). Arranca con Windows, después de `BFE`.
   - Si falla o se cae, Windows lo reinicia a los 5 s, a los 30 s y, desde la tercera vez, a los 5 min. Un
@@ -369,12 +369,24 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     contrario. Instalar es todo o nada. Quitar solo toca un servicio que ejecuta el programa de ReWALL y
     una carpeta que no es un enlace. Un programa en marcha desde la carpeta no impide quitar el servicio:
     solo queda su archivo, se dice, y repetir la orden termina.
-- Se suscribe a los descartes con
-  `FwpmNetEventSubscribe4`, resuelve cada uno al momento (el `filterId` caduca) y guarda su
-  propio historial, limitado a 30 días o 10 MB (D21), en `%ProgramData%\ReWALL\`, con ACL solo
+- **Vigila los descartes** (`rewall_service::watch`, prompt 25): los recibe, separa el ruido, los agrupa y
+  explica cada grupo una vez. Todavía no se lo cuenta a nadie: el historial es del prompt 26.
+  - De un filtro que no está en lo leído de WFP, pregunta por él al llegar el descarte: solo dice que ya no
+    existe si WFP lo confirma, y si existe lo guarda, por si desaparece antes de explicarlo.
+  - El estado entero solo se lee antes de explicar algo, si tiene más de 60 s o le falta un filtro. En reposo
+    no se lee, y el ruido no pregunta nada.
+  - Topes: 1024 grupos y 4 MiB; 512 en espera y 2 MiB, por turnos entre usuarios y entre sus programas; y
+    un 10 % de un núcleo, con 2 s seguidos después de un rato en reposo. Lo que se pierde o no se puede
+    explicar se cuenta (`Health`), y un bloqueo sin explicar tiene otra oportunidad si se repite.
+  - Cada 30 s comprueba que WFP responde. Si no, vuelve a conectar a 1 s, 2 s, 4 s… hasta 1 min, y empieza
+    de cero: BFE da otros números a los filtros. **Parar BFE para también ReWALL**, que depende de él, y
+    Windows no lo arranca después: hay que arrancarlo o reiniciar el PC.
+  - En reposo gasta 2,9 MB y un 0,04 % de un núcleo; después de una ráfaga, 4,6 MB (R35).
+- Guarda su propio historial, limitado a 30 días o 10 MB (D21), en `%ProgramData%\ReWALL\`, con ACL solo
   para SYSTEM y Administradores.
-- Comprueba que la recogida de eventos está activa y, si no, la activa y lo anota. No cambia
-  las palabras clave (afectan a todo el sistema).
+- Comprueba que la recogida de eventos está activa y, si no, la activa. Antes lo anota en su clave del
+  registro (`Parameters\EventCollectionWasOff`), y al quitar ReWALL queda apagada. Es lo único que
+  escribe en WFP en esta fase: no cambia las palabras clave (afectan a todo el sistema).
 - Agrupa y limita los avisos antes de mandarlos a la bandeja.
 - Desde la fase 3, gestiona las reglas: la configuración de ReWALL es la fuente de verdad y,
   al arrancar, el servicio **reconcilia** WFP con ella (crea lo que falte y borra lo suyo que

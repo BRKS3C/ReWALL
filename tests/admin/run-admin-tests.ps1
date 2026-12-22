@@ -18,7 +18,9 @@
 #    %ProgramFiles%, archivo de %TEMP% ni tarea programada de los tests. Tiene que haber cero.
 # 5. Servicio (tests/admin/servicio.rs): ningun servicio ReWALL-test* ni su clave del registro, y su
 #    carpeta y su proceso, con los del punto 4. Tiene que haber cero.
-# 6. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
+# 6. Recogida de eventos de WFP (tests/admin/servicio_descartes.rs): igual que antes de los tests, con sus
+#    palabras clave. Si no, se deja como estaba y es un fallo: la tenia que dejar asi el test.
+# 7. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
 #    es un fallo, pero tampoco esta probado, y va al informe.
 # El resultado de los restos se anade al final del log. Sale con el codigo de cargo si los tests
 # fallan, con 1 si quedan restos o no se pudieron comprobar, y con 0 si todo va bien.
@@ -32,6 +34,15 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $repo
 New-Item -ItemType Directory -Force (Join-Path $repo 'target') | Out-Null
 $log = Join-Path $repo 'target\admin-tests.log'
+
+# La recogida de eventos es de todo el PC. netsh no traduce ni el nombre de la opcion ni on y off.
+function Get-Collection {
+    $text = (netsh wfp show options netevents | Out-String) + (netsh wfp show options keywords | Out-String)
+    if ($text -match 'netevents\s*=\s*(\w+)') { $events = $Matches[1].ToLower() } else { return $null }
+    if ($text -match 'keywords\s*=\s*(\w+)') { return "netevents=$events keywords=$($Matches[1])" }
+    return $null
+}
+$collectionBefore = Get-Collection
 
 # El test de "rewall why --watch" lanza target\debug\rewall.exe, y los del servicio lo instalan con
 # rewall-service.exe: se compilan antes (sin cambios, no hace nada).
@@ -140,6 +151,22 @@ else {
 }
 Add-Content -Path $log -Value $serviceLine -Encoding ASCII
 
+# La recogida de eventos, como estaba.
+$collectionAfter = Get-Collection
+$collectionKept = $collectionBefore -and ($collectionAfter -eq $collectionBefore)
+if ($collectionKept) {
+    $collectionLine = "RESTOS: 0 en la recogida de eventos, que sigue como estaba ($collectionBefore)"
+}
+elseif ($collectionBefore) {
+    $collectionBefore -match 'netevents=(\w+)' | Out-Null
+    netsh wfp set options "netevents=$($Matches[1])" | Out-Null
+    $collectionLine = "RESTOS: la recogida de eventos estaba $collectionBefore y ha quedado $collectionAfter; ahora, $(Get-Collection): QUEDABAN RESTOS"
+}
+else {
+    $collectionLine = 'RESTOS: no se pudo comprobar la recogida de eventos'
+}
+Add-Content -Path $log -Value $collectionLine -Encoding ASCII
+
 $notProven = @(Select-String -Path $log -Pattern '^NO PROBADO: ' | ForEach-Object { $_.Line })
 
 Write-Output "cargo test: codigo $testExit (log en target\admin-tests.log)"
@@ -147,6 +174,7 @@ Write-Output $line
 Write-Output $certLine
 Write-Output $pipeLine
 Write-Output $serviceLine
+Write-Output $collectionLine
 $notProven | ForEach-Object { Write-Output $_ }
 
 if ($testExit -ne 0) { exit $testExit }
@@ -154,4 +182,5 @@ if ($found -ne 0) { exit 1 }
 if ($certExit -ne 0) { exit 1 }
 if ($pipeFailed -or $pipeLeft.Count) { exit 1 }
 if ($serviceLeft -ne 0) { exit 1 }
+if (-not $collectionKept) { exit 1 }
 exit 0

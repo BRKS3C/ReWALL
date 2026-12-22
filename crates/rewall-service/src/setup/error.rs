@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::{fmt, io};
 
-use rewall_model::{Lang, ProbeError, ProbeReason, tr};
+use rewall_model::{Lang, ProbeError, ProbeReason, WfpReason, tr};
 use rewall_sys::service::ServiceError;
 
 /// Algo falló. Lo que ya se había hecho está deshecho, salvo lo que diga `left`.
@@ -18,6 +18,8 @@ pub struct Failure {
 pub enum Leftover {
     Service(String),
     Folder(PathBuf),
+    /// La recogida de eventos de WFP, que estaba apagada antes de instalar ReWALL.
+    Collection,
 }
 
 #[derive(Debug)]
@@ -51,6 +53,8 @@ pub enum SetupError {
     },
     /// No se pudo borrar la carpeta, o no entera.
     Remove(io::Error),
+    /// No se pudo apagar la recogida de eventos de WFP, que encendió ReWALL.
+    Collection(WfpReason),
 }
 
 impl SetupError {
@@ -121,6 +125,14 @@ impl SetupError {
                 "could not delete the whole ReWALL folder: {error}. Close the programs that run from \
                  it and repeat the command"
             ),
+            Self::Collection(reason) => {
+                let reason = reason.text(lang);
+                tr!(
+                    lang,
+                    "no se pudo apagar la recogida de eventos de WFP, que encendió ReWALL: {reason}",
+                    "could not turn off WFP event collection, which ReWALL turned on: {reason}"
+                )
+            }
         }
     }
 }
@@ -140,6 +152,14 @@ impl Failure {
                     let path = path.display();
                     tr!(lang, ". Queda por borrar {path}", ". {path} is still there")
                 }
+                Leftover::Collection => lang
+                    .pick(
+                        ". La recogida de eventos de WFP sigue encendida. Para apagarla: \
+                         netsh wfp set options netevents=off",
+                        ". WFP event collection is still on. To turn it off: \
+                         netsh wfp set options netevents=off",
+                    )
+                    .to_owned(),
             });
         }
         text

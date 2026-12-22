@@ -1,0 +1,324 @@
+//! Vigilar los descartes: recibirlos, separar el ruido, agruparlos y explicar cada grupo una vez, antes de
+//! que caduque lo que dice de él WFP (R13).
+//!
+//! - **Recibir va antes que explicar.** Explicar tarda (hay que mirar el programa y su firma) y la cola de
+//!   la suscripción tiene tope: lo que se recibe espera su turno en [`Waiting`], por turnos entre programas.
+//! - **De un filtro solo se dice que ya no existe si WFP lo ha dicho después del descarte** ([`State`]).
+//! - **El trabajo tiene tope** ([`Effort`]): cualquiera puede provocar descartes sin parar.
+//! - **Si WFP deja de responder**, se vuelve a empezar con esperas crecientes. Windows no avisa de que una
+//!   suscripción se ha quedado muda, así que se comprueba cada [`CHECK_EVERY`]. Eso pasa si BFE se cae: si
+//!   alguien lo para, Windows para antes ReWALL, que depende de él, y no lo vuelve a arrancar después.
+//! - **Lo que se pierde se cuenta** y se dice ([`Health`]).
+//!
+//! El sistema está detrás de [`System`] y [`Wfp`], para probarlo con uno falso; [`LiveSystem`] es el de
+//! verdad.
+
+mod effort;
+mod live;
+mod state;
+mod waiting;
+
+use std::time::{Duration, Instant};
+
+use rewall_diag::{
+    Diagnosis, DropGroup, DropGroups, Grouped, RenewedProbe, classify_event, explain_event,
+};
+use rewall_model::{Filter, NetEvent, SystemProbe, WfpReason, WfpSnapshot};
+use rewall_sys::service::ServiceError;
+use rewall_sys::wfp::{EventSource, Next};
+
+use effort::Effort;
+pub use live::LiveSystem;
+use state::State;
+use waiting::Waiting;
+
+/// Los grupos que se recuerdan, para no explicarlos otra vez, y lo que ocupan. Uno normal ocupa 1 o 2 KiB.
+/// Mucho menos que en `why --watch`: el servicio está siempre en marcha (R35).
+const MAX_GROUPS: usize = 1024;
+const MAX_GROUP_BYTES: usize = 4 * 1024 * 1024;
+
+/// Lo que se espera a un descarte antes de mirar si hay que parar. WFP los entrega por lotes de un segundo.
+const POLL: Duration = Duration::from_millis(500);
+
+/// Los descartes que se reciben seguidos antes de explicar uno: casi siempre, todos los que esperan.
+const IN_A_ROW: u32 = 1024;
+
+/// Cada cuánto se comprueba que WFP responde y que la recogida de eventos sigue encendida.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
+
+/// Lo que se espera para volver a conectar con WFP: cada vez el doble, hasta la última.
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LAST_RETRY: Duration = Duration::from_secs(60);
+
+/// El sistema, para el servicio.
+pub trait System {
+    fn connect(&self) -> Result<Box<dyn Wfp + '_>, WfpReason>;
+    fn probe(&self) -> &dyn SystemProbe;
+    /// Apunta que la recogida de eventos estaba apagada, para dejarla así al desinstalar.
+    fn note_collection_was_off(&self) -> Result<(), ServiceError>;
+    fn now(&self) -> Instant;
+    /// Espera como mucho `limit` a que Windows pida parar. `true` si ya lo ha pedido.
+    fn wait_stop(&self, limit: Duration) -> bool;
+}
+
+/// Una sesión con WFP. Si BFE se cae, no vale más: hay que abrir otra.
+pub trait Wfp {
+    /// Si WFP recoge los eventos de red; `None` si no lo dice.
+    fn is_collecting(&self) -> Result<Option<bool>, WfpReason>;
+    fn start_collecting(&self) -> Result<(), WfpReason>;
+    fn subscribe(&self) -> Result<Box<dyn EventSource>, WfpReason>;
+    fn snapshot(&self) -> Result<WfpSnapshot, WfpReason>;
+    /// `None` si no existe en este momento.
+    fn filter_by_id(&self, filter_id: u64) -> Result<Option<Filter>, WfpReason>;
+}
+
+/// A quién se lo cuenta el servicio.
+pub trait Listener {
+    /// Un bloqueo nuevo, ya explicado.
+    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis);
+    /// Cómo está el servicio. Solo cuando cambia.
+    fn health(&mut self, health: &Health);
+}
+
+/// Cómo está el servicio.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Health {
+    /// Por qué no se reciben descartes ahora.
+    pub problem: Option<Problem>,
+    /// Si WFP recoge los eventos de red. `None` si no se sabe.
+    pub collecting: Option<bool>,
+    /// Los descartes que no cupieron en la cola.
+    pub lost: u64,
+    /// Los bloqueos que se recibieron y no se han podido explicar: no cabían, o WFP dejó de responder.
+    pub unexplained: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    Wfp(WfpReason),
+    /// La suscripción se cerró.
+    Closed,
+}
+
+impl From<WfpReason> for Problem {
+    fn from(reason: WfpReason) -> Self {
+        Self::Wfp(reason)
+    }
+}
+
+/// Vigila los descartes y se los cuenta a `listener` hasta que Windows pide parar.
+pub fn watch(system: &dyn System, listener: &mut dyn Listener) {
+    let now = system.now();
+    let mut watcher = Watcher {
+        system,
+        listener,
+        probe: RenewedProbe::new(system.probe(), now),
+        effort: Effort::new(now),
+        health: Health::default(),
+        told: None,
+    };
+    let mut wait = FIRST_RETRY;
+    loop {
+        let since = system.now();
+        let end = watcher.session();
+        watcher.health.problem = end.err();
+        watcher.tell();
+        if watcher.health.problem.is_none() {
+            return;
+        }
+        // Si se cae nada más conectar, la espera sigue creciendo.
+        if system.now().saturating_duration_since(since) >= LAST_RETRY {
+            wait = FIRST_RETRY;
+        }
+        if system.wait_stop(wait) {
+            return;
+        }
+        wait = (wait * 2).min(LAST_RETRY);
+    }
+}
+
+struct Watcher<'a> {
+    system: &'a dyn System,
+    listener: &'a mut dyn Listener,
+    probe: RenewedProbe<'a>,
+    effort: Effort,
+    health: Health,
+    told: Option<Health>,
+}
+
+/// Lo que vale mientras WFP no se reinicie: después, los filtros tienen otros números.
+struct Session<'w> {
+    wfp: &'w dyn Wfp,
+    events: Box<dyn EventSource>,
+    state: State,
+    groups: DropGroups,
+    waiting: Waiting,
+}
+
+impl Watcher<'_> {
+    /// `Ok` si hay que parar.
+    fn session(&mut self) -> Result<(), Problem> {
+        let wfp = self.system.connect()?;
+        self.keep_collecting(&*wfp)?;
+        // Antes de leer el estado: así no se escapa nada entre medias.
+        let events = wfp.subscribe()?;
+        let now = self.system.now();
+        let state = State::read(&*wfp, now);
+        self.effort.worked(now, self.system.now());
+        let mut session = Session {
+            wfp: &*wfp,
+            events,
+            state: state?,
+            groups: DropGroups::with_limits(MAX_GROUPS, MAX_GROUP_BYTES),
+            waiting: Waiting::default(),
+        };
+        self.health.problem = None;
+        let lost_before = self.health.lost;
+        let end = self.receive_all(&mut session, lost_before);
+        if end.is_err() {
+            self.explain_what_is_known(&mut session);
+        }
+        self.unexplained(session.waiting.len());
+        self.health.lost = lost_before.saturating_add(session.events.lost());
+        end
+    }
+
+    /// La recogida de eventos, encendida. Es de todo el PC: solo se enciende si se puede apuntar que estaba
+    /// apagada.
+    fn keep_collecting(&mut self, wfp: &dyn Wfp) -> Result<(), WfpReason> {
+        self.health.collecting = wfp.is_collecting()?;
+        if self.health.collecting == Some(false) && self.system.note_collection_was_off().is_ok() {
+            wfp.start_collecting()?;
+            self.health.collecting = Some(true);
+        }
+        Ok(())
+    }
+
+    fn receive_all(&mut self, session: &mut Session, lost_before: u64) -> Result<(), Problem> {
+        let mut check_at = self.system.now() + CHECK_EVERY;
+        let mut in_a_row = 0;
+        while !self.system.wait_stop(Duration::ZERO) {
+            let now = self.system.now();
+            if now >= check_at {
+                self.keep_collecting(session.wfp)?;
+                check_at = now + CHECK_EVERY;
+            }
+            let wait = if session.waiting.len() == 0 {
+                POLL
+            } else {
+                self.effort.rest(now).min(POLL)
+            };
+            match session.events.next(wait) {
+                Next::Event(event) => {
+                    self.receive(session, *event)?;
+                    in_a_row += 1;
+                    if in_a_row < IN_A_ROW {
+                        continue;
+                    }
+                }
+                Next::Timeout => {}
+                Next::Closed => return Err(Problem::Closed),
+            }
+            in_a_row = 0;
+            self.explain_next(session)?;
+            self.health.lost = lost_before.saturating_add(session.events.lost());
+            self.tell();
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, session: &mut Session, event: NetEvent) -> Result<(), WfpReason> {
+        let class = classify_event(&event, session.state.snapshot());
+        if !class.is_relevant() {
+            return Ok(());
+        }
+        let mut gone = false;
+        if !session.groups.contains(&event, class)
+            && let Some(filter_id) = event.filter_id()
+        {
+            // Ahora: puede desaparecer mientras espera.
+            gone = session
+                .state
+                .is_gone(session.wfp, filter_id)
+                .inspect_err(|_| self.unexplained(1))?;
+        }
+        match session.groups.add_classified(event, class, gone) {
+            Grouped::Repeated(_) => {}
+            Grouped::Dropped => self.unexplained(1),
+            Grouped::New(i) => {
+                let group = session.groups.groups().get(i);
+                if let (Some(group), Some(number)) = (group, session.groups.number(i)) {
+                    for out in session.waiting.push(number, group.clone()) {
+                        // Olvidado, si se repite tiene otra oportunidad.
+                        session.groups.forget(out);
+                        self.unexplained(1);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Explica el grupo al que le toca, si queda tiempo de trabajo. Sin ninguno, suelta lo que ya no vale.
+    fn explain_next(&mut self, session: &mut Session) -> Result<(), WfpReason> {
+        let now = self.system.now();
+        let Some(next) = session.waiting.peek() else {
+            session.state.forget_if_old(now);
+            self.probe.at(now);
+            return Ok(());
+        };
+        if !self.effort.rest(now).is_zero() {
+            return Ok(());
+        }
+        if !session.state.is_enough_for(next, now) {
+            let read = session
+                .state
+                .refresh(session.wfp, now, session.waiting.filters());
+            self.effort.worked(now, self.system.now());
+            read?;
+        }
+        if let Some((number, group)) = session.waiting.pop() {
+            self.explain(session, number, &group);
+        }
+        Ok(())
+    }
+
+    fn explain(&mut self, session: &Session, number: u64, group: &DropGroup) {
+        let start = self.system.now();
+        // Con lo que haya sumado mientras esperaba.
+        let group = session.groups.by_number(number).unwrap_or(group);
+        let probe = self.probe.at(start);
+        let diagnosis = explain_event(session.state.snapshot(), &group.latest, probe);
+        self.listener.explained(group, diagnosis);
+        self.effort.worked(start, self.system.now());
+    }
+
+    /// WFP ya no responde. Se explica lo que se pueda con lo que se sabe: con la sesión siguiente no se podrá.
+    fn explain_what_is_known(&mut self, session: &mut Session) {
+        while self.effort.rest(self.system.now()).is_zero()
+            && !self.system.wait_stop(Duration::ZERO)
+            && let Some((number, group)) = session.waiting.pop()
+        {
+            if session.state.knows(&group) {
+                self.explain(session, number, &group);
+            } else {
+                self.unexplained(1);
+            }
+        }
+    }
+
+    fn unexplained(&mut self, blocks: usize) {
+        let blocks = u64::try_from(blocks).unwrap_or(u64::MAX);
+        self.health.unexplained = self.health.unexplained.saturating_add(blocks);
+    }
+
+    fn tell(&mut self) {
+        if self.told.as_ref() != Some(&self.health) {
+            self.listener.health(&self.health);
+            self.told = Some(self.health.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

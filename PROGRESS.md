@@ -51,9 +51,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Servicio** (prompt 24): `rewall-service` arranca, espera y se para. LocalSystem con un solo privilegio (D7,
-  comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
-  instalado**. **Sin probar**: un arranque del PC con él puesto, y Windows 10 (prompt 33).
+- **Servicio** (prompts 24 y 25): `rewall-service` recibe los descartes y explica cada bloqueo una vez, pero todavía
+  no se lo cuenta a nadie. Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
+  reposo, 2,9 MB y 0,04 % de un núcleo (R35). LocalSystem con un solo privilegio (D7, comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
+  instalado**. **Sin probar**: un arranque del PC con él puesto, que vuelva a
+  conectar si BFE se cae de verdad (solo con un PC falso), y Windows 10 (prompt 33).
 - **Named pipe**: fusionados en `main` el protocolo (`rewall-ipc`, prompt 21) y el pipe (`rewall_sys::pipe`,
   prompts 22 y 23). Todavía no lo usa ningún programa. **Sin probar**: el rechazo de una conexión por la red
   (SMB está deshabilitado en este PC; va en el prompt 33).
@@ -64,9 +66,29 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/25-servicio-descartes.md`.
+- **Siguiente paso**: `prompts/26-servicio-historial.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 25: el servicio recibe los descartes y los explica
+
+- **`feat/servicio-descartes`, fusionada en `main`**. `rewall_service::watch` recibe, separa el ruido, agrupa y explica
+  cada grupo una vez, con topes de memoria y de trabajo. Lo que se pierde se cuenta. Cómo se usa, en `SKILLS.md`,
+  "Vigilar los descartes desde el servicio"; qué decide y sus números, en `PLANS.md`, "Servicio (fase 2)".
+- **De un filtro nuevo nunca dice que ya no existe**: pregunta por él a WFP. `why --watch` no ha cambiado en eso.
+- **Si WFP deja de responder**, vuelve a conectar con esperas de 1 s a 1 min. Si alguien para BFE, Windows para
+  también ReWALL y no lo arranca después.
+- **Recogida de eventos**: la enciende si está apagada, lo apunta en su clave del registro, y al quitar ReWALL queda
+  como estaba.
+- **R35, medido**: 2,9 MB y 0,04 % de un núcleo en reposo; 4,6 MB después de una ráfaga.
+- **Un fallo bajo de la revisión de seguridad, arreglado**: otra cuenta con muchos programas podía retrasar los
+  bloqueos de los demás usuarios.
+- **Compartido con `why --watch`**: `EventSource`, `RenewedProbe` y `NetEvent::filter_id`.
+- **Tests**: 645 normales y 61 de administrador en verde, sin restos. Informe:
+  `tests/reports/2026-12-22-feat-servicio-descartes.md`.
+- **Para el prompt 26**: `Listener::explained` llega una vez por grupo. Las veces que se repite después aún no se
+  cuentan a nadie.
+- **Siguiente**: prompt 26, el historial.
 
 ### 2026-12-22 — Prompt 24: el servicio de Windows, instalarlo y quitarlo
 

@@ -154,6 +154,17 @@ pub struct NetEvent {
     pub package_sid: Option<String>,
 }
 
+impl NetEvent {
+    /// El `filterId` del filtro que descartó, si es un descarte.
+    pub fn filter_id(&self) -> Option<u64> {
+        match self.kind {
+            NetEventKind::ClassifyDrop { filter_id, .. }
+            | NetEventKind::CapabilityDrop { filter_id, .. } => Some(filter_id),
+            NetEventKind::Other(_) => None,
+        }
+    }
+}
+
 /// Bits de `FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS` (`fwpmtypes.h`): qué registra WFP
 /// además de lo de siempre (de salida, todo; de entrada, solo unicast).
 pub mod keywords {
