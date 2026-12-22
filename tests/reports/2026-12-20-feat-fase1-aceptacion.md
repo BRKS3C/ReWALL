@@ -134,21 +134,21 @@ usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación ex
 | 21 | `F-c99d4aa839` | bajo | Mismo defecto que el 19 | arreglar: 14c4 (con el 19) |
 | 20 | `F-cf1309bf8d` | bajo | Carpetas sensibles a mayúsculas: la ruta en minúsculas de WFP abre otro archivo | arreglar: 14c4 |
 | 25 | `F-a7cbc9f7f9` | bajo (condicional) | Mismo defecto que el 20 | arreglar: 14c4 (con el 20) |
-| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglado (`5fd262b`); endurecimiento U+2028/U+2029 (`1a43f61`) |
-| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglado (`d858887`) |
-| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglado (`d858887`, con el 13) |
-| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglado (`d9136a9`): `MAX_NODES` 2²⁴; real, un nodo cada 16,3–16,5 bytes |
-| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglado (`d9136a9`, con el 15) |
-| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglado (`bf9667b`): `xmlns` rechazado; real, ninguno |
-| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglado (`bf9667b`, con el 17): `MAX_ATTRIBUTES` 16; real, 1 |
-| — | nuevo (14c3) | bajo | `roxmltree` reserva memoria según los `=` de todo el texto | arreglado (`2232f08`): `MAX_EQUALS_SIGNS` 2²⁰; real, 1452–2348 |
-| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`3429abe`) |
-| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`b55e056`) |
-| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`ec967e5`) |
-| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`fc0cfb9`) |
-| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`757478c`) |
-| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`b8ce3d5`) |
-| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`62c95a2`); decisión abajo: no se pliega solo ASCII |
+| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglado (`9530d73`); endurecimiento U+2028/U+2029 (`7728286`) |
+| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglado (`2a99dec`) |
+| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglado (`2a99dec`, con el 13) |
+| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglado (`3e6fb92`): `MAX_NODES` 2²⁴; real, un nodo cada 16,3–16,5 bytes |
+| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglado (`3e6fb92`, con el 15) |
+| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglado (`d0e0dbb`): `xmlns` rechazado; real, ninguno |
+| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglado (`d0e0dbb`, con el 17): `MAX_ATTRIBUTES` 16; real, 1 |
+| — | nuevo (14c3) | bajo | `roxmltree` reserva memoria según los `=` de todo el texto | arreglado (`e7e562c`): `MAX_EQUALS_SIGNS` 2²⁰; real, 1452–2348 |
+| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`75c8b99`) |
+| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`9aa0dee`) |
+| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`245e914`) |
+| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`004e9f1`) |
+| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`e66a507`) |
+| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`b47217b`) |
+| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`ef14fff`); decisión abajo: no se pliega solo ASCII |
 
 **Arreglos del prompt 14c1** (2026-12-22): cada test se escribió antes del arreglo y falló con
 el código de entonces; miden estados, pasos o bytes, no tiempo (los pasos, con el contador
@@ -263,7 +263,7 @@ y no guardado), y son constantes con su razón en `crates/rewall-netsh/src/scan.
 
 **Hechos para los dueños** (14; comportamiento de Windows fuera del repositorio): 8 deciden un
 hallazgo condicional (los arreglos no dependen de ellos), 2 son de las consolas con U+2028 y
-U+2029 (endurecido en el 14c3, `1a43f61`), 2 son de SIP y catálogo de `wintrust` (los
+U+2029 (endurecido en el 14c3, `7728286`), 2 son de SIP y catálogo de `wintrust` (los
 cubre el 3), 1 es el tipo de acción desconocido de WFP y 1, los avisos de RustSec: ese se
 resolvió con la comprobación de dependencias (0 avisos).
 

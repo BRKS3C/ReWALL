@@ -19,7 +19,10 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `ALE_APP_ID` (D14), y la fusión y el cierre de la fase 1, en el 14d.
   **Hecho el 14c1** (2026-12-22): arreglados los 4 topes de recursos de `rewall-diag`
   (simulador, `status`, caché y tabla de descartes). **Hecho el 14c2** (2026-12-22): los 3 del
-  dueño y de la comparación de rutas; quedan 18 hallazgos. El 14c2 descubrió en vivo que el
+  dueño y de la comparación de rutas. **Hecho el 14c3** (2026-12-22): los 7 del lector de netsh
+(errores sin recortar, sin tope de nodos, coste cuadrático) y de la lista de ambiguos de la
+CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+2028/U+2029;
+quedan 11 hallazgos, todos de `rewall-sys` (14c4 y 14c5). El 14c2 descubrió en vivo que el
   kernel no escribe el `appId` como `FwpmGetAppIdFromFileName0` (pliega `Ñ` → `ñ`, no el signo
   Kelvin): falta saber si WFP compara byte a byte, lo que decide D14 (prompt nuevo `14c6`).
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
@@ -47,6 +50,13 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   el tope `MAX_OWN_PROGRAMS` también impiden el «no instalado» (`MoreProgramsUnchecked`); y una
   invariante para el `ALE_APP_ID`: nunca se compara con la minúscula Unicode, y lo que solo
   casa plegando letras no ASCII da «depende» (`rewall_diag::appid`, D14).
+  **Propuesta del prompt 14c3** (tampoco escrita): en I5, que los nombres de los errores de
+  `roxmltree` también se recortan (`error.rs` `xml_message`); una invariante nueva en S1: antes
+  de analizar, `scan::check` rechaza el texto con más de `MAX_NODES` nodos (2²⁴), con `xmlns`,
+  con una etiqueta de más de `MAX_ATTRIBUTES` (16) atributos o con más de `MAX_EQUALS_SIGNS`
+  (2²⁰) signos `=`, y `nodes_limit` queda como segunda barrera; y en I34, cambiar
+  `display_text_lines` (ya no existe) por `ambiguous_text` (cada ruta se limpia antes de la
+  plantilla) y añadir que U+2028 y U+2029 cuentan como control.
   Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
@@ -76,21 +86,59 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14c3-netsh-y-cli.md`.
+- **Siguiente paso**: `prompts/14c4-sys-archivos.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 14c3: lector de netsh y textos de la CLI (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
+  test escrito antes y que fallaba con el código de entonces:
+  - `F-6244f84f28` y `F-4c98b15fdb` (`2a99dec`): `NetshError::Xml` guarda el texto de
+    roxmltree con los nombres del archivo recortados (`xml_message`) y con tope de 256
+    caracteres.
+  - `F-4b4e80e053` y `F-3374329d17` (`3e6fb92`): módulo nuevo `rewall_netsh::scan`, que
+    recorre el texto antes de analizarlo, sin construir nada, y rechaza más de `MAX_NODES`
+    (2²⁴ = `MAX_STATE_BYTES` / 16) nodos (`TooManyNodes`); `nodes_limit`, como segunda
+    barrera.
+  - `X-1bca15e907` (con `X-05877420ca`) y `X-68fa1faa26` (`d0e0dbb`): `scan` rechaza `xmlns`
+    (`Namespace`) y las etiquetas con más de `MAX_ATTRIBUTES` (16) atributos
+    (`TooManyAttributes`), con la línea.
+  - **Hallazgo nuevo** (`e7e562c`): roxmltree reserva un atributo por cada `=` de todo el
+    texto antes de analizar (64 MiB de `=` subían el pico de memoria comprometida de 257 a
+    1053 MB). Tope `MAX_EQUALS_SIGNS` (2²⁰, `TooManyEqualsSigns`).
+  - `F-c2aef2c916` (`9530d73`): la lista de programas ambiguos sale de `ambiguous_text`, que
+    limpia cada ruta antes de meterla en la plantilla; `display_text_lines` se quita.
+  - Endurecimiento (`7728286`): `display_text` pasa U+2028 y U+2029 a espacio y
+    `json_for_terminal` los escapa.
+- **Medido** (2026-12-22): el fixture de amwall (2,9 MB) y un `show state` de este PC
+  (Windows 11 26300, 2,3 MB, 622 filtros; con `\Claude\AdminRunner`, fuera del repositorio y
+  no guardado) tienen un nodo cada 16,3 y 16,5 bytes (177 736 y 139 216 nodos), como mucho un
+  atributo por etiqueta, ningún `xmlns` y 2348 y 1452 signos `=`. La cuenta de `scan` da 2
+  nodos de más y cuesta unos 2 ms. Recetas en `SKILLS.md` ("Leer una copia de `netsh wfp show
+  state`").
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 406 tests). No se tocó ningún test,
+  fixture ni golden existente. No cambia `Cargo.lock` ni toca `rewall-sys` ni WFP: sin tests
+  de administrador. La revisión de seguridad del diff de la rama la hace el 14d. Informe:
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md` ("Arreglos del prompt 14c3").
+- `THREAT-MODEL.md` no se toca: los cambios para I5, I34 y una invariante nueva de los topes
+  quedan propuestos en "Estado actual".
+- Prompt 14c3 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `f94b9f5`, también los de los arreglos del 14c1 y del 14c2, ya corregidos aquí y en el
+  informe).
+- **Siguiente**: `prompts/14c4-sys-archivos.md`.
 
 ### 2026-12-22 — Prompt 14c2: dueños y comparación de rutas (auditoría)
 
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
   su test escrito antes y que fallaba con el código de entonces:
-  - `F-e4eea91b07` (`757478c`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
+  - `F-e4eea91b07` (`e66a507`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
     añade la prueba `MoreProgramsUnchecked`, que cuenta como un programa sin comprobar: el
     dueño ya no puede salir «NO instalado» y la salida dice «no se pudo comprobar todo porque
     sus filtros nombran más de 8 programas suyos».
-  - `F-8b8a199a8d` (`b8ce3d5`): la caché de servicios (y la deduplicación de `gather`) pliega
+  - `F-8b8a199a8d` (`b47217b`): la caché de servicios (y la deduplicación de `gather`) pliega
     solo ASCII, como el SCM.
-  - `X-e45e7450ad` (`62c95a2`): **el hecho de Windows se comprobó en vivo y no era el que se
+  - `X-e45e7450ad` (`ef14fff`): **el hecho de Windows se comprobó en vivo y no era el que se
     suponía.** El kernel pliega en el `appId` letras no ASCII con su propia tabla (`Ñ Ω Ж Ա Ⅷ
     Ⓐ Ａ`) y deja el Kelvin, el Ångström, el Ohm, `İ`, `ẞ`, `ǅ`, la georgiana y la de Deseret;
     `FwpmGetAppIdFromFileName0` y `dos_to_nt_path` solo pliegan ASCII. Plegar solo ASCII (lo
@@ -120,18 +168,18 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
   su test escrito antes y que fallaba con el código de entonces (miden estados, pasos o bytes,
   no tiempo):
-  - `F-32c312c333` (`3429abe`): el simulador guarda un estado por acción y derecho (como mucho
+  - `F-32c312c333` (`75c8b99`): el simulador guarda un estado por acción y derecho (como mucho
     5) y prueba cada dudoso con `Reach` (huecos antes de cada subcapa y adónde lleva cada uno)
     en vez de recombinar todas las subcapas; índices de grupos en `prepare` y `filter_ref`. Un
     test exhaustivo (7381 secuencias) comprueba contra el combinador de antes que no cambia el
     veredicto ni quién lo decide. Sin topes que dejen nada sin probar.
-  - `F-9fc9003852` (`b55e056`): `WfpSnapshot` indexa los filtros y las subcapas de cada
+  - `F-9fc9003852` (`9aa0dee`): `WfpSnapshot` indexa los filtros y las subcapas de cada
     proveedor (`filters_of_provider`, `sublayers_of_provider`); `status_report`,
     `own_programs` y `volatile_windows_provider` ya no recorren la foto por cada proveedor.
-  - `F-e51df0231a` (`ec967e5`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
+  - `F-e51df0231a` (`245e914`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
     `MAX_ENTRIES`; lo que no cabe se cuenta (`not_stored`) y se dice en `rewall status`
     (`uncached_answers` y una nota) y en el resumen de `why --watch`.
-  - `F-a1a1176ba8` (`fc0cfb9`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
+  - `F-a1a1176ba8` (`004e9f1`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
     `dropped`. El índice guarda un número de orden: echar un grupo ya no recalcula el hash de
     las claves de los demás (con rutas largas, el test bajó de 67 s a 0,8 s).
   - Contador de trabajo para los tests: `rewall_model::work` (feature `work-counter`, solo en
