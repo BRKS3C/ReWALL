@@ -1088,7 +1088,9 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Un arreglo también se revisa: en el prompt 14d, dos de los cuatro hallazgos los habían
     introducido arreglos de la auditoría. Se repite la revisión hasta que sale sin hallazgos.
 - **Cómo, dependencias**: `node "$S/deps/scan-deps.cjs" --repo . --out "$OUT" --advisories --yes`,
-  y leer `$OUT/deps.md`. Un aviso no es aún un hallazgo: si sale alguno, se decide si el
+  desde la raíz del repositorio y con el `Cargo.lock` ya en git (`git add`): si no, dice
+  "0 packages in 0 lockfiles", que no es un visto bueno. Leer `$OUT/deps.md`. Un aviso no es
+  aún un hallazgo: si sale alguno, se decide si el
   código de ReWALL llega a lo afectado; si llega, es un bug.
 - **Cómo, auditoría completa**: pedir *"security audit this codebase"*. La skill ejecuta
   `advise.cjs --repo .`, enseña los agentes, el tiempo y sus preguntas, y espera la aprobación
@@ -1287,6 +1289,18 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Ojo**: `$sb.Append($cells[$y, $x].Character)` no se analiza: la coma separa argumentos del
   método. Usar `$cell = $cells.GetValue($y, $x)` antes.
 - **Comprobado**: 2026-12-20.
+
+### Capturar la ventana de un programa, también con el PC bloqueado
+- **Cuándo**: mirar el aspecto de una ventana propia (R39).
+- **Cómo**: `prototypes/ui/capturar.ps1` (rama `proto/ui`). `PrintWindow` con la opción 2
+  (`PW_RENDERFULLCONTENT`) funciona con el PC bloqueado, pero no incluye Mica: la ventana tiene
+  que pintar un fondo liso. Con Mica hay que copiar la pantalla (`CopyFromScreen`).
+- **Ojo**:
+  - Con el PC bloqueado (`Get-Process LogonUI`), `CopyFromScreen` no falla: guarda la pantalla
+    de bloqueo. Hay que mirar siempre las capturas.
+  - Las ventanas de winit: esperar a que `MainWindowTitle` sea el suyo. Antes,
+    `MainWindowHandle` puede ser el de una ventana auxiliar de 16 x 16.
+- **Comprobado**: 2026-12-22 (prompt 16), con Slint y egui.
 
 ## Git y GitHub
 

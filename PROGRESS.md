@@ -42,10 +42,31 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
   también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
   `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
-- **Siguiente paso**: `prompts/16-prototipo-ui-slint-egui.md` (primera parte del prototipo que
-  decide D1).
+- **Prototipo de interfaz (D1)**: Slint y egui hechos en la rama `proto/ui`, sin fusionar.
+  Faltan Win32, las medidas, las capturas con Mica y la elección del usuario.
+- **Siguiente paso**: `prompts/17-prototipo-ui-win32-eleccion.md` (segunda parte del prototipo
+  que decide D1).
 
 ## Historial
+
+### 2026-12-22 — Prompt 16: prototipos de la ventana en Slint y egui
+
+- **Hecho**, en `prototypes/ui/` de la rama `proto/ui` (subida, no se fusiona): la misma
+  pantalla en Slint 1.19.1 y egui 0.38.1, con datos fijos del caso amwall, en claro y oscuro.
+  Descripción, capturas, licencias y trabas en su `README.md`.
+- **Resultado**: los dos quedan casi iguales y con aspecto de Windows 11. Slint: 387 líneas,
+  264 crates y 12,1 MB. egui: 439 líneas, 125 crates y 6,0 MB.
+- **Licencias**: las dos sirven para publicar el `.exe`, con el código abierto o cerrado. La
+  gratuita de Slint exige citarlo (widget `AboutSlint` o insignia en la web de descarga).
+- **Pendiente** (pasa al prompt 17): las capturas son con fondo liso, porque el PC estaba
+  bloqueado y Mica solo se puede copiar de la pantalla. DWM acepta activarla en los dos, pero
+  no se ha visto el resultado.
+- **Dependencias**: 7 avisos de crates sin mantenimiento, ninguno de una vulnerabilidad; al
+  `.exe` de Windows llegan dos (`chrono` y `pin-utils`), por Slint.
+- **Tests**: no hay (código de usar y tirar). Los dos compilan en `release` y pasan clippy. El
+  código de ReWALL no cambia.
+- Prompt 16 borrado (también del historial).
+- **Siguiente**: `prompts/17-prototipo-ui-win32-eleccion.md`.
 
 ### 2026-12-22 — Prompt 15: plan de la fase 2
 
