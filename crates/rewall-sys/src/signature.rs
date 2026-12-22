@@ -15,8 +15,13 @@
 //!
 //! - **Desde el handle**: el archivo ya está abierto sin seguir enlaces (`files.rs`), y
 //!   `WinVerifyTrust` y `CryptCATAdminCalcHashFromFileHandle2` lo leen de ese handle (`hFile`,
-//!   `hMemberFile`), sin volver a abrir la ruta. La ruta se les pasa solo para nombrarlo; un test
-//!   lo comprueba dándoles una que no existe.
+//!   `hMemberFile`), sin volver a abrir la ruta. La ruta se les pasa solo para nombrarlo: los
+//!   tests les dan una que no existe y otra con un oplock puesto, que se rompería si la abrieran.
+//! - **Solo ejecutables (PE)**: Windows elige el SIP (el que sabe leer la firma de cada tipo de
+//!   archivo) por el contenido. El de PE lee la firma del handle, pero no todos: el de MSI la lee
+//!   abriendo el archivo por su nombre, y el nombre puede ser ya un enlace a `\\atacante\recurso`
+//!   (hallazgos F-0b89bb2e65 y X-ebf7ebaeff). Con un archivo que no es PE no se llama a Windows,
+//!   ni para la firma incrustada ni para la de catálogo: "no se sabe".
 //!
 //! Los archivos de más de [`MAX_SIGNED_FILE`] no se comprueban: hay que leerlos enteros para
 //! calcular su resumen.
@@ -46,8 +51,8 @@ use windows::Win32::Security::WinTrust::{
 use windows::Win32::Storage::FileSystem::{FILE_BEGIN, GetFileSizeEx, SetFilePointerEx};
 use windows::core::{HRESULT, PCWSTR};
 
-use crate::clean_text;
 use crate::files::OwnedHandle;
+use crate::{clean_text, pe};
 
 /// Tamaño máximo de un archivo cuya firma se comprueba (512 MiB).
 pub(crate) const MAX_SIGNED_FILE: i64 = 512 << 20;
@@ -379,6 +384,14 @@ pub(crate) fn signature(name: PCWSTR, file: &OwnedHandle) -> Signature {
             ),
         };
     }
+    // Solo un ejecutable: Windows elige el SIP por el contenido, y el de PE es el que lee la
+    // firma del handle. Otros la leen abriendo el archivo por su nombre (F-0b89bb2e65), y eso
+    // vale también para la rama de catálogo (X-ebf7ebaeff).
+    if !pe::is_image(file) {
+        return Signature::Unknown {
+            reason: "no es un ejecutable (PE): no se comprueba su firma".to_owned(),
+        };
+    }
     match embedded(name, file) {
         Outcome::Signed { signer, result } => signed(signer, SignatureSource::Embedded, result),
         Outcome::Error(reason) => Signature::Unknown { reason },
@@ -486,5 +499,139 @@ mod tests {
             } => assert!(signer.contains("Microsoft"), "{signer}"),
             other => panic!("curl.exe lleva firma de Microsoft dentro: {other:?}"),
         }
+    }
+
+    // --- La ruta real a WinVerifyTrust (hallazgos F-0b89bb2e65 y X-ebf7ebaeff) -------------
+    //
+    // Windows elige el SIP por el contenido del handle. El de PE lee la firma del handle, pero
+    // otros no: el de MSI la lee abriendo el archivo por su nombre (comprobado en Windows 11, ver
+    // SKILLS.md). Si el nombre es un enlace que otro cambió por `\\atacante\recurso`, ReWALL le
+    // entregaría su autenticación NTLM. Por eso solo se verifica la firma de un ejecutable (PE).
+
+    /// Una copia de un archivo en `%TEMP%`, con el nombre que se pida. Se borra al soltarla.
+    struct TempCopy {
+        dir: std::path::PathBuf,
+        path: std::path::PathBuf,
+    }
+
+    impl TempCopy {
+        fn new(tag: &str, from: &std::path::Path, name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("ReWALL-firma-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("se crea la carpeta temporal");
+            let path = dir.join(name);
+            std::fs::copy(from, &path)
+                .unwrap_or_else(|e| panic!("se copia {}: {e}", from.display()));
+            Self { dir, path }
+        }
+
+        fn open(&self) -> crate::files::OpenedPath {
+            LocalPath::new(&self.path, "test")
+                .expect("ruta local")
+                .open_no_follow(FILE_GENERIC_READ, Want::File)
+                .expect("se abre sin seguir enlaces")
+        }
+
+        /// Su ruta, terminada en cero.
+        fn name(&self) -> Vec<u16> {
+            crate::wide(&self.path.to_string_lossy()).expect("ruta sin ceros")
+        }
+    }
+
+    impl Drop for TempCopy {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn windows_dir() -> std::path::PathBuf {
+        std::path::PathBuf::from(
+            std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()),
+        )
+    }
+
+    /// Un catálogo de Windows: un archivo firmado (PKCS #7) que no es un ejecutable.
+    fn windows_catalog() -> std::path::PathBuf {
+        let folder = windows_dir().join(r"System32\CatRoot\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}");
+        std::fs::read_dir(&folder)
+            .expect("existe la carpeta de catálogos")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("cat"))
+            })
+            .expect("hay algún catálogo")
+    }
+
+    /// "No se sabe" porque no es un ejecutable.
+    fn assert_not_an_image(what: &str, signature: &Signature) {
+        match signature {
+            Signature::Unknown { reason } => {
+                assert!(reason.contains("ejecutable"), "{what}: {reason}");
+            }
+            other => panic!("{what} no es un ejecutable: no se verifica su firma: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn un_archivo_firmado_que_no_es_un_ejecutable_no_se_verifica() {
+        // Un catálogo con nombre de programa: firmado por Microsoft, pero no es un PE.
+        let copy = TempCopy::new("no-pe", &windows_catalog(), "Programa.exe");
+        let opened = copy.open();
+        let name = copy.name();
+        let signature = signature(PCWSTR(name.as_ptr()), opened.file());
+        assert_not_an_image("un catálogo", &signature);
+    }
+
+    #[test]
+    fn un_miembro_de_catalogo_que_no_es_un_ejecutable_no_se_busca_en_los_catalogos() {
+        // system.ini está en un catálogo de Windows, pero no es un PE. Con una ruta que no existe:
+        // el resultado no puede depender de ella.
+        let copy = TempCopy::new("no-pe-catalogo", &windows_dir().join("system.ini"), "x.exe");
+        let opened = copy.open();
+        let name = missing_name();
+        let signature = signature(PCWSTR(name.as_ptr()), opened.file());
+        assert_not_an_image("system.ini", &signature);
+    }
+
+    /// Verifica `program` (un PE de Windows) pasando como nombre un archivo con un oplock puesto:
+    /// si Windows lo abriera para leerlo, el oplock se rompería.
+    fn assert_name_not_opened(program: &'static str, source: SignatureSource) {
+        // Una carpeta por test: corren a la vez.
+        let tag = format!("oplock-{}", program.replace('\\', "-"));
+        let decoy = TempCopy::new(&tag, &windows_dir().join("system.ini"), "x.exe");
+        let oplock = crate::test_support::Oplock::read_write_handle(&decoy.path)
+            .expect("se concede el oplock");
+        let name = decoy.name();
+        // En otro hilo: si abriera el nombre, se quedaría esperando a que se confirme la ruptura.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let file = open_windows_file(program);
+            let _ = sender.send(signature(PCWSTR(name.as_ptr()), file.file()));
+        });
+        let result = receiver.recv_timeout(crate::test_support::QUERY_LIMIT);
+        let broken = oplock.broken();
+        drop(oplock);
+        let signature = result.expect("la verificación no termina: se quedó abriendo el nombre");
+        assert!(
+            !broken,
+            "{program}: WinVerifyTrust abrió el nombre que se le pasó"
+        );
+        match signature {
+            Signature::Valid { source: got, .. } => assert_eq!(got, source, "{program}"),
+            other => panic!("{program} tiene firma válida: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn la_firma_incrustada_no_abre_el_nombre() {
+        assert_name_not_opened(r"System32\curl.exe", SignatureSource::Embedded);
+    }
+
+    #[test]
+    fn la_firma_de_catalogo_no_abre_el_nombre() {
+        assert_name_not_opened(r"System32\cmd.exe", SignatureSource::Catalog);
     }
 }
