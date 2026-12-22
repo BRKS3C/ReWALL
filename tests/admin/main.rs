@@ -8,7 +8,7 @@
 //! ```
 //!
 //! Claude los lanza con `tests/admin/run-admin-tests.ps1` y la tarea `\Claude\AdminRunner`.
-//! Solo `eventos_de_red`, `cli`, `servicio` y `servicio_descartes` crean objetos en WFP, y siempre en una sesión
+//! Solo `eventos_de_red`, `cli`, `servicio`, `servicio_descartes` e `historial` crean objetos en WFP, y siempre en una sesión
 //! dinámica con el proveedor y la subcapa de los tests (`rewall_sys::wfp::test_support`): Windows los borra al
 //! cerrar la sesión o si el proceso muere. `servicio_descartes` apaga además la recogida de eventos, y la deja
 //! como estaba.
@@ -19,6 +19,7 @@ mod cli_json;
 mod enlace_a_la_red;
 mod eventos_de_red;
 mod firma;
+mod historial;
 mod named_pipe;
 mod servicio;
 mod servicio_descartes;

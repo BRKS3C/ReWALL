@@ -1,9 +1,10 @@
 //! Ida y vuelta de cada mensaje.
 
 use rewall_diag::{
-    EventCollection, ProviderStatus, StateSource, StatusReport, SubLayerStatus, WeightTie,
+    EventCollection, HistoryProblem, HistoryStatus, ProviderStatus, StateSource, StatusReport,
+    SubLayerStatus, WeightTie,
 };
-use rewall_model::WfpReason;
+use rewall_model::{FolderProblem, ProbeReason, WfpReason};
 
 use super::*;
 use crate::{
@@ -47,6 +48,15 @@ fn status() -> StatusReport {
                 code: 5,
                 message: "Acceso denegado.".into(),
             },
+        }),
+        history: Some(HistoryStatus {
+            problem: Some(HistoryProblem::Folder {
+                why: FolderProblem::Unavailable {
+                    reason: ProbeReason::ReparsePoint { tag: 7 },
+                },
+            }),
+            damaged: 1,
+            lost: u64::MAX,
         }),
         unchecked_owners: 1,
         uncached_answers: 2,

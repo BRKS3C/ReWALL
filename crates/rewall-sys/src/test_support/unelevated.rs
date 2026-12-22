@@ -31,7 +31,7 @@ use windows::Win32::System::Threading::{
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
 use crate::handle::raw;
-use crate::pipe::security::SecurityDescriptor;
+use crate::security::SecurityDescriptor;
 use crate::token::Token;
 
 /// Lo que se espera a que termine un proceso al soltarlo.

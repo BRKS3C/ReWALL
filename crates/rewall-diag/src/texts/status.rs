@@ -7,7 +7,8 @@ use super::{filters, weight};
 use crate::cache::{MAX_CACHED_BYTES, MAX_ENTRIES};
 use crate::diagnosis::{InstallState, OwnerCategory, OwnerStatus, ProductKind};
 use crate::status::{
-    EventCollection, MAX_CHECKED_OWNERS, ProviderStatus, StateSource, SubLayerStatus, WeightTie,
+    EventCollection, HistoryProblem, HistoryStatus, MAX_CHECKED_OWNERS, ProviderStatus,
+    StateSource, SubLayerStatus, WeightTie,
 };
 
 pub(crate) fn title(lang: Lang, source: &StateSource) -> String {
@@ -383,6 +384,66 @@ fn events_unknown(lang: Lang, reason: &WfpReason) -> String {
         "No se pudo comprobar: {reason}.",
         "Could not be checked: {reason}."
     )
+}
+
+// --- Historial ----------------------------------------------------------------------------------
+
+pub(crate) fn history_heading(lang: Lang) -> &'static str {
+    lang.pick("Historial de bloqueos", "Block history")
+}
+
+pub(crate) fn history_problem(lang: Lang, problem: &HistoryProblem) -> String {
+    match problem {
+        HistoryProblem::Folder { why } => {
+            let why = why.text(lang);
+            tr!(
+                lang,
+                "no se usa la carpeta de datos de ReWALL (%ProgramData%\\ReWALL): {why}",
+                "the ReWALL data folder (%ProgramData%\\ReWALL) is not used: {why}"
+            )
+        }
+        HistoryProblem::Disk { reason } => reason.text(lang),
+    }
+}
+
+pub(crate) fn history(lang: Lang, history: &HistoryStatus) -> Vec<String> {
+    let HistoryStatus {
+        problem,
+        damaged,
+        lost,
+    } = history;
+    let mut lines = vec![match problem {
+        None => lang
+            .pick(
+                "Se guarda en el disco: 30 días o 10 MB, lo que llegue antes.",
+                "Saved on disk: 30 days or 10 MB, whichever comes first.",
+            )
+            .to_owned(),
+        Some(problem) => {
+            let why = history_problem(lang, problem);
+            let why = why.trim_end_matches('.');
+            tr!(
+                lang,
+                "NO se guarda en el disco, así que se pierde al parar el servicio: {why}.",
+                "NOT saved on disk, so it is lost when the service stops: {why}."
+            )
+        }
+    }];
+    if *damaged > 0 {
+        lines.push(tr!(
+            lang,
+            "Partes que no se pudieron leer: {damaged}.",
+            "Parts that could not be read: {damaged}."
+        ));
+    }
+    if *lost > 0 {
+        lines.push(tr!(
+            lang,
+            "Bloqueos que no se han guardado porque no cabían: {lost}.",
+            "Blocks not saved because there was no room for them: {lost}."
+        ));
+    }
+    lines
 }
 
 // --- Notas --------------------------------------------------------------------------------------

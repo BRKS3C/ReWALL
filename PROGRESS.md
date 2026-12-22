@@ -51,24 +51,43 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Servicio** (prompts 24 y 25): `rewall-service` recibe los descartes y explica cada bloqueo una vez, pero todavía
-  no se lo cuenta a nadie. Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
+- **Servicio** (prompts 24 a 26): `rewall-service` recibe los descartes, explica cada bloqueo una vez y lo guarda en su
+  historial, que sobrevive a un reinicio. Todavía no hay forma de consultarlo desde fuera. Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
   reposo, 2,9 MB y 0,04 % de un núcleo (R35). LocalSystem con un solo privilegio (D7, comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
   instalado**. **Sin probar**: un arranque del PC con él puesto, que vuelva a
   conectar si BFE se cae de verdad (solo con un PC falso), y Windows 10 (prompt 33).
 - **Named pipe**: fusionados en `main` el protocolo (`rewall-ipc`, prompt 21) y el pipe (`rewall_sys::pipe`,
   prompts 22 y 23). Todavía no lo usa ningún programa. **Sin probar**: el rechazo de una conexión por la red
   (SMB está deshabilitado en este PC; va en el prompt 33).
-- **Para que lo mire el usuario** (prompts 18 a 21):
+- **Para que lo mire el usuario** (prompts 18 a 21, y 26):
+  - D27 en `PLANS.md`: una entrada del historial por programa y causa, sin la lista de todos los destinos;
   - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`, y la superficie nueva S6
     (I44–I49, el protocolo del pipe; I46 ya está aprobado) y `rewall-ipc` en G1;
   - el test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»»
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/26-servicio-historial.md`.
+- **Siguiente paso**: `prompts/27-servicio-politica-avisos.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 26: el historial de bloqueos del servicio
+
+- **`feat/servicio-historial`, fusionada en `main`**. `rewall_service::history` guarda en `%ProgramData%\ReWALL` una
+  entrada por usuario, programa y causa (D27), con sus veces, 30 días o 10 MB. Cómo funciona, en `PLANS.md`, "Servicio
+  (fase 2)"; cómo se usa y se prueba, en `SKILLS.md`, "El historial del servicio".
+- **La consulta** (`History::page`) recibe quién pregunta y da solo lo suyo y lo del sistema (D19). La une al pipe el
+  prompt 28.
+- **La carpeta** (`rewall_sys::PrivateFolder`) se crea con su ACL de una vez. Si un usuario la creó antes, o es un
+  enlace, no se usa: el historial queda en memoria. `StatusReport::history` lo dice, en español e inglés, pero
+  `rewall status` no lo enseñará hasta que se lo pregunte al servicio (prompt 29).
+- **Desinstalar borra el historial**.
+- **Arreglado de paso**: los descartes de dos usuarios con el mismo programa se contaban juntos.
+- **Dos fallos bajos de la revisión de seguridad, arreglados**: desinstalar podía borrar la carpeta de otro programa a la
+  que un usuario le hubiera cambiado el nombre, y escribir el historial no contaba en el tope de trabajo.
+- **Tests**: 681 normales y 69 de administrador en verde, sin restos. Informe:
+  `tests/reports/2026-12-22-feat-servicio-historial.md`.
+- **Siguiente**: prompt 27, cuándo avisar.
 
 ### 2026-12-22 — Prompt 25: el servicio recibe los descartes y los explica
 

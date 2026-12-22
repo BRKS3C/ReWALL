@@ -66,8 +66,8 @@ pub use query::{NULL_SID, Query, Truth};
 pub use render::{TextOptions, render_text, render_text_with};
 pub use simulate::simulate_layer;
 pub use status::{
-    EventCollection, ProviderStatus, StateSource, StatusReport, SubLayerStatus, WeightTie,
-    render_status_json, render_status_text, status_report,
+    EventCollection, HistoryProblem, HistoryStatus, ProviderStatus, StateSource, StatusReport,
+    SubLayerStatus, WeightTie, render_status_json, render_status_text, status_report,
 };
 pub use text::{display_text, json_for_terminal};
 

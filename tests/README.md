@@ -136,6 +136,10 @@ sus tests **cambian la recogida de eventos de WFP, que es de todo el PC**: cada 
 también si falla (`Collection`), y `run-admin-tests.ps1` la compara con la de antes y, si no es la misma, la
 restaura y sale con un fallo. `vigilante_en_otro_proceso` no es un test: es este ejecutable haciendo de servicio.
 
+Desde el prompt 26, `admin/historial.rs` prueba el historial en `%ProgramData%\ReWALL-test-<proceso>-<número>`: su
+ACL, que sobreviva a reiniciar el servicio, y lo que puede hacer antes un usuario **sin administrador** (crear la
+carpeta, poner un enlace o darle ese nombre a la carpeta de otro programa).
+
 `run-admin-tests.ps1` comprueba después que no quedan procesos, pipes, carpetas, archivos de `%TEMP%` ni
 tareas de esos tests, y enseña las líneas **`NO PROBADO: …`** del log: lo que un test no ha podido montar en
 ese PC. No es un fallo, pero tampoco está probado, y va al informe.

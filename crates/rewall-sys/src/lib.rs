@@ -8,7 +8,8 @@
 //! ([`LiveProbe::app_paths`]) y el aviso de Ctrl+C ([`console::CtrlC`]). Y [`read_local_file`]:
 //! la copia de `--state`, leída con las mismas reglas que lo demás (prompt 14c4). Y [`ui_lang`]:
 //! el idioma del usuario (18). Y [`pipe`]: el named pipe del servicio, con la comprobación de quién
-//! está al otro lado (22). Y [`service`]: ser el servicio de Windows, y crearlo y quitarlo (24). Reglas (`CLAUDE.md`, "Convenciones"):
+//! está al otro lado (22). Y [`service`]: ser el servicio de Windows, y crearlo y quitarlo (24). Y
+//! [`PrivateFolder`]: una carpeta de `%ProgramData%` en la que solo entran SYSTEM y los administradores (26). Reglas (`CLAUDE.md`, "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -28,7 +29,9 @@ mod live;
 mod paths;
 mod pe;
 pub mod pipe;
+mod private_folder;
 mod registry;
+mod security;
 pub mod service;
 mod services;
 mod sid;
@@ -42,6 +45,7 @@ pub mod wfp;
 pub use files::read_local_file;
 pub use lang::ui_lang;
 pub use live::LiveProbe;
+pub use private_folder::{FolderOwner, PrivateFolder, folder_owner, program_data};
 
 use rewall_model::{WindowsCode, WindowsError};
 use windows::Win32::Foundation::WIN32_ERROR;

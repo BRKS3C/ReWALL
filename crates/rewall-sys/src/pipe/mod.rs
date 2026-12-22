@@ -26,7 +26,7 @@ mod client;
 mod endpoint;
 mod error;
 mod peer;
-pub(crate) mod security;
+mod security;
 mod server;
 mod stream;
 #[cfg(any(test, feature = "test-support"))]

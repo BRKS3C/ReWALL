@@ -18,5 +18,9 @@ workspace = true
 
 [dependencies]
 rewall-diag.workspace = true
+rewall-ipc.workspace = true
 rewall-model.workspace = true
 rewall-sys.workspace = true
+serde.workspace = true
+# Los números de un filtro, tal cual al volver a leerlos.
+serde_json = { workspace = true, features = ["float_roundtrip"] }

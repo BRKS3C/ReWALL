@@ -12,7 +12,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use rewall_model::{Key, Lang, ProbeReason, SubLayer, SystemProbe, WfpReason, WfpSnapshot};
+use rewall_model::{
+    FolderProblem, Key, Lang, ProbeReason, SubLayer, SystemProbe, WfpReason, WfpSnapshot,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{CachedProbe, Unchecked};
@@ -58,6 +60,27 @@ pub enum EventCollection {
     NotChecked,
 }
 
+/// Cómo está el historial de bloqueos del servicio.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryStatus {
+    /// Por qué no se guarda en el disco: está solo en memoria, y se pierde al parar el servicio.
+    pub problem: Option<HistoryProblem>,
+    /// Las partes que no se pudieron leer al arrancar (una línea cortada por un apagón, por ejemplo).
+    pub damaged: u64,
+    /// Los bloqueos que no se han guardado porque no cabían.
+    pub lost: u64,
+}
+
+/// Por qué no se guarda el historial en el disco.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HistoryProblem {
+    /// Su carpeta no es de fiar, o no se puede usar: no se toca.
+    Folder { why: FolderProblem },
+    /// No se puede leer o escribir (el disco lleno, por ejemplo). Se sigue intentando.
+    Disk { reason: ProbeReason },
+}
+
 /// El informe de `rewall status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusReport {
@@ -72,6 +95,9 @@ pub struct StatusReport {
     pub top_windows_weight: Option<u16>,
     /// Si WFP registra los descartes; `None` si nadie lo ha comprobado.
     pub events: Option<EventCollection>,
+    /// El historial del servicio. `None` si no se le ha preguntado.
+    #[serde(default)]
+    pub history: Option<HistoryStatus>,
     /// Dueños que no se comprobaron por pasar de [`MAX_CHECKED_OWNERS`].
     #[serde(default)]
     pub unchecked_owners: usize,
@@ -293,6 +319,7 @@ pub fn status_report(
         ties,
         top_windows_weight,
         events: None,
+        history: None,
         unchecked_owners,
         uncached_answers: usize::try_from(cached.not_stored()).unwrap_or(usize::MAX),
     }
@@ -487,6 +514,14 @@ pub fn render_status_text(report: &StatusReport, lang: Lang) -> String {
         "    ",
         &texts::events(lang, report.events.as_ref()),
     );
+
+    // Historial del servicio (R17).
+    if let Some(history) = &report.history {
+        heading(&mut out, texts::history_heading(lang));
+        for line in texts::history(lang, history) {
+            paragraph(&mut out, "    ", &line);
+        }
+    }
 
     let mut notes: Vec<String> = Vec::new();
     if let StateSource::Copy { .. } = report.source {

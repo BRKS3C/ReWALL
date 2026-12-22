@@ -233,11 +233,11 @@ pub struct GoneFilters {
     pub direction: Direction,
 }
 
-/// Lo que tienen en común los descartes de un grupo: el mismo programa, el mismo filtro y el
-/// mismo destino (y la misma clase, para que algo que importa nunca se esconda en un grupo de
-/// ruido). El ruido no se agrupa por destino: un escaneo de puertos, que trae un puerto local
-/// distinto en cada descarte, es un solo grupo y no llena la tabla (revisión de seguridad del
-/// prompt 12).
+/// Lo que tienen en común los descartes de un grupo: el mismo programa, el mismo usuario, el mismo
+/// filtro y el mismo destino (y la misma clase, para que algo que importa nunca se esconda en un
+/// grupo de ruido). El ruido no se agrupa por usuario ni por destino: un escaneo de puertos, que trae
+/// un puerto local distinto en cada descarte, es un solo grupo y no llena la tabla (revisión de
+/// seguridad del prompt 12).
 ///
 /// Los filtros que ya no existen (caso G) cuentan como uno solo por capa y dirección: un
 /// cortafuegos con sesiones dinámicas los crea de nuevo cada vez, y de ellos no queda nada que
@@ -246,6 +246,9 @@ pub struct GoneFilters {
 pub struct DropKey {
     /// El `appId` en minúsculas (las rutas de Windows no distinguen mayúsculas).
     pub app_id: Option<String>,
+    /// De quién es el programa, en lo que importa; `None` en el ruido y si no se sabe. Lo de un
+    /// usuario no se cuenta con lo de otro: cada uno ve solo lo suyo (D19).
+    pub user_sid: Option<String>,
     /// El `filterId` del filtro que descartó, si el evento lo trae y no es un grupo de filtros
     /// que ya no existen (`gone`).
     pub filter_id: Option<u64>,
@@ -268,6 +271,7 @@ impl DropKey {
                 // minúscula Unicode juntaría el signo Kelvin con la `k`, que es otro programa
                 // (auditoría de la fase 1, X-e45e7450ad).
                 .map(str::to_ascii_lowercase),
+            user_sid: event.user_sid.clone().filter(|_| class.is_relevant()),
             filter_id: event.filter_id(),
             gone: None,
             destination: if class.is_relevant() {
@@ -355,8 +359,8 @@ pub enum Grouped {
     Dropped,
 }
 
-/// Los descartes agrupados por programa, filtro y destino (el ruido, sin destino; los filtros que
-/// ya no existen, juntos), en el orden en que apareció cada grupo. Tiene un tope de grupos y otro
+/// Los descartes agrupados por programa, usuario, filtro y destino (el ruido, sin usuario ni destino;
+/// los filtros que ya no existen, juntos), en el orden en que apareció cada grupo. Tiene un tope de grupos y otro
 /// de bytes: los eventos los escribe el sistema y otros programas o equipos pueden provocar muchos
 /// distintos, así que la memoria no crece sin límite. Con la tabla llena, un grupo nuevo echa al
 /// visto hace más tiempo, primero del ruido: lo último que pasó siempre se ve (revisión de
@@ -401,7 +405,10 @@ fn event_text_bytes(event: &NetEvent) -> usize {
 /// de lo que llega de fuera). La lista de filtros que ya no existen se cobra llena desde el
 /// principio: así no crece después de haber entrado.
 fn group_bytes(key: &DropKey, latest: &NetEvent) -> usize {
-    let key_text = key.app_id.as_ref().map_or(0, String::len);
+    let key_text = [&key.app_id, &key.user_sid]
+        .into_iter()
+        .map(|t| t.as_ref().map_or(0, String::len))
+        .fold(0, usize::saturating_add);
     let gone_filters = match key.gone {
         Some(_) => DropGroups::MAX_GONE_FILTERS * std::mem::size_of::<u64>(),
         None => 0,
@@ -477,8 +484,8 @@ impl DropGroups {
             group.first_seen = group.first_seen.min(event.time);
             if event.time >= group.last_seen {
                 group.last_seen = event.time;
-                // El evento nuevo es del mismo programa, filtro y destino: solo cambian sus
-                // SID y la hora. Si no cabe en los bytes, se queda el anterior, que explica lo
+                // El evento nuevo es del mismo programa, filtro y destino: solo cambian la hora y
+                // sus SID (en lo que importa, solo el del paquete). Si no cabe en los bytes, se queda el anterior, que explica lo
                 // mismo (el evento sigue contado en el grupo).
                 let old = event_text_bytes(&group.latest);
                 let new = event_text_bytes(&event);

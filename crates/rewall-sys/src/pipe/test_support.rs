@@ -3,28 +3,20 @@
 //! Nunca entra en ReWALL.
 
 use std::io;
-use std::mem::size_of_val;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, SDDL_REVISION_1,
-};
-use windows::Win32::Security::{
-    DACL_SECURITY_INFORMATION, GetKernelObjectSecurity, PSECURITY_DESCRIPTOR,
-};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING,
     PIPE_ACCESS_DUPLEX,
 };
 use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
-use windows::core::{Error, PWSTR};
+use windows::core::Error;
 
 use super::endpoint::Endpoint;
-use super::security::{CLIENT_ACCESS, SecurityDescriptor, owner};
+use super::security::CLIENT_ACCESS;
 use super::stream::io_error;
-use crate::handle::raw;
-use crate::sid::LocalString;
+use crate::security::{SecurityDescriptor, dacl, owner};
 
 /// Crea una instancia del pipe, que admite clientes de la red y sitio para más instancias. `sddl`, su
 /// ACL si es la primera; `None`, la que ponga Windows.
@@ -83,28 +75,6 @@ fn owned(handle: windows::core::Result<HANDLE>) -> io::Result<OwnedHandle> {
 /// El dueño (su SID) y la ACL (en SDDL) de un pipe abierto, según Windows.
 pub fn owner_and_dacl(pipe: &OwnedHandle) -> io::Result<(String, String)> {
     let owner = owner(pipe).map_err(|error| io_error(&error))?;
-    let mut buffer = [0u64; 128];
-    let descriptor = PSECURITY_DESCRIPTOR(buffer.as_mut_ptr().cast());
-    let mut needed = 0;
-    let mut text = LocalString(PWSTR::null());
-    // SAFETY: el pipe está abierto con `READ_CONTROL`; `buffer` es nuestro, alineado a 8 y se pasa su
-    // tamaño; `text` es una salida válida que se libera sola, y si no hay error termina en cero.
-    let dacl = unsafe {
-        GetKernelObjectSecurity(
-            raw(pipe),
-            DACL_SECURITY_INFORMATION.0,
-            Some(descriptor),
-            u32::try_from(size_of_val(&buffer)).unwrap_or(0),
-            &mut needed,
-        )?;
-        ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            descriptor,
-            SDDL_REVISION_1,
-            DACL_SECURITY_INFORMATION,
-            &mut text.0,
-            None,
-        )?;
-        text.0.to_string()
-    };
-    Ok((owner, dacl.map_err(io::Error::other)?))
+    let dacl = dacl(pipe).map_err(|error| io_error(&error))?;
+    Ok((owner, dacl))
 }

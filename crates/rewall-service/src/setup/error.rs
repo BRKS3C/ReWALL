@@ -53,6 +53,8 @@ pub enum SetupError {
     },
     /// No se pudo borrar la carpeta, o no entera.
     Remove(io::Error),
+    /// No se pudo borrar el historial, o no entero.
+    History(ProbeReason),
     /// No se pudo apagar la recogida de eventos de WFP, que encendió ReWALL.
     Collection(WfpReason),
 }
@@ -125,6 +127,14 @@ impl SetupError {
                 "could not delete the whole ReWALL folder: {error}. Close the programs that run from \
                  it and repeat the command"
             ),
+            Self::History(reason) => {
+                let reason = reason.text(lang);
+                tr!(
+                    lang,
+                    "no se pudo borrar el historial de bloqueos: {reason}",
+                    "could not delete the block history: {reason}"
+                )
+            }
             Self::Collection(reason) => {
                 let reason = reason.text(lang);
                 tr!(

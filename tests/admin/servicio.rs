@@ -61,6 +61,8 @@ pub(crate) struct Trial {
     pub(crate) name: String,
     setup: Setup,
     folder: PathBuf,
+    /// Donde guarda su historial.
+    pub(crate) data: PathBuf,
     /// De donde se copian los programas.
     pub(crate) from: TempDir,
     /// El servicio la enciende. Se suelta al final, ya sin él.
@@ -103,7 +105,7 @@ impl Drop for Collection {
 }
 
 impl Trial {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("ReWALL-test-{}-{number}", std::process::id());
@@ -113,10 +115,12 @@ impl Trial {
         }
         let folder = program_files().join(&name);
         let setup = Setup::new(&name, &folder, from.path());
+        let data = PathBuf::from(std::env::var_os("ProgramData").expect("ProgramData")).join(&name);
         Self {
             name,
             setup,
             folder,
+            data,
             from,
             _collection: Collection::keep(),
         }
@@ -128,7 +132,7 @@ impl Trial {
         trial
     }
 
-    fn install(&self) -> Result<(), Failure> {
+    pub(crate) fn install(&self) -> Result<(), Failure> {
         setup::install(&self.setup, Lang::Es)
     }
 
@@ -192,11 +196,13 @@ impl Trial {
         format!(r"HKLM\SYSTEM\CurrentControlSet\Services\{}", self.name)
     }
 
-    /// Ni servicio, ni clave del registro, ni carpeta, ni proceso.
+    /// Ni servicio, ni clave del registro, ni carpetas, ni proceso.
     pub(crate) fn assert_nothing_left(&self) {
         assert_eq!(sc(&["query", &self.name]), NO_SUCH_SERVICE, "queda él");
         assert_ne!(status("reg", &["query", &self.key()]), 0, "queda su clave");
         assert!(!self.folder.exists(), "queda su carpeta");
+        let data = std::fs::symlink_metadata(&self.data);
+        assert!(data.is_err(), "queda su historial");
         let mine = |line: &str| line.contains(self.name.as_str());
         assert!(!process_paths().lines().any(mine), "queda su proceso");
     }
@@ -210,11 +216,15 @@ impl Drop for Trial {
             sc(&["delete", &self.name]);
             thread::sleep(Duration::from_millis(200));
         }
-        while std::fs::remove_dir_all(&self.folder).is_err()
-            && self.folder.exists()
-            && Instant::now() < deadline
-        {
-            thread::sleep(Duration::from_millis(100));
+        for folder in [&self.folder, &self.data] {
+            // Sin seguir enlaces: si es uno, se borra el enlace.
+            while std::fs::remove_dir_all(folder).is_err()
+                && std::fs::remove_dir(folder).is_err()
+                && std::fs::symlink_metadata(folder).is_ok()
+                && Instant::now() < deadline
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
         }
     }
 }

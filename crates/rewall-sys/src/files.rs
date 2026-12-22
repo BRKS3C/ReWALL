@@ -49,14 +49,16 @@ use std::path::{Path, PathBuf};
 use rewall_model::{ProbeError, ProbeReason, ProbeSubject};
 use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{
-    FILE_COMPLETE_IF_OPLOCKED, FILE_OPEN, FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT,
-    FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    FILE_COMPLETE_IF_OPLOCKED, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_NO_RECALL,
+    FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NTCREATEFILE_CREATE_DISPOSITION,
+    NTCREATEFILE_CREATE_OPTIONS, NtCreateFile,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
-    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_FILE_IS_A_DIRECTORY,
-    STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND,
-    STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
+    ERROR_NOT_SUPPORTED, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
+    STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_COLLISION,
+    STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OPLOCK_BREAK_IN_PROGRESS,
+    STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
@@ -72,6 +74,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
 
+use crate::security::SecurityDescriptor;
 use crate::{MAX_NT_PATH, short, win32_error};
 
 // Tipos de unidad de `GetDriveTypeW` (`WinBase.h`). Están en `Win32_System_WindowsProgramming`
@@ -140,6 +143,8 @@ pub(crate) enum OpenError {
     IsDirectory,
     /// Un elemento no es un nombre que se pueda abrir tal cual: `.`, `..` o con `:`.
     BadName,
+    /// Ya hay algo con el nombre de lo que se quería crear.
+    Exists,
     /// Otro error de Windows (acceso denegado, unidad sin disco…).
     Win32(WIN32_ERROR),
 }
@@ -162,6 +167,7 @@ impl OpenError {
             Self::CaseSensitive => ProbeReason::CaseSensitive,
             Self::IsDirectory => ProbeReason::FolderNotProgram,
             Self::BadName => ProbeReason::BadPathElement,
+            Self::Exists => ProbeReason::Windows(win32_error(ERROR_ALREADY_EXISTS)),
             Self::Win32(code) => ProbeReason::Windows(win32_error(code)),
         }
     }
@@ -387,11 +393,50 @@ pub(crate) fn open_in(
 /// Sin `FILE_DIRECTORY_FILE` ni `FILE_NON_DIRECTORY_FILE`: Windows no acepta
 /// `FILE_OPEN_NO_RECALL` con el primero (`STATUS_INVALID_PARAMETER`), así que el tipo se mira
 /// después, en sus atributos.
-fn open_child(
+pub(crate) fn open_child(
     parent: &OwnedHandle,
     name: &[u16],
     access: FILE_ACCESS_RIGHTS,
     share: FILE_SHARE_MODE,
+) -> Result<OwnedHandle, OpenError> {
+    let options = FILE_OPEN_NO_RECALL | FILE_COMPLETE_IF_OPLOCKED;
+    child(parent, name, access, share, FILE_OPEN, options, None)
+}
+
+/// Crea la carpeta `name` dentro de `parent` con esa seguridad, todo a la vez: no hay un momento en el que
+/// tenga los permisos que heredaría. `None` si ya hay algo con ese nombre, también un enlace.
+pub(crate) fn create_folder(
+    parent: &OwnedHandle,
+    name: &[u16],
+    access: FILE_ACCESS_RIGHTS,
+    share: FILE_SHARE_MODE,
+    security: &SecurityDescriptor,
+) -> Result<Option<OwnedHandle>, OpenError> {
+    let options = FILE_DIRECTORY_FILE;
+    match child(
+        parent,
+        name,
+        access,
+        share,
+        FILE_CREATE,
+        options,
+        Some(security),
+    ) {
+        Ok(folder) => Ok(Some(folder)),
+        Err(OpenError::Exists) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// `NtCreateFile` sobre el elemento `name` de `parent`, sin seguir un enlace aunque lo sea.
+fn child(
+    parent: &OwnedHandle,
+    name: &[u16],
+    access: FILE_ACCESS_RIGHTS,
+    share: FILE_SHARE_MODE,
+    disposition: NTCREATEFILE_CREATE_DISPOSITION,
+    options: NTCREATEFILE_CREATE_OPTIONS,
+    security: Option<&SecurityDescriptor>,
 ) -> Result<OwnedHandle, OpenError> {
     // Un elemento de una ruta de menos de MAX_PATH caracteres siempre cabe en un UNICODE_STRING.
     let bytes = u16::try_from(name.len() * 2).map_err(|_| OpenError::BadName)?;
@@ -406,14 +451,15 @@ fn open_child(
         RootDirectory: parent.raw(),
         ObjectName: &object_name,
         Attributes: OBJ_CASE_INSENSITIVE,
+        SecurityDescriptor: security.map_or(std::ptr::null(), SecurityDescriptor::as_ptr),
         ..OBJECT_ATTRIBUTES::default()
     };
     let mut handle = HANDLE::default();
     let mut io_status = IO_STATUS_BLOCK::default();
     // SAFETY: `handle` e `io_status` son nuestros; `attributes` apunta a `object_name`, que apunta
-    // a `name` con su longitud en bytes, y todo vive durante la llamada; `parent` es una carpeta
-    // abierta. Sin tamaño inicial ni atributos extendidos. Si falla, Windows no deja ningún
-    // handle; si no, pasa enseguida a `OwnedHandle`, que lo cierra.
+    // a `name` con su longitud en bytes, y a `security`, si lo hay, y todo vive durante la llamada;
+    // `parent` es una carpeta abierta. Sin tamaño inicial ni atributos extendidos. Si falla, Windows
+    // no deja ningún handle; si no, pasa enseguida a `OwnedHandle`, que lo cierra.
     let status = unsafe {
         NtCreateFile(
             &mut handle,
@@ -423,11 +469,8 @@ fn open_child(
             None,
             FILE_FLAGS_AND_ATTRIBUTES(0),
             share,
-            FILE_OPEN,
-            FILE_OPEN_REPARSE_POINT
-                | FILE_OPEN_NO_RECALL
-                | FILE_COMPLETE_IF_OPLOCKED
-                | FILE_SYNCHRONOUS_IO_NONALERT,
+            disposition,
+            options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             None,
             0,
         )
@@ -452,6 +495,7 @@ fn open_status(status: NTSTATUS) -> OpenError {
         }
         STATUS_FILE_IS_A_DIRECTORY => OpenError::IsDirectory,
         STATUS_SHARING_VIOLATION => OpenError::InUse,
+        STATUS_OBJECT_NAME_COLLISION => OpenError::Exists,
         // SAFETY: sin punteros; convierte un número en otro.
         other => OpenError::Win32(WIN32_ERROR(unsafe { RtlNtStatusToDosError(other) })),
     }
@@ -459,7 +503,7 @@ fn open_status(status: NTSTATUS) -> OpenError {
 
 /// Los atributos de un elemento recién abierto, si se puede seguir con él: ni punto de
 /// reanálisis ni fuera del disco ([`reparse_policy`]).
-fn check_attributes(handle: &OwnedHandle) -> Result<u32, OpenError> {
+pub(crate) fn check_attributes(handle: &OwnedHandle) -> Result<u32, OpenError> {
     let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
     // SAFETY: el handle es válido mientras viva `handle`; `info` es nuestra y se pasa su tamaño.
     unsafe {
@@ -478,7 +522,7 @@ fn check_attributes(handle: &OwnedHandle) -> Result<u32, OpenError> {
 /// Falla si la carpeta distingue mayúsculas ([`case_policy`]). Un sistema de archivos que no tiene
 /// carpetas así (FAT, exFAT, CDFS…) no sabe responder: entonces no la distingue, y cualquier otro
 /// error es "no se sabe".
-fn check_case_insensitive(folder: &OwnedHandle) -> Result<(), OpenError> {
+pub(crate) fn check_case_insensitive(folder: &OwnedHandle) -> Result<(), OpenError> {
     let mut info = FILE_CASE_SENSITIVE_INFO::default();
     // SAFETY: el handle es válido mientras viva `folder`; `info` es nuestra y se pasa su tamaño.
     let result = unsafe {
@@ -543,9 +587,7 @@ impl OpenedPath {
     /// Se queda solo con el último elemento, sin las carpetas del camino, en un handle que se puede usar
     /// desde cualquier hilo.
     pub(crate) fn into_file(self) -> std::os::windows::io::OwnedHandle {
-        let file = std::mem::ManuallyDrop::new(self.file);
-        // SAFETY: el handle es válido y `file` ya no lo cierra: su único dueño es el que se devuelve.
-        unsafe { FromRawHandle::from_raw_handle(file.raw().0) }
+        self.file.into()
     }
 
     /// La carpeta del último elemento; `None` si el último elemento es la raíz.
@@ -560,6 +602,14 @@ pub(crate) struct OwnedHandle(HANDLE);
 impl OwnedHandle {
     pub(crate) fn raw(&self) -> HANDLE {
         self.0
+    }
+}
+
+impl From<OwnedHandle> for std::os::windows::io::OwnedHandle {
+    fn from(handle: OwnedHandle) -> Self {
+        let handle = std::mem::ManuallyDrop::new(handle);
+        // SAFETY: el handle es válido y `handle` ya no lo cierra: su único dueño es el que se devuelve.
+        unsafe { FromRawHandle::from_raw_handle(handle.raw().0) }
     }
 }
 

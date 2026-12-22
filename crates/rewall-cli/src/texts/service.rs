@@ -48,8 +48,8 @@ pub(crate) fn uninstalled(lang: Lang, folder: Option<&Path>) -> String {
     let folder = folder.display();
     tr!(
         lang,
-        "ReWALL ya no está instalado: se han borrado su servicio y {folder}.\n",
-        "ReWALL is no longer installed: its service and {folder} have been deleted.\n"
+        "ReWALL ya no está instalado: se han borrado su servicio, su historial y {folder}.\n",
+        "ReWALL is no longer installed: its service, its history and {folder} have been deleted.\n"
     )
 }
 

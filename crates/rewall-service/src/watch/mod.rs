@@ -18,12 +18,14 @@ mod live;
 mod state;
 mod waiting;
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{
     Diagnosis, DropGroup, DropGroups, Grouped, RenewedProbe, classify_event, explain_event,
 };
-use rewall_model::{Filter, NetEvent, SystemProbe, WfpReason, WfpSnapshot};
+use rewall_ipc::BlockId;
+use rewall_model::{Filter, NetEvent, SystemProbe, UtcTime, WfpReason, WfpSnapshot};
 use rewall_sys::service::ServiceError;
 use rewall_sys::wfp::{EventSource, Next};
 
@@ -74,8 +76,13 @@ pub trait Wfp {
 
 /// A quién se lo cuenta el servicio.
 pub trait Listener {
-    /// Un bloqueo nuevo, ya explicado.
-    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis);
+    /// Un bloqueo nuevo, ya explicado. Devuelve el número con el que lo guarda, si lo guarda.
+    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) -> Option<BlockId>;
+    /// Un descarte más, a esa hora, de un bloqueo que ya guardó. `false` si ya no lo tiene: si se repite, se
+    /// vuelve a explicar.
+    fn repeated(&mut self, id: BlockId, time: UtcTime) -> bool;
+    /// Cada poco tiempo, haya bloqueos o no.
+    fn tick(&mut self) {}
     /// Cómo está el servicio. Solo cuando cambia.
     fn health(&mut self, health: &Health);
 }
@@ -123,6 +130,7 @@ pub fn watch(system: &dyn System, listener: &mut dyn Listener) {
         let end = watcher.session();
         watcher.health.problem = end.err();
         watcher.tell();
+        watcher.tick();
         if watcher.health.problem.is_none() {
             return;
         }
@@ -153,6 +161,8 @@ struct Session<'w> {
     state: State,
     groups: DropGroups,
     waiting: Waiting,
+    /// Con qué número se guardó cada grupo ya explicado.
+    saved: HashMap<u64, BlockId>,
 }
 
 impl Watcher<'_> {
@@ -171,6 +181,7 @@ impl Watcher<'_> {
             state: state?,
             groups: DropGroups::with_limits(MAX_GROUPS, MAX_GROUP_BYTES),
             waiting: Waiting::default(),
+            saved: HashMap::new(),
         };
         self.health.problem = None;
         let lost_before = self.health.lost;
@@ -223,6 +234,7 @@ impl Watcher<'_> {
             self.explain_next(session)?;
             self.health.lost = lost_before.saturating_add(session.events.lost());
             self.tell();
+            self.tick();
         }
         Ok(())
     }
@@ -242,8 +254,18 @@ impl Watcher<'_> {
                 .is_gone(session.wfp, filter_id)
                 .inspect_err(|_| self.unexplained(1))?;
         }
+        let time = event.time;
         match session.groups.add_classified(event, class, gone) {
-            Grouped::Repeated(_) => {}
+            Grouped::Repeated(i) => {
+                // Si aún no se ha explicado, irá con las veces que lleve entonces.
+                if let Some(number) = session.groups.number(i)
+                    && let Some(id) = session.saved.get(&number)
+                    && !self.listener.repeated(*id, time)
+                {
+                    session.saved.remove(&number);
+                    session.groups.forget(number);
+                }
+            }
             Grouped::Dropped => self.unexplained(1),
             Grouped::New(i) => {
                 let group = session.groups.groups().get(i);
@@ -283,13 +305,20 @@ impl Watcher<'_> {
         Ok(())
     }
 
-    fn explain(&mut self, session: &Session, number: u64, group: &DropGroup) {
+    fn explain(&mut self, session: &mut Session, number: u64, group: &DropGroup) {
         let start = self.system.now();
         // Con lo que haya sumado mientras esperaba.
         let group = session.groups.by_number(number).unwrap_or(group);
         let probe = self.probe.at(start);
         let diagnosis = explain_event(session.state.snapshot(), &group.latest, probe);
-        self.listener.explained(group, diagnosis);
+        if let Some(id) = self.listener.explained(group, diagnosis) {
+            if session.saved.len() >= 2 * MAX_GROUPS {
+                // Los de los grupos que han salido de la tabla.
+                let groups = &session.groups;
+                session.saved.retain(|n, _| groups.by_number(*n).is_some());
+            }
+            session.saved.insert(number, id);
+        }
         self.effort.worked(start, self.system.now());
     }
 
@@ -310,6 +339,13 @@ impl Watcher<'_> {
     fn unexplained(&mut self, blocks: usize) {
         let blocks = u64::try_from(blocks).unwrap_or(u64::MAX);
         self.health.unexplained = self.health.unexplained.saturating_add(blocks);
+    }
+
+    /// Lo que tarde también es trabajo: escribir muchos bloqueos lo puede provocar cualquiera.
+    fn tick(&mut self) {
+        let start = self.system.now();
+        self.listener.tick();
+        self.effort.worked(start, self.system.now());
     }
 
     fn tell(&mut self) {
