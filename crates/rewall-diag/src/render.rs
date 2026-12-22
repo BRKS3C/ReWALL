@@ -563,7 +563,7 @@ fn reason_text(reason: &ExceptionReason) -> String {
                     }
                     "ALE_USER_ID" => add("el usuario o el servicio que lo ejecute".to_owned()),
                     "ALE_APP_ID" => {
-                        add("cómo compare Windows las letras no ASCII de su ruta".to_owned());
+                        add("cómo escriba Windows las letras no ASCII de su ruta".to_owned());
                     }
                     f => others.push(f),
                 }

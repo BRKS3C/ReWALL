@@ -1448,21 +1448,50 @@ fn regresion_un_programa_no_hereda_la_regla_de_otro_por_el_signo_kelvin() {
 }
 
 #[test]
-fn una_ruta_que_solo_cambia_en_letras_no_ascii_no_se_da_por_buena_ni_por_mala() {
+fn un_filtro_con_letras_que_el_kernel_pliega_no_bloquea_al_programa() {
     // El filtro, como lo crea FwpmGetAppIdFromFileName0 (con la `Ñ`); el programa, como lo
-    // escribe el kernel (con la `ñ`). Si WFP los casa está sin comprobar: no se afirma que el
-    // filtro lo bloquee, y el texto dice de qué depende (no que ReWALL no lo evalúe).
+    // escribe el kernel (con la `ñ`). WFP compara byte a byte (D14): ese filtro no lo bloquea, y
+    // no queda nada que dependa de cómo escriba Windows la ruta.
     let snap = app_block_snapshot(r"\device\harddiskvolume2\carpeta Ñandú\x.exe");
     let d = explain_program(
         &snap,
         &Query::outbound_tcp(r"\device\harddiskvolume2\carpeta ñandú\x.exe"),
         &FakeProbe::default(),
     );
+    assert_eq!(d.verdict, Verdict::Permitted);
+    assert_eq!(d.filter_id, None);
+    let text = flat_text(&d);
+    assert!(!text.contains("aún no evalúa"), "{text}");
+    assert!(!text.contains("según cómo"), "{text}");
+    check_text_width(&d);
+
+    // Con la `ñ` del kernel sí lo bloquea, también si la consulta llega con la `Ñ`.
+    let snap = app_block_snapshot(r"\device\harddiskvolume2\carpeta ñandú\x.exe");
+    for path in [
+        r"\device\harddiskvolume2\carpeta ñandú\x.exe",
+        r"\device\harddiskvolume2\carpeta Ñandú\x.exe",
+    ] {
+        let d = explain_program(&snap, &Query::outbound_tcp(path), &FakeProbe::default());
+        assert_eq!(d.verdict, Verdict::Blocked, "{path}");
+        assert_eq!(d.filter_id, Some(600), "{path}");
+    }
+}
+
+#[test]
+fn una_letra_que_no_se_sabe_como_escribe_el_kernel_no_se_da_por_buena_ni_por_mala() {
+    // El Ohm (U+2126) no está entre los alfabetos comprobados: no se afirma que el filtro bloquee
+    // al programa, y el texto dice de qué depende (no que ReWALL no lo evalúe).
+    let path = "\\device\\harddiskvolume2\\\u{2126}\\x.exe";
+    let d = explain_program(
+        &app_block_snapshot(path),
+        &Query::outbound_tcp(path),
+        &FakeProbe::default(),
+    );
     assert_ne!(d.filter_id, Some(600));
     let text = flat_text(&d);
     assert!(!text.contains("aún no evalúa"), "{text}");
     assert!(
-        text.contains("según cómo compare Windows las letras no ASCII de su ruta"),
+        text.contains("según cómo escriba Windows las letras no ASCII de su ruta"),
         "{text}"
     );
     check_text_width(&d);

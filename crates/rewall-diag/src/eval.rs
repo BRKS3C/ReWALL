@@ -297,13 +297,15 @@ fn value_text(value: &ConditionValue) -> Option<String> {
     }
 }
 
-/// Rutas NT y SID se comparan sin distinguir las mayúsculas ASCII: WFP guarda las rutas así,
-/// pero la consulta puede llegar escrita de otra forma. Las letras que no son ASCII, como dice
-/// [`app_id_matches`]: el kernel escribe algunas en minúsculas y los filtros no, y si WFP las casa
-/// está sin comprobar (auditoría de la fase 1, X-e45e7450ad).
+/// Las rutas NT de un *blob* (`ALE_APP_ID`) casan byte a byte con la que escribe el kernel, como
+/// dice [`app_id_matches`] (D14). Los demás textos y los SID, sin distinguir las mayúsculas ASCII.
 fn compare_text(q: &str, match_type: &MatchType, value: &ConditionValue) -> Truth {
     let Some(v) = value_text(value) else {
         return Truth::Depends;
+    };
+    let v = match value {
+        ConditionValue::Blob(_) => v,
+        _ => v.to_ascii_lowercase(),
     };
     match match_type {
         MatchType::Equal | MatchType::EqualCaseInsensitive => app_id_matches(q, &v, false),
@@ -601,8 +603,9 @@ mod tests {
         // Auditoría de la fase 1, X-e45e7450ad, con lo comprobado en Windows 11 (test de
         // administrador `el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla`):
         // `FwpmGetAppIdFromFileName0` deja la `Ñ` y el kernel la escribe `ñ`; el signo Kelvin
-        // (U+212A) se queda en los dos, aunque su minúscula Unicode sea `k`. Si WFP compara el
-        // filtro con el appId byte a byte está sin comprobar: lo que dependa de eso, depende.
+        // (U+212A) se queda en los dos, aunque su minúscula Unicode sea `k`. WFP compara el
+        // filtro con el appId byte a byte (D14, test de administrador
+        // `wfp_compara_el_app_id_del_filtro_byte_a_byte`).
         let app = |q: &str, m, path: &str| {
             let q = Query {
                 app_id: Some(q.into()),
@@ -617,14 +620,14 @@ mod tests {
         assert_eq!(app(kernel, M::Equal, kernel), Y);
         assert_eq!(app(kernel, M::NotEqual, kernel), N);
         // La `Ñ` del filtro frente a la `ñ` del kernel, o una consulta con la `Ñ` (la de
-        // `dos_to_nt_path`, que el kernel escribiría `ñ`): depende.
-        assert_eq!(app(kernel, M::Equal, fwpm), D);
-        assert_eq!(app(fwpm, M::Equal, fwpm), D);
-        assert_eq!(app(fwpm, M::Equal, kernel), D);
-        assert_eq!(app(kernel, M::NotEqual, fwpm), D);
+        // `dos_to_nt_path`, que el kernel escribe `ñ`): solo casa el filtro con la `ñ`.
+        assert_eq!(app(kernel, M::Equal, fwpm), N);
+        assert_eq!(app(fwpm, M::Equal, fwpm), N);
+        assert_eq!(app(fwpm, M::Equal, kernel), Y);
+        assert_eq!(app(kernel, M::NotEqual, fwpm), Y);
         assert_eq!(
             app(kernel, M::Prefix, r"\device\harddiskvolume2\carpeta Ñandú\"),
-            D
+            N
         );
         assert_eq!(
             app(kernel, M::Prefix, r"\device\harddiskvolume2\carpeta ñandú\"),
@@ -648,6 +651,34 @@ mod tests {
             N
         );
         assert_eq!(app(kelvin, M::Equal, kelvin), Y);
+    }
+
+    #[test]
+    fn app_id_byte_a_byte_y_letras_sin_comprobar() {
+        let app = |q: &str, m, path: &str| {
+            let q = Query {
+                app_id: Some(q.into()),
+                ..query()
+            };
+            eval(wk::FWPM_CONDITION_ALE_APP_ID, m, V::Blob(utf16z(path)), &q)
+        };
+        // Un filtro con mayúsculas ASCII no casa: el kernel siempre escribe minúsculas.
+        assert_eq!(app(CURL, M::Equal, &CURL.to_ascii_uppercase()), N);
+        assert_eq!(app(CURL, M::NotEqual, &CURL.to_ascii_uppercase()), Y);
+        // Cirílico, griego y latín extendido: se sabe cómo los escribe el kernel.
+        let q = r"\device\harddiskvolume2\Иван Ωμέγα Łódź\x.exe";
+        let kernel = r"\device\harddiskvolume2\иван ωμέγα łódź\x.exe";
+        assert_eq!(app(q, M::Equal, kernel), Y);
+        assert_eq!(app(q, M::Equal, q), N);
+        // El Ohm (U+2126) no está en los alfabetos comprobados: con cualquiera de sus dos formas,
+        // depende; con otra letra, no.
+        let ohm = "\\device\\\u{2126}\\x.exe";
+        assert_eq!(app(ohm, M::Equal, ohm), D);
+        assert_eq!(app(ohm, M::Equal, "\\device\\\u{3c9}\\x.exe"), D);
+        assert_eq!(app(ohm, M::Equal, r"\device\o\x.exe"), N);
+        // Un filtro más largo que la ruta, o un prefijo que se corta, no casan.
+        assert_eq!(app(r"\device\a", M::Prefix, r"\device\ab"), N);
+        assert_eq!(app(r"\device\ab", M::Equal, r"\device\a"), N);
     }
 
     #[test]

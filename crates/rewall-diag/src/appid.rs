@@ -8,16 +8,16 @@
 //! - El kernel, en el `appId` de sus eventos, pasa a minúsculas también otras letras, con su
 //!   propia tabla: `Ñ` → `ñ`, pero el signo Kelvin (U+212A) se queda, aunque su minúscula
 //!   Unicode sea `k`.
-//! - Sin comprobar: si WFP compara el *blob* del filtro con el `appId` byte a byte o sin
-//!   distinguir mayúsculas.
+//! - WFP compara el *blob* del filtro con ese `appId` **byte a byte** (D14, test de
+//!   administrador `wfp_compara_el_app_id_del_filtro_byte_a_byte`): el filtro de
+//!   `FwpmGetAppIdFromFileName0` para un programa en una carpeta con `Ñ` no casa nunca, y el que
+//!   lleva la `ñ`, sí. Tampoco casa un filtro con mayúsculas ASCII.
+//! - El kernel pliega todo el latín (Latin-1 y Extended-A), el griego y el cirílico (test de
+//!   administrador `el_kernel_pliega_todo_el_latin_el_griego_y_el_cirilico`).
 //!
-//! Por eso [`app_id_matches`] solo responde "sí" o "no" cuando eso da igual:
-//! - Las mayúsculas ASCII no cuentan: las dos formas las pasan a minúsculas.
-//! - Si casan, pero con letras que el kernel podría escribir de otra forma ([`windows_fold`]),
-//!   depende.
-//! - Si solo casan con esas letras plegadas, también depende.
-//! - Si no casan ni así, no: lo que Windows no pliega (el signo Kelvin) cuenta tal cual, y un
-//!   programa en `\u{212A}eepass` no es el de `keepass`.
+//! Por eso [`app_id_matches`] calcula cómo escribe el kernel la ruta de la consulta (que puede
+//! venir de `dos_to_nt_path`) y la compara tal cual con la del filtro. Solo "depende" si queda
+//! una letra que Windows podría plegar y que no está en esos alfabetos (el signo Ohm, la `Ա`).
 
 use crate::query::Truth;
 
@@ -46,22 +46,37 @@ pub fn app_id_key(path: &str) -> String {
     path.chars().map(windows_fold).collect()
 }
 
-/// Si la ruta de la consulta casa con la de un filtro (entera o, con `prefix`, como prefijo).
+/// Si está comprobado que el kernel pliega la letra: latín (Latin-1 y Extended-A), griego y
+/// cirílico.
+fn kernel_fold_is_known(c: char) -> bool {
+    matches!(c, '\u{c0}'..='\u{17f}' | '\u{391}'..='\u{3a9}' | '\u{400}'..='\u{42f}')
+}
+
+/// Si la ruta de la consulta, como la escribe el kernel, casa byte a byte con la de un filtro
+/// (entera o, con `prefix`, como prefijo).
 pub(crate) fn app_id_matches(query: &str, filter: &str, prefix: bool) -> Truth {
-    let same = |q: &str, f: &str| if prefix { q.starts_with(f) } else { q == f };
-    let (q, f) = (query.to_ascii_lowercase(), filter.to_ascii_lowercase());
-    if same(&q, &f) {
-        // Las letras que casan las escribiría igual el kernel si ninguna se pliega.
-        if app_id_key(&f) == f {
-            Truth::Yes
+    let mut query = query.chars();
+    let mut result = Truth::Yes;
+    for f in filter.chars() {
+        let Some(q) = query.next() else {
+            return Truth::No;
+        };
+        let folded = windows_fold(q);
+        if folded == q || q.is_ascii() || kernel_fold_is_known(q) {
+            if f != folded {
+                return Truth::No;
+            }
+        } else if f == q || f == folded {
+            // El kernel escribe una de las dos, y no se sabe cuál.
+            result = Truth::Depends;
         } else {
-            Truth::Depends
+            return Truth::No;
         }
-    } else if same(&app_id_key(&q), &app_id_key(&f)) {
-        Truth::Depends
-    } else {
-        Truth::No
     }
+    if !prefix && query.next().is_some() {
+        return Truth::No;
+    }
+    result
 }
 
 #[cfg(test)]
