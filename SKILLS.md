@@ -1219,8 +1219,9 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     tokens. Los hooks no: reutilizan los nombres guardados o usan el nodo central.
   - El grafo es el de la rama que esté en el árbol de trabajo: `post-checkout` lo rehace al
     cambiar de rama.
-  - Sin ripgrep, `callers` avisa de que no ha podido contrastar el resultado y puede quedarse
-    corto: si importa, confirmarlo con una búsqueda de texto.
+  - `callers` contrasta su resultado con ripgrep y acaba en `rg agrees` si coinciden. Instalado
+    el 2026-12-22 (16.0.0, sin administrador): `winget install --id BurntSushi.ripgrep.MSVC -e
+    --scope user`. Si avisa de que falta `rg`, la consola es anterior a la instalación: abrir otra.
   - Los "ciclos de importación" del informe entre `lib.rs` y sus módulos no son ciclos: es
     `mod` más `crate::`.
 - **Comprobado**: 2026-12-19. Grafo de 1545 nodos y 3945 aristas con los 59 archivos de
