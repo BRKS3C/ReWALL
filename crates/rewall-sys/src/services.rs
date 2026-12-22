@@ -14,8 +14,9 @@ use rewall_model::{ProbeError, ProbeReason, ProbeSubject, ServiceState, StartTyp
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_DOES_NOT_EXIST};
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW,
-    QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_STATUS,
+    QueryServiceStatus, QueryServiceStatusEx, SC_HANDLE, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_STATUS, SERVICE_STATUS_PROCESS,
 };
 use windows::core::PCWSTR;
 
@@ -39,42 +40,77 @@ impl Drop for ScHandle {
     }
 }
 
-/// Estado del servicio con ese nombre corto.
-pub(crate) fn service_state(name: &str) -> Result<ServiceState, ProbeError> {
-    let fail = |reason: ProbeReason| ProbeError {
-        what: ProbeSubject::Service { name: short(name) },
-        reason,
-    };
+/// Abre el servicio con ese nombre corto. `None` si no existe.
+fn open(name: &str, access: u32) -> Result<Option<ScHandle>, ProbeReason> {
     let valid = !name.trim().is_empty()
         && name.chars().count() <= MAX_SERVICE_NAME
         && !name.contains(['/', '\\']);
     let Some(wide_name) = wide(name).filter(|_| valid) else {
-        return Err(fail(ProbeReason::BadServiceName));
+        return Err(ProbeReason::BadServiceName);
     };
 
     // SAFETY: equipo local y base de datos por defecto (dos punteros nulos), con el permiso
     // mínimo para abrir servicios.
     let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) }
         .map(ScHandle)
-        .map_err(|e| fail(ProbeReason::windows_message(e.message())))?;
+        .map_err(|e| ProbeReason::windows_message(e.message()))?;
     // SAFETY: `manager` está abierto y `wide_name` termina en cero y vive durante la llamada.
-    let service = match unsafe {
-        OpenServiceW(
-            manager.0,
-            PCWSTR(wide_name.as_ptr()),
-            SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS,
-        )
-    } {
-        Ok(handle) => ScHandle(handle),
-        Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => {
-            return Ok(ServiceState::Missing);
-        }
-        Err(e) => return Err(fail(ProbeReason::windows_message(e.message()))),
+    match unsafe { OpenServiceW(manager.0, PCWSTR(wide_name.as_ptr()), access) } {
+        Ok(handle) => Ok(Some(ScHandle(handle))),
+        Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => Ok(None),
+        Err(e) => Err(ProbeReason::windows_message(e.message())),
+    }
+}
+
+/// El error de no poder consultar el servicio `name`.
+fn service_error(name: &str, reason: ProbeReason) -> ProbeError {
+    ProbeError {
+        what: ProbeSubject::Service { name: short(name) },
+        reason,
+    }
+}
+
+/// Estado del servicio con ese nombre corto.
+pub(crate) fn service_state(name: &str) -> Result<ServiceState, ProbeError> {
+    let fail = |reason| service_error(name, reason);
+    let access = SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS;
+    let Some(service) = open(name, access).map_err(fail)? else {
+        return Ok(ServiceState::Missing);
     };
     Ok(ServiceState::Present {
         start_type: StartType::from_raw(start_type(&service).map_err(fail)?),
         running: running(&service).map_err(fail)?,
     })
+}
+
+/// El proceso del servicio con ese nombre corto. `None` si no existe o no está en marcha.
+pub(crate) fn service_process(name: &str) -> Result<Option<u32>, ProbeError> {
+    let fail = |reason| service_error(name, reason);
+    let Some(service) = open(name, SERVICE_QUERY_STATUS).map_err(fail)? else {
+        return Ok(None);
+    };
+    let mut bytes = [0u8; size_of::<SERVICE_STATUS_PROCESS>()];
+    let mut needed = 0u32;
+    // SAFETY: el servicio está abierto con SERVICE_QUERY_STATUS; el crate pasa el puntero y la
+    // longitud de `bytes`, que es nuestro y del tamaño de la estructura que pide ese nivel.
+    unsafe {
+        QueryServiceStatusEx(
+            service.0,
+            SC_STATUS_PROCESS_INFO,
+            Some(&mut bytes),
+            &mut needed,
+        )
+    }
+    .map_err(|e| fail(ProbeReason::windows_message(e.message())))?;
+    // SAFETY: Windows acaba de escribir ahí un SERVICE_STATUS_PROCESS, que son solo números; se lee
+    // sin suponer que `bytes` tenga su alineación.
+    let status: SERVICE_STATUS_PROCESS = unsafe {
+        bytes
+            .as_ptr()
+            .cast::<SERVICE_STATUS_PROCESS>()
+            .read_unaligned()
+    };
+    Ok((status.dwProcessId != 0).then_some(status.dwProcessId))
 }
 
 /// Tipo de arranque (`SERVICE_*_START`).

@@ -389,6 +389,21 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     solo se silencia y se deja de silenciar un programa.
   - Topes: saludo, 1 KiB; petición, 128 KiB; respuesta o aviso, 2 MiB; texto, 96 KiB; lista, 65 536
     elementos; 32 niveles, y 100 entradas por página. Cabe la ruta más larga de Windows.
+- **El pipe**, en `rewall-sys` (`rewall_sys::pipe`). Hecho en el prompt 22:
+  - El servidor crea a la vez todas sus instancias (32, y 8 por usuario) y las reutiliza: el nombre no
+    queda libre mientras vive. Los usuarios interactivos tienen `0x12019b`, sin
+    `FILE_CREATE_PIPE_INSTANCE`: no pueden crear instancias.
+  - Cada mensaje tiene su tiempo límite, para el mensaje entero, y la parada corta cualquier espera.
+  - `Peer::verify_ui` da el `VerifiedUi` que exigen los cambios: sesión activa, el mismo archivo y en el
+    mismo sitio que el `rewall-ui.exe` instalado, firmado como el servicio (o los dos sin firmar) y en
+    marcha. La carpeta de instalación es la del propio servicio.
+  - El cliente comprueba el dueño del pipe (SYSTEM o Administradores) **y** que su servidor es el
+    proceso del servicio. El número de proceso solo no basta, porque se reutiliza.
+  - Probado con un servidor elevado y clientes sin administrador (prompt 23). El tope por usuario solo
+    cuenta las conexiones ya aceptadas, así que un programa que conecta sin parar compite por los huecos:
+    por eso el cliente insiste cuando queda uno. Y el servicio mantiene abierto `rewall-ui.exe`, para que
+    nadie lo abra en exclusiva e impida comprobarlo. El rechazo de la red está sin probar en este PC, que
+    tiene SMB deshabilitado: se prueba en la máquina virtual del prompt 33.
 
 ### Bandeja y ventana (fase 2 y 5)
 
@@ -493,6 +508,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D23**: el menú de la bandeja es **propio, con acrílico** y aspecto de Windows 11, no el nativo | Recomendación del prompt 17, coherente con el diseño moderno que pide el usuario; él no se pronunció sobre el menú, así que se le confirma con las capturas del prompt 30. El nativo se ve más antiguo y su modo oscuro usa funciones sin documentar; a cambio, al propio hay que darle accesibilidad |
 | 2026-12-22 | **D24**: el logo es un **escudo atravesado por un pulso** que acaba en el cursor de una terminal (`assets/logo/`). Verde de marca: `#1EDC7E` en oscuro, con texto `#04140C`, y `#007A41` en claro, con texto blanco | Decisión del usuario, que mandó su lámina; sustituye a la sirena que había elegido Claude por encargo suyo. En la bandeja, el estado lo dicen un disco («!» o «×») y el escudo, que con el servicio parado sale hueco y con el pulso plano: cambia la silueta, no solo el color |
 | 2026-12-22 | **D25**: la ventana lleva un **tema propio** (negro verdoso, tarjetas casi opacas con bordes finos en verde, datos técnicos en Cascadia Mono y, si no está, Consolas) y siete fondos: `muro` (**de fábrica**), `radar`, `rejilla`, `circuito`, `lluvia`, `terminal` y `sistema`. `sistema` es el de Windows, en claro u oscuro; los demás van siempre con el tema propio. El **acento es el verde de marca** en todos, no el de Windows. **Ningún fondo se mueve**: cada uno es una imagen quieta, la de las capturas del prototipo, y no hay ajuste de movimiento | Los eligió Claude por encargo del usuario; **que no sean animados es decisión del usuario** (2026-12-22), que cambia la primera versión, en la que se movían con la ventana a la vista. Contraste de 6,6:1 o más en el tema propio y 4,8:1 en el claro; quietos, no gastan CPU ni GPU. `muro` es de fábrica porque cuenta lo que hace ReWALL: paquetes que pasan y paquetes bloqueados. El acento de Windows (lila en este PC) desentona con el verde. Medidas y capturas, en `prototypes/ui/README.md` de `proto/ui` |
+| 2026-12-22 | **D26**: la interfaz instalada vale para pedir cambios aunque se lance **a través de un enlace** (simbólico o *junction*). No valen una copia, un enlace duro ni un programa que se cambie después por un enlace | Aprobado por el usuario. El proceso es la interfaz instalada: Windows da su ruta de verdad y el servicio no tiene una forma fiable de distinguirlo. Que no cargue DLL de la carpeta del enlace lo hace la interfaz (prompt 30) |
 
 ## Fases
 

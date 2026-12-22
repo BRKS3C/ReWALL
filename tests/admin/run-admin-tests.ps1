@@ -13,6 +13,10 @@
 # 3. Certificados de prueba de tests/admin/firma.rs (certificados-de-prueba.ps1 -Action
 #    Comprobar): en los almacenes del usuario y de la maquina y en el registro. Tiene que haber
 #    cero.
+# 4. Named pipe (tests/admin/named_pipe.rs): que no quede ningun proceso, pipe, carpeta de
+#    %ProgramFiles%, archivo de %TEMP% ni tarea programada de los tests. Tiene que haber cero.
+# 5. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
+#    es un fallo, pero tampoco esta probado, y va al informe.
 # El resultado de los restos se anade al final del log. Sale con el codigo de cargo si los tests
 # fallan, con 1 si quedan restos o no se pudieron comprobar, y con 0 si todo va bien.
 #
@@ -80,11 +84,47 @@ else {
 }
 Add-Content -Path $log -Value $certLine -Encoding ASCII
 
+# Named pipe. Los nombres empiezan por ReWALL-test; se dicen los tipos y cuantos, no las rutas.
+$pipeLeft = @()
+$pipeFailed = $false
+try {
+    $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.CommandLine -like '*ReWALL-test-*' -or $_.ExecutablePath -like "$env:ProgramFiles\ReWALL-test-*" })
+    $pipes = @([System.IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -like '*\ReWALL-test*' })
+    $folders = @(Get-ChildItem -LiteralPath $env:ProgramFiles -Filter 'ReWALL-test*' -Force -ErrorAction Stop)
+    $files = @(Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction Stop |
+        Where-Object { $_.Name -like 'ReWALL-test-*' -or $_.Name -like 'ReWALL-admin-pipe-*' })
+    $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -like 'ReWALL-test*' })
+    if ($processes.Count) { $pipeLeft += "$($processes.Count) procesos" }
+    if ($pipes.Count) { $pipeLeft += "$($pipes.Count) pipes" }
+    if ($folders.Count) { $pipeLeft += "$($folders.Count) carpetas en ProgramFiles" }
+    if ($files.Count) { $pipeLeft += "$($files.Count) archivos en TEMP" }
+    if ($tasks.Count) { $pipeLeft += "$($tasks.Count) tareas programadas" }
+}
+catch {
+    $pipeFailed = $true
+}
+if ($pipeFailed) {
+    $pipeLine = 'RESTOS: no se pudieron comprobar los del named pipe'
+}
+elseif ($pipeLeft.Count) {
+    $pipeLine = 'RESTOS: del named pipe, ' + ($pipeLeft -join ', ') + ': QUEDAN RESTOS'
+}
+else {
+    $pipeLine = 'RESTOS: 0 del named pipe (procesos, pipes, carpetas, archivos y tareas programadas)'
+}
+Add-Content -Path $log -Value $pipeLine -Encoding ASCII
+
+$notProven = @(Select-String -Path $log -Pattern '^NO PROBADO: ' | ForEach-Object { $_.Line })
+
 Write-Output "cargo test: codigo $testExit (log en target\admin-tests.log)"
 Write-Output $line
 Write-Output $certLine
+Write-Output $pipeLine
+$notProven | ForEach-Object { Write-Output $_ }
 
 if ($testExit -ne 0) { exit $testExit }
 if ($found -ne 0) { exit 1 }
 if ($certExit -ne 0) { exit 1 }
+if ($pipeFailed -or $pipeLeft.Count) { exit 1 }
 exit 0

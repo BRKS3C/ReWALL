@@ -119,6 +119,15 @@ usuario (en el registro), mientras dura el test. Al soltar la prueba se quita to
 almacenes ni en el registro. Ningún certificado ni clave va al repositorio. Receta en
 `SKILLS.md`, "Certificados de prueba para los tests de firma".
 
+Desde el prompt 23, `admin/named_pipe.rs` prueba el named pipe con el servidor elevado y clientes
+**sin administrador**, que son este mismo ejecutable lanzado con menos permisos. Solo uno de sus tests,
+`cliente_en_otro_proceso`, no exige administrador si se lanza así: es lo que hace el cliente. Crea una
+carpeta `ReWALL-test-<proceso>` en `%ProgramFiles%` y una tarea programada como SYSTEM, y lo borra todo.
+
+`run-admin-tests.ps1` comprueba después que no quedan procesos, pipes, carpetas, archivos de `%TEMP%` ni
+tareas de esos tests, y enseña las líneas **`NO PROBADO: …`** del log: lo que un test no ha podido montar en
+ese PC. No es un fallo, pero tampoco está probado, y va al informe.
+
 ## Los tests que crean filtros usan sesiones WFP dinámicas
 
 Un test que falla a medias no puede dejar filtros en el sistema: es exactamente el problema que

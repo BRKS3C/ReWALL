@@ -7,7 +7,8 @@
 //! de solo lectura (prompt 11), con los eventos de red (12). Para la CLI (13): "App Paths"
 //! ([`LiveProbe::app_paths`]) y el aviso de Ctrl+C ([`console::CtrlC`]). Y [`read_local_file`]:
 //! la copia de `--state`, leída con las mismas reglas que lo demás (prompt 14c4). Y [`ui_lang`]:
-//! el idioma del usuario (18). Reglas (`CLAUDE.md`, "Convenciones"):
+//! el idioma del usuario (18). Y [`pipe`]: el named pipe del servicio, con la comprobación de quién
+//! está al otro lado (22). Reglas (`CLAUDE.md`, "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -20,16 +21,20 @@
 mod appid;
 pub mod console;
 mod files;
+mod handle;
 mod identity;
 mod lang;
 mod live;
 mod paths;
 mod pe;
+pub mod pipe;
 mod registry;
 mod services;
+mod sid;
 mod signature;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+mod token;
 mod version;
 pub mod wfp;
 

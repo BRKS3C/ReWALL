@@ -9,13 +9,15 @@ workspace = true
 
 [features]
 # Apoyo a los tests: wfp::test_support (una sesion WFP dinamica con el proveedor, la subcapa y
-# un filtro de bloqueo de los tests) y test_support (un oplock sobre un archivo). Nunca entra en
-# ReWALL: solo la activan la feature `admin-tests` de rewall-tests y las dev-dependencies de
-# rewall-cli, que no llegan al binario.
-test-support = ["windows/Win32_System_Ioctl"]
+# un filtro de bloqueo de los tests), test_support (un oplock sobre un archivo y un proceso sin
+# administrador) y pipe::test_support. Nunca entra en ReWALL: solo la activan la feature
+# `admin-tests` de rewall-tests y las dev-dependencies de rewall-cli, que no llegan al binario.
+test-support = ["windows/Win32_System_Ioctl", "windows/Win32_System_SystemServices"]
 
 [dependencies]
 rewall-model.workspace = true
+# Solo por `VerifiedClient`: lo implementa el cliente verificado del pipe (R30).
+rewall-ipc.workspace = true
 
 # ReWALL es solo para Windows (R33): `windows` va siempre.
 windows = { workspace = true, features = [
@@ -34,12 +36,14 @@ windows = { workspace = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_IO",
+    "Win32_System_Pipes",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Rpc",
     "Win32_System_Services",
     "Win32_System_Threading",
 ] }
 
-# Los tests de este crate usan test_support (el oplock), que necesita FSCTL_REQUEST_OPLOCK.
+# Los tests de este crate usan test_support, con las mismas features que `test-support`.
 [dev-dependencies]
-windows = { workspace = true, features = ["Win32_System_Ioctl"] }
+windows = { workspace = true, features = ["Win32_System_Ioctl", "Win32_System_SystemServices"] }

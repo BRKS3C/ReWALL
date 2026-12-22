@@ -18,6 +18,7 @@ mod cli_json;
 mod enlace_a_la_red;
 mod eventos_de_red;
 mod firma;
+mod named_pipe;
 mod wfp_en_vivo;
 
 use std::path::{Path, PathBuf};
