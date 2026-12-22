@@ -21,7 +21,7 @@ Detalle en `CLAUDE.md`, "Se adapta el programa a los tests, no los tests al prog
 
 | Carpeta | Qué contiene | Cómo se ejecuta |
 | --- | --- | --- |
-| `integration/` | Tests que combinan varios módulos **sin tocar WFP real**: motor de diagnóstico con fixtures, traducción de rutas NT, protocolo del named pipe | `cargo test --workspace` |
+| `integration/` | Tests que combinan varios módulos **sin tocar WFP real**: motor de diagnóstico con fixtures, traducción de rutas NT, protocolo del named pipe, iconos de `assets/logo/` | `cargo test --workspace` |
 | `admin/` | Tests que **necesitan administrador**: crear y borrar objetos WFP reales, leer el estado real, instalar el servicio | aparte, en consola elevada (ver abajo) |
 | `fixtures/` | Estados de WFP (`netsh wfp show state` / `show filters`) y eventos de descarte, **anonimizados**. Su origen se anota en `fixtures/README.md` | los usan los tests de arriba |
 | `golden/` | Salidas esperadas (por ejemplo, la explicación que da el motor de diagnóstico para un evento) | los usan los tests de arriba |

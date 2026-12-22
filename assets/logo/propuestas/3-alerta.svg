@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="verde" gradientUnits="userSpaceOnUse" x1="30" y1="15" x2="226" y2="241">
+      <stop offset="0" stop-color="#6BFFB0"/>
+      <stop offset="1" stop-color="#009A4E"/>
+    </linearGradient>
+  </defs>
+  <path d="M128 15 225.900 71.500v113L128 241 30.100 184.500v-113z" fill="url(#verde)" stroke="url(#verde)" stroke-width="15" stroke-linejoin="round"/>
+  <!-- Pista de circuito en hueco, paralela al marco, abierta y con sus puntos de soldadura -->
+  <path d="M96 52 52 77v70M160 52l44 25v70M84 206l44 25 44-25" fill="none" stroke="#04140C" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M96 43a9 9 0 1 0 .01 0zM160 43a9 9 0 1 0 .01 0z" fill="#04140C"/>
+  <path d="M128 62 192 176H64z" fill="#04140C" stroke="#04140C" stroke-width="24" stroke-linejoin="round"/>
+  <path d="M116 84h24l-4 56h-16z" fill="#7CFFBA"/>
+  <rect x="116" y="152" width="24" height="20" fill="#D6FFE8"/>
+</svg>

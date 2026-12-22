@@ -3,6 +3,8 @@
 #   cargo clippy --workspace --all-targets -- -D warnings
 #   cargo clippy -p rewall-tests --all-targets --features admin-tests -- -D warnings
 #   cargo test --workspace
+#   scripts/logo (generador de assets/logo, con su propio workspace): fmt, clippy y que los .ico
+#   sean los que salen de sus SVG
 # Se ejecutan en orden desde la raiz del repositorio. Para en el primer fallo y devuelve su
 # codigo de salida; si todo pasa, devuelve 0.
 # Los tests de administrador van aparte (ver tests/README.md): aqui solo se compilan y se
@@ -13,12 +15,16 @@
 # Solo ASCII: PowerShell 5.1 lee los .ps1 sin BOM como ANSI.
 
 $root = Split-Path -Parent $PSScriptRoot
+$logo = 'scripts/logo/Cargo.toml'
 
 $steps = @(
     @('fmt', '--all', '--', '--check'),
     @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'),
     @('clippy', '-p', 'rewall-tests', '--all-targets', '--features', 'admin-tests', '--', '-D', 'warnings'),
-    @('test', '--workspace')
+    @('test', '--workspace'),
+    @('fmt', '--manifest-path', $logo, '--', '--check'),
+    @('clippy', '--release', '--manifest-path', $logo, '--', '-D', 'warnings'),
+    @('run', '--release', '--manifest-path', $logo, '--', '--check')
 )
 
 Push-Location $root
@@ -36,7 +42,7 @@ try {
         }
     }
     Write-Host ''
-    Write-Host 'OK: fmt, clippy y test pasan.' -ForegroundColor Green
+    Write-Host 'OK: fmt, clippy, test y logo pasan.' -ForegroundColor Green
     exit 0
 }
 finally {

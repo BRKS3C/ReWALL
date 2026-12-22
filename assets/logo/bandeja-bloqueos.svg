@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <mask id="hueco" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
+    <path d="M0 0h16v16H0z" fill="#fff"/>
+    <circle cx="12" cy="4" r="5" fill="#000"/>
+  </mask>
+  <g mask="url(#hueco)">
+    <path d="M8 0 15 4v8l-7 4-7-4V4z" fill="#1EDC7E"/>
+    <path d="M5 10V8a3 3 0 0 1 6 0v2zM4 11h8v2H4zM3 4h1v1h1v1H4V5H3z" fill="#04140C"/>
+  </g>
+  <circle cx="12" cy="4" r="4" fill="#FF4D4D"/>
+  <path d="M11 1.500h2V5h-2zM11 5.500h2V7h-2z" fill="#fff"/>
+</svg>
