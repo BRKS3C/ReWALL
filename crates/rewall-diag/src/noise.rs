@@ -322,6 +322,11 @@ impl DropGroup {
         self.key.class
     }
 
+    /// Lo que ocupa en [`DropGroups`], con su entrada del índice.
+    pub fn bytes(&self) -> usize {
+        group_bytes(&self.key, &self.latest)
+    }
+
     /// Apunta el filtro de un descarte si el grupo es de filtros que ya no existen.
     fn note_gone_filter(&mut self, filter_id: Option<u64>) {
         let Some(filter_id) = filter_id.filter(|_| self.key.gone.is_some()) else {

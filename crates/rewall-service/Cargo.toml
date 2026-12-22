@@ -17,5 +17,6 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+rewall-diag.workspace = true
 rewall-model.workspace = true
 rewall-sys.workspace = true

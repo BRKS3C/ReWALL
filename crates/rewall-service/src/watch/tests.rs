@@ -1,0 +1,835 @@
+//! El bucle del servicio con un PC falso: su reloj solo avanza cuando el servicio espera o cuando algo
+//! tarda. Lo que se espera sale de `PLANS.md` ("Servicio (fase 2)", R08, R13, R15 y R35).
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use rewall_diag::Case;
+use rewall_model::{
+    ActionType, Direction, Filter, FilterAction, Flags, Guid, Key, KnownFolder, LayerInfo,
+    NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider, RequestedWeight, ServiceState,
+    Signature, SnapshotParts, SubLayer, UninstallEntry, UtcTime, WfpSnapshot, wellknown as wk,
+};
+
+use super::*;
+
+const CONNECT_V4: u16 = 48;
+const INBOUND_DISCARD: u16 = 13;
+const VPN: Key = Key::Guid(Guid::from_u128(1));
+const VPN_SUBLAYER: Key = Key::Guid(Guid::from_u128(2));
+/// El filtro que está siempre.
+const OLD_FILTER: u64 = 100;
+const HOUR: Duration = Duration::from_secs(3600);
+
+const fn secs(seconds: u64) -> Duration {
+    Duration::from_secs(seconds)
+}
+
+const fn micros(micros: u64) -> Duration {
+    Duration::from_micros(micros)
+}
+
+const fn millis(millis: u64) -> Duration {
+    Duration::from_millis(millis)
+}
+
+/// Un filtro de la VPN, que existe entre dos momentos.
+#[derive(Clone, Copy)]
+struct Life {
+    id: u64,
+    name: &'static str,
+    from: Duration,
+    to: Duration,
+}
+
+/// Los momentos se cuentan desde que se encendió el PC.
+struct Pc {
+    start: Instant,
+    clock: Rc<Cell<Duration>>,
+    stop_at: Duration,
+    filters: Vec<Life>,
+    /// Cuándo llega cada descarte.
+    drops: Rc<RefCell<VecDeque<(Duration, NetEvent)>>>,
+    /// Mientras BFE no funciona. Lo que se abrió antes ya no vale después.
+    down: Vec<(Duration, Duration)>,
+    collecting: Rc<Cell<bool>>,
+    /// Cuándo la apaga otro.
+    turned_off_at: Cell<Option<Duration>>,
+    note_fails: bool,
+    /// Los que pierde cada suscripción.
+    lost: u64,
+    read_takes: Duration,
+    explain_takes: Duration,
+    calls: Rc<RefCell<Vec<(Duration, &'static str)>>>,
+    subscriptions: Rc<Cell<usize>>,
+}
+
+impl Pc {
+    fn new(stop_at: Duration) -> Self {
+        Self {
+            start: Instant::now(),
+            clock: Rc::default(),
+            stop_at,
+            filters: vec![Life {
+                id: OLD_FILTER,
+                name: "de siempre",
+                from: Duration::ZERO,
+                to: Duration::MAX,
+            }],
+            drops: Rc::default(),
+            down: Vec::new(),
+            collecting: Rc::new(Cell::new(true)),
+            turned_off_at: Cell::new(None),
+            note_fails: false,
+            lost: 0,
+            read_takes: millis(20),
+            explain_takes: millis(1),
+            calls: Rc::default(),
+            subscriptions: Rc::default(),
+        }
+    }
+
+    fn with_filter(mut self, id: u64, name: &'static str, from: Duration, to: Duration) -> Self {
+        self.filters.push(Life { id, name, from, to });
+        self
+    }
+
+    /// En orden de llegada.
+    fn with_drops(self, drops: impl IntoIterator<Item = (Duration, NetEvent)>) -> Self {
+        self.drops.borrow_mut().extend(drops);
+        self
+    }
+
+    fn call(&self, what: &'static str) {
+        self.calls.borrow_mut().push((self.clock.get(), what));
+    }
+
+    fn times(&self, what: &str) -> Vec<Duration> {
+        let calls = self.calls.borrow();
+        let same = calls.iter().filter(|(_, call)| *call == what);
+        same.map(|(at, _)| *at).collect()
+    }
+
+    fn advance(&self, time: Duration) {
+        self.clock.set(self.clock.get() + time);
+    }
+
+    fn is_down(&self, now: Duration) -> bool {
+        self.down
+            .iter()
+            .any(|(from, to)| (*from..*to).contains(&now))
+    }
+
+    fn run(&self) -> Seen<'_> {
+        let mut seen = Seen {
+            pc: self,
+            blocks: Vec::new(),
+            health: Vec::new(),
+        };
+        watch(self, &mut seen);
+        assert_eq!(self.subscriptions.get(), 0, "la suscripción se cancela");
+        seen
+    }
+}
+
+impl System for Pc {
+    fn connect(&self) -> Result<Box<dyn Wfp + '_>, WfpReason> {
+        self.call("conectar");
+        let session = PcSession {
+            pc: self,
+            since: self.clock.get(),
+        };
+        session.answer(())?;
+        Ok(Box::new(session))
+    }
+
+    fn probe(&self) -> &dyn SystemProbe {
+        self
+    }
+
+    fn note_collection_was_off(&self) -> Result<(), ServiceError> {
+        self.call("anotar");
+        if self.note_fails {
+            return Err(ServiceError::Timeout);
+        }
+        Ok(())
+    }
+
+    fn now(&self) -> Instant {
+        self.start + self.clock.get()
+    }
+
+    fn wait_stop(&self, limit: Duration) -> bool {
+        let until = self.clock.get().saturating_add(limit);
+        let stop = until >= self.stop_at;
+        self.clock
+            .set(until.min(self.stop_at).max(self.clock.get()));
+        stop
+    }
+}
+
+struct PcSession<'a> {
+    pc: &'a Pc,
+    since: Duration,
+}
+
+impl PcSession<'_> {
+    fn answer<T>(&self, value: T) -> Result<T, WfpReason> {
+        let now = self.pc.clock.get();
+        let cut = |(from, _): &(Duration, Duration)| self.since < *from && *from <= now;
+        if self.pc.is_down(now) || self.pc.down.iter().any(cut) {
+            return Err(gone_away());
+        }
+        Ok(value)
+    }
+
+    fn alive(&self) -> impl Iterator<Item = Filter> {
+        let now = self.pc.clock.get();
+        let alive = move |life: &&Life| (life.from..life.to).contains(&now);
+        self.pc.filters.iter().filter(alive).map(filter)
+    }
+}
+
+fn gone_away() -> WfpReason {
+    WfpReason::Api {
+        call: "FwpmEngineOpen0".to_owned(),
+        code: 1722,
+        message: String::new(),
+    }
+}
+
+impl Wfp for PcSession<'_> {
+    fn is_collecting(&self) -> Result<Option<bool>, WfpReason> {
+        let off = self.pc.turned_off_at.get();
+        if off.is_some_and(|at| at <= self.pc.clock.get()) {
+            self.pc.turned_off_at.set(None);
+            self.pc.collecting.set(false);
+        }
+        self.answer(Some(self.pc.collecting.get()))
+    }
+
+    fn start_collecting(&self) -> Result<(), WfpReason> {
+        self.pc.call("encender");
+        self.pc.collecting.set(true);
+        self.answer(())
+    }
+
+    fn subscribe(&self) -> Result<Box<dyn EventSource>, WfpReason> {
+        self.pc.call("suscribirse");
+        self.pc.subscriptions.set(self.pc.subscriptions.get() + 1);
+        self.answer(Box::new(PcEvents {
+            clock: Rc::clone(&self.pc.clock),
+            drops: Rc::clone(&self.pc.drops),
+            mute_from: self
+                .pc
+                .down
+                .iter()
+                .map(|(from, _)| *from)
+                .find(|from| *from > self.since),
+            lost: self.pc.lost,
+            open: Rc::clone(&self.pc.subscriptions),
+        }) as Box<dyn EventSource>)
+    }
+
+    /// Lo que se lee es de cuando se empieza a leer.
+    fn snapshot(&self) -> Result<WfpSnapshot, WfpReason> {
+        self.pc.call("leer");
+        let filters: Vec<Filter> = self.alive().collect();
+        let products = usize::from(!filters.is_empty());
+        self.pc.advance(self.pc.read_takes);
+        self.answer(WfpSnapshot::new(SnapshotParts {
+            providers: vec![provider(); products],
+            sublayers: vec![sublayer(); products],
+            layers: vec![
+                layer(CONNECT_V4, wk::FWPM_LAYER_ALE_AUTH_CONNECT_V4),
+                layer(INBOUND_DISCARD, wk::FWPM_LAYER_INBOUND_TRANSPORT_V4_DISCARD),
+            ],
+            filters,
+        }))
+    }
+
+    fn filter_by_id(&self, id: u64) -> Result<Option<Filter>, WfpReason> {
+        self.pc.call("preguntar");
+        self.answer(self.alive().find(|filter| filter.filter_id == id))
+    }
+}
+
+struct PcEvents {
+    clock: Rc<Cell<Duration>>,
+    drops: Rc<RefCell<VecDeque<(Duration, NetEvent)>>>,
+    /// Como en Windows: si BFE se va, la suscripción se queda muda, sin decir nada. Lo que ya estaba en la
+    /// cola sigue ahí.
+    mute_from: Option<Duration>,
+    lost: u64,
+    open: Rc<Cell<usize>>,
+}
+
+impl EventSource for PcEvents {
+    fn next(&mut self, timeout: Duration) -> Next {
+        let now = self.clock.get();
+        let until = now + timeout;
+        let mut drops = self.drops.borrow_mut();
+        let arrival = drops.front().map(|(at, _)| *at);
+        let mute = |at| self.mute_from.is_some_and(|from| from <= at);
+        match arrival {
+            Some(at) if at <= until && !mute(at) => {
+                self.clock.set(at.max(now));
+                let (_, event) = drops.pop_front().expect("hay uno");
+                Next::Event(Box::new(event))
+            }
+            _ => {
+                self.clock.set(until);
+                Next::Timeout
+            }
+        }
+    }
+
+    fn lost(&self) -> u64 {
+        self.lost
+    }
+}
+
+impl Drop for PcEvents {
+    fn drop(&mut self) {
+        self.open.set(self.open.get() - 1);
+    }
+}
+
+impl SystemProbe for Pc {
+    fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
+        Ok(true)
+    }
+    fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        Ok(Some(PathBuf::from(nt_path)))
+    }
+    fn service_state(&self, _: &str) -> Result<ServiceState, ProbeError> {
+        Ok(ServiceState::Missing)
+    }
+    fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+        Ok(Vec::new())
+    }
+    fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+        Ok(None)
+    }
+    fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+        Ok(Some(ProgramIdentity {
+            version: None,
+            signature: Signature::Unknown {
+                reason: rewall_model::SignatureReason::NoChain,
+            },
+        }))
+    }
+}
+
+/// Lo que cuenta el servicio.
+struct Seen<'a> {
+    pc: &'a Pc,
+    blocks: Vec<Block>,
+    health: Vec<Health>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Block {
+    app: String,
+    port: Option<u16>,
+    filter: Option<String>,
+    provider: Option<String>,
+    case: Option<Case>,
+    count: u64,
+}
+
+impl Listener for Seen<'_> {
+    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) {
+        self.pc.call("explicar");
+        self.pc.advance(self.pc.explain_takes);
+        self.blocks.push(Block {
+            app: group.key.app_id.clone().unwrap_or_default(),
+            port: group.key.destination.port,
+            filter: diagnosis.filter.map(|filter| filter.name),
+            provider: diagnosis.provider.map(|provider| provider.name),
+            case: diagnosis.case,
+            count: group.count,
+        });
+    }
+
+    fn health(&mut self, health: &Health) {
+        assert_ne!(self.health.last(), Some(health), "solo se dice si cambia");
+        self.health.push(health.clone());
+    }
+}
+
+impl Seen<'_> {
+    fn last_health(&self) -> &Health {
+        self.health.last().expect("siempre se dice cómo está")
+    }
+
+    fn filters(&self) -> Vec<Option<&str>> {
+        self.blocks.iter().map(|b| b.filter.as_deref()).collect()
+    }
+}
+
+fn provider() -> Provider {
+    Provider {
+        key: VPN,
+        name: "VPN".to_owned(),
+        description: String::new(),
+        flags: Flags::default(),
+        service_name: None,
+    }
+}
+
+fn sublayer() -> SubLayer {
+    SubLayer {
+        key: VPN_SUBLAYER,
+        name: "Subcapa de la VPN".to_owned(),
+        description: String::new(),
+        flags: Flags::default(),
+        provider_key: Some(VPN),
+        weight: 0x9000,
+    }
+}
+
+fn layer(layer_id: u16, key: Guid) -> LayerInfo {
+    LayerInfo {
+        key: Key::Guid(key),
+        layer_id,
+        name: String::new(),
+    }
+}
+
+fn filter(life: &Life) -> Filter {
+    Filter {
+        filter_id: life.id,
+        key: Key::Guid(Guid::from_u128(u128::from(life.id) << 64)),
+        name: life.name.to_owned(),
+        description: String::new(),
+        flags: Flags::default(),
+        provider_key: Some(VPN),
+        layer_key: Key::Guid(wk::FWPM_LAYER_ALE_AUTH_CONNECT_V4),
+        sublayer_key: VPN_SUBLAYER,
+        weight: RequestedWeight::Auto,
+        effective_weight: 1,
+        action: FilterAction::new(ActionType::Block),
+        conditions: Vec::new(),
+    }
+}
+
+fn event(filter_id: u64, app: &str, port: u16) -> NetEvent {
+    NetEvent {
+        time: UtcTime::from_unix_seconds(1_797_613_014),
+        kind: NetEventKind::ClassifyDrop {
+            filter_id,
+            layer_id: CONNECT_V4,
+            direction: Direction::Outbound,
+            is_loopback: false,
+            reauth_reason: 0,
+            original_profile: 0,
+            current_profile: 0,
+        },
+        ip_protocol: Some(6),
+        local_addr: None,
+        remote_addr: Some([192, 0, 2, 1].into()),
+        local_port: None,
+        remote_port: Some(port),
+        app_id: Some(app.to_owned()),
+        user_sid: None,
+        package_sid: None,
+    }
+}
+
+const JAVA: &str = r"\device\harddiskvolume2\java.exe";
+const FLOOD: &str = r"\device\harddiskvolume2\inunda.exe";
+
+// --- Explicar una vez por grupo ---
+
+#[test]
+fn una_rafaga_se_explica_una_vez_y_wfp_se_lee_una_vez() {
+    let burst = (0..10_000).map(|_| (secs(5), event(OLD_FILTER, JAVA, 443)));
+    let other = (0..300).map(|port| (secs(5), event(OLD_FILTER, JAVA, port)));
+    let pc = Pc::new(secs(30)).with_drops(burst.chain(other));
+    let seen = pc.run();
+    assert_eq!(seen.blocks.len(), 301, "un grupo por destino");
+    let ports: HashSet<_> = seen.blocks.iter().map(|b| b.port).collect();
+    assert_eq!(ports.len(), 301, "cada uno, una vez");
+    for block in &seen.blocks {
+        assert_eq!(block.filter.as_deref(), Some("de siempre"));
+        assert_eq!(block.provider.as_deref(), Some("VPN"));
+    }
+    assert_eq!(pc.times("leer").len(), 1);
+    assert!(pc.times("preguntar").is_empty());
+    let health = seen.last_health();
+    assert_eq!((health.lost, health.unexplained), (0, 0));
+}
+
+/// R08: un escaneo de puertos no hace trabajar al servicio.
+#[test]
+fn el_ruido_no_pregunta_nada_a_wfp() {
+    let scan = (0..5000u16).map(|port| {
+        let mut event = event(u64::from(port) + 1000, JAVA, port);
+        event.app_id = None;
+        event.kind = NetEventKind::ClassifyDrop {
+            filter_id: u64::from(port) + 1000,
+            layer_id: INBOUND_DISCARD,
+            direction: Direction::Inbound,
+            is_loopback: false,
+            reauth_reason: 0,
+            original_profile: 0,
+            current_profile: 0,
+        };
+        (HOUR, event)
+    });
+    let pc = Pc::new(2 * HOUR).with_drops(scan);
+    let seen = pc.run();
+    assert!(seen.blocks.is_empty());
+    assert_eq!(pc.times("leer").len(), 1, "solo al empezar");
+    assert!(pc.times("preguntar").is_empty());
+}
+
+// --- Si el filtro existe ---
+
+/// El fallo que `why --watch` tiene entre lectura y lectura: de un filtro nuevo dice que ya no existe.
+#[test]
+fn de_un_filtro_nuevo_nunca_se_dice_que_ya_no_existe() {
+    let mut pc = Pc::new(secs(60));
+    let mut drops = Vec::new();
+    // Uno nuevo cada poco, también seguidos.
+    for i in 0..40u16 {
+        let at = secs(5) + millis(300) * u32::from(i);
+        pc = pc.with_filter(200 + u64::from(i), "nuevo", at, Duration::MAX);
+        drops.push((at + millis(100), event(200 + u64::from(i), JAVA, i)));
+    }
+    let pc = pc.with_drops(drops);
+    let seen = pc.run();
+    assert_eq!(seen.filters(), [Some("nuevo"); 40]);
+    assert!(
+        seen.blocks
+            .iter()
+            .all(|b| b.provider.as_deref() == Some("VPN"))
+    );
+}
+
+#[test]
+fn los_filtros_que_desaparecen_antes_de_consultarlos_se_juntan() {
+    let pc = Pc::new(secs(30))
+        .with_filter(200, "breve", secs(5), secs(6))
+        .with_filter(201, "breve", secs(5), secs(6))
+        .with_drops([
+            (secs(7), event(200, JAVA, 443)),
+            (secs(7), event(201, JAVA, 443)),
+            (secs(7), event(200, JAVA, 443)),
+            (secs(8), event(OLD_FILTER, JAVA, 443)),
+        ]);
+    let seen = pc.run();
+    let cases: Vec<_> = seen.blocks.iter().map(|b| b.case).collect();
+    assert_eq!(cases.len(), 2, "{:?}", seen.blocks);
+    assert_eq!(cases[0], Some(Case::FilterGone));
+    assert_ne!(cases[1], Some(Case::FilterGone));
+    assert_eq!(pc.times("preguntar").len(), 2, "una vez por filtro");
+}
+
+/// R13: el `filterId` caduca. Lo que se supo de un filtro cuando llegó el descarte no se pierde por tener que
+/// esperar para explicarlo, aunque la VPN se cierre y se lleve también su subcapa y su proveedor.
+#[test]
+fn lo_que_desaparece_mientras_espera_se_explica_igual() {
+    let mut pc = Pc::new(HOUR)
+        .with_filter(200, "breve", secs(5), secs(8))
+        .with_drops(
+            (0..200)
+                .map(|port| (secs(6), event(OLD_FILTER, FLOOD, port)))
+                .chain([(secs(7), event(200, JAVA, 443))]),
+        );
+    pc.filters[0].to = secs(8);
+    // Leer WFP deja al servicio sin poder trabajar hasta mucho después.
+    pc.read_takes = secs(3);
+    let seen = pc.run();
+    let java = seen.blocks.iter().find(|b| b.app == JAVA).expect("sale");
+    assert_eq!(java.filter.as_deref(), Some("breve"));
+    assert_eq!(java.provider.as_deref(), Some("VPN"));
+    assert_eq!(seen.blocks.len(), 201);
+    assert!(
+        seen.blocks
+            .iter()
+            .all(|b| b.provider.as_deref() == Some("VPN"))
+    );
+}
+
+// --- Cuándo se lee WFP ---
+
+#[test]
+fn en_reposo_no_se_lee_wfp_y_para_explicar_se_lee_lo_de_ahora() {
+    let pc = Pc::new(5 * HOUR).with_drops([
+        (2 * HOUR, event(OLD_FILTER, JAVA, 1)),
+        (2 * HOUR + secs(10), event(OLD_FILTER, JAVA, 2)),
+        (4 * HOUR, event(OLD_FILTER, JAVA, 3)),
+        (4 * HOUR + secs(10), event(OLD_FILTER, JAVA, 3)),
+    ]);
+    let seen = pc.run();
+    assert_eq!(seen.blocks.len(), 3);
+    let reads = pc.times("leer");
+    assert_eq!(reads.len(), 3, "{reads:?}");
+    assert!(reads[1] >= 2 * HOUR && reads[2] >= 4 * HOUR, "{reads:?}");
+}
+
+/// Una VPN que crea un filtro por conexión, en un PC en el que leer WFP cuesta mucho.
+#[test]
+fn leer_wfp_tiene_un_tope_de_tiempo() {
+    let mut pc = Pc::new(HOUR);
+    pc.read_takes = millis(500);
+    for i in 0..3000u64 {
+        pc = pc.with_filter(200 + i, "de la VPN", secs(i), secs(i + 2));
+    }
+    let drops = (0..3000u64).map(|i| {
+        let port = u16::try_from(i).expect("cabe");
+        (secs(i) + millis(100), event(200 + i, JAVA, port))
+    });
+    let pc = pc.with_drops(drops);
+    let seen = pc.run();
+    let worked = pc.read_takes * u32::try_from(pc.times("leer").len()).expect("cabe");
+    assert!(worked <= HOUR / 9, "{worked:?} leyendo en una hora");
+    assert_eq!(seen.blocks.len(), 3000);
+    assert!(seen.filters().iter().all(|f| *f == Some("de la VPN")));
+}
+
+// --- Topes de trabajo ---
+
+/// Todo se explica o se cuenta, el tiempo de trabajo tiene tope y el servicio se para enseguida.
+#[test]
+fn con_miles_de_programas_el_trabajo_tiene_tope_y_lo_que_falta_se_cuenta() {
+    let mut pc = Pc::new(HOUR).with_drops((0..5000u32).map(|i| {
+        let app = format!(r"\device\harddiskvolume2\{i}.exe");
+        (secs(5), event(OLD_FILTER, &app, 443))
+    }));
+    pc.explain_takes = millis(50);
+    let seen = pc.run();
+    let programs: HashSet<_> = seen.blocks.iter().map(|b| b.app.as_str()).collect();
+    assert_eq!(programs.len(), seen.blocks.len(), "ninguno, dos veces");
+    let unexplained = seen.last_health().unexplained;
+    assert!(unexplained > 0, "no caben todos");
+    assert_eq!(seen.blocks.len() as u64 + unexplained, 5000);
+
+    let explained = pc.times("explicar");
+    for window in [secs(20), secs(100)] {
+        for (i, from) in explained.iter().enumerate() {
+            let inside = explained[i..].partition_point(|at| *at < *from + window);
+            let worked = pc.explain_takes * u32::try_from(inside).expect("cabe");
+            let limit = secs(2) + window / 10 + pc.explain_takes;
+            assert!(worked <= limit, "{worked:?} en {window:?}");
+        }
+    }
+}
+
+/// Un programa que descarta sin parar hacia destinos distintos no deja sin explicar a los demás.
+#[test]
+fn un_programa_que_inunda_no_retrasa_a_los_demas() {
+    let long = format!(r"\device\harddiskvolume2\{}.exe", "x".repeat(30_000));
+    for (flood, every) in [(FLOOD, millis(1)), (long.as_str(), millis(10))] {
+        let mut drops: Vec<_> = (0u16..)
+            .map(|port| (secs(5) + every * u32::from(port), port))
+            .take_while(|(at, _)| *at < secs(17))
+            .map(|(at, port)| (at, event(OLD_FILTER, flood, port)))
+            .collect();
+        let middle = drops.partition_point(|(at, _)| *at <= secs(15));
+        drops.insert(middle, (secs(15), event(OLD_FILTER, JAVA, 443)));
+        let mut pc = Pc::new(secs(17)).with_drops(drops);
+        pc.explain_takes = millis(20);
+        let seen = pc.run();
+        assert!(
+            seen.blocks.iter().any(|block| block.app == JAVA),
+            "a los 2 s no se ha explicado"
+        );
+        assert!(seen.last_health().unexplained > 0);
+    }
+}
+
+/// Un grupo que no cupo tiene otra oportunidad si el programa lo vuelve a intentar.
+#[test]
+fn lo_que_no_se_explico_se_explica_si_se_repite() {
+    let app = |i: u32| format!(r"\device\harddiskvolume2\{i}.exe");
+    let burst = (0..5000).map(|i| (secs(5), event(OLD_FILTER, &app(i), 443)));
+    let again = (0..5000).map(|i| (HOUR + secs(10) * i, event(OLD_FILTER, &app(i), 443)));
+    let pc = Pc::new(20 * HOUR).with_drops(burst.chain(again));
+    let seen = pc.run();
+    let programs: HashSet<_> = seen.blocks.iter().map(|b| b.app.as_str()).collect();
+    assert_eq!(programs.len(), 5000);
+}
+
+#[test]
+fn se_para_a_mitad_sin_terminar_lo_pendiente() {
+    let mut pc = Pc::new(secs(6)).with_drops((0..500).map(|port| {
+        let app = format!(r"\device\harddiskvolume2\{port}.exe");
+        (secs(5), event(OLD_FILTER, &app, port))
+    }));
+    pc.explain_takes = millis(100);
+    let seen = pc.run();
+    let late = pc.clock.get() - pc.stop_at;
+    assert!(late <= pc.explain_takes, "tarda {late:?} en parar");
+    assert!(!seen.blocks.is_empty() && seen.blocks.len() < 500);
+    let unexplained = seen.last_health().unexplained;
+    assert_eq!(seen.blocks.len() as u64 + unexplained, 500);
+}
+
+/// También mientras espera para volver a intentarlo.
+#[test]
+fn se_para_enseguida_sin_wfp() {
+    let mut pc = Pc::new(secs(100));
+    pc.down = vec![(Duration::ZERO, Duration::MAX)];
+    let seen = pc.run();
+    assert_eq!(pc.clock.get(), pc.stop_at);
+    let reason = gone_away();
+    assert_eq!(seen.last_health().problem, Some(Problem::Wfp(reason)));
+}
+
+// --- WFP deja de responder ---
+
+#[test]
+fn si_wfp_no_responde_se_reintenta_con_esperas_crecientes() {
+    let mut pc = Pc::new(2 * HOUR).with_drops([
+        (secs(5), event(OLD_FILTER, JAVA, 1)),
+        (HOUR + secs(200), event(OLD_FILTER, JAVA, 2)),
+    ]);
+    pc.down = vec![(secs(100), HOUR)];
+    let seen = pc.run();
+    let ports: Vec<_> = seen.blocks.iter().map(|b| b.port).collect();
+    assert_eq!(ports, [Some(1), Some(2)], "vuelve a recibir");
+
+    let tries = pc.times("conectar");
+    // Nadie avisa de que la suscripción se ha quedado muda: se comprueba.
+    assert!(tries[1] <= secs(140), "tarda en darse cuenta: {tries:?}");
+    let waits: Vec<_> = tries[1..].windows(2).map(|t| t[1] - t[0]).collect();
+    assert!(waits[0] <= secs(5), "{waits:?}");
+    assert!(waits.windows(2).all(|w| w[0] <= w[1]), "{waits:?}");
+    let longest = *waits.last().expect("varios intentos");
+    assert!(longest > waits[0] && longest <= secs(120), "{waits:?}");
+    assert!(tries.last().expect("hay") < &(HOUR + secs(121)));
+
+    let problems: Vec<_> = seen.health.iter().map(|h| h.problem.is_some()).collect();
+    assert_eq!(problems, [false, true, false]);
+}
+
+/// Si se cae una y otra vez nada más conectar, tampoco se insiste sin parar.
+#[test]
+fn si_wfp_se_cae_nada_mas_conectar_las_esperas_tambien_crecen() {
+    let mut pc = Pc::new(HOUR);
+    pc.down = (0..36_000u32)
+        .map(|i| (millis(100) * i, millis(100) * i + millis(10)))
+        .collect();
+    pc.run();
+    assert!(
+        pc.times("conectar").len() < 100,
+        "{}",
+        pc.times("conectar").len()
+    );
+}
+
+/// BFE da otros números a los filtros cuando vuelve: un descarte de antes no se explica con uno de después, ni
+/// se junta con los suyos.
+#[test]
+fn los_numeros_de_antes_de_un_corte_no_valen_despues() {
+    let cut = secs(7);
+    let mut pc = Pc::new(HOUR)
+        .with_filter(200, "el que no se supo", secs(4), cut)
+        .with_filter(200, "otro con su número", secs(8), Duration::MAX)
+        .with_drops([
+            (secs(5), event(OLD_FILTER, JAVA, 1)),
+            // Mientras se explica este, BFE se cae con el siguiente ya en la cola.
+            (cut - micros(600), event(OLD_FILTER, JAVA, 2)),
+            (cut - micros(300), event(200, JAVA, 3)),
+            (HOUR / 2, event(200, JAVA, 1)),
+            (HOUR / 2, event(200, JAVA, 3)),
+        ]);
+    pc.down = vec![(cut, secs(8))];
+    let seen = pc.run();
+    let blocks: Vec<_> = seen
+        .blocks
+        .iter()
+        .map(|b| (b.port, b.filter.as_deref()))
+        .collect();
+    let (old, new) = (Some("de siempre"), Some("otro con su número"));
+    assert_eq!(
+        blocks,
+        [
+            (Some(1), old),
+            (Some(2), old),
+            (Some(1), new),
+            (Some(3), new)
+        ]
+    );
+    assert!(
+        seen.blocks.iter().all(|b| b.count == 1),
+        "{:?}",
+        seen.blocks
+    );
+    assert_eq!(seen.last_health().unexplained, 1);
+}
+
+/// Lo que ya se sabía explicar se explica aunque WFP se vaya; lo demás se cuenta.
+#[test]
+fn un_corte_no_pierde_lo_que_ya_se_sabe() {
+    let cut = secs(5);
+    let mut pc = Pc::new(secs(60)).with_drops(
+        (0..10)
+            .map(|port| (cut - micros(600), event(OLD_FILTER, JAVA, port)))
+            .chain([(cut - micros(300), event(900, JAVA, 443))]),
+    );
+    pc.down = vec![(cut, secs(6))];
+    let seen = pc.run();
+    assert_eq!(seen.filters(), [Some("de siempre"); 10]);
+    assert_eq!(seen.last_health().unexplained, 1);
+}
+
+#[test]
+fn los_descartes_perdidos_se_cuentan_entre_todas_las_suscripciones() {
+    let mut pc = Pc::new(HOUR);
+    pc.lost = 7;
+    pc.down = vec![(secs(100), secs(110))];
+    assert_eq!(pc.run().last_health().lost, 14);
+}
+
+// --- La recogida de eventos ---
+
+#[test]
+fn si_la_recogida_esta_apagada_se_anota_y_se_enciende() {
+    let pc = Pc::new(secs(10));
+    pc.collecting.set(false);
+    let seen = pc.run();
+    assert!(pc.collecting.get());
+    let calls: Vec<_> = pc.calls.borrow().iter().map(|(_, what)| *what).collect();
+    // Primero se anota: si el servicio se corta entre medias, no queda encendida sin saberlo.
+    assert_eq!(
+        calls,
+        ["conectar", "anotar", "encender", "suscribirse", "leer"]
+    );
+    assert_eq!(seen.last_health().collecting, Some(true));
+}
+
+#[test]
+fn si_ya_estaba_encendida_no_se_toca_ni_se_anota() {
+    let pc = Pc::new(HOUR);
+    pc.run();
+    assert!(pc.times("anotar").is_empty() && pc.times("encender").is_empty());
+}
+
+#[test]
+fn si_otro_la_apaga_se_vuelve_a_encender() {
+    let pc = Pc::new(HOUR);
+    pc.turned_off_at.set(Some(secs(1000)));
+    pc.run();
+    assert!(pc.collecting.get());
+    let on = pc.times("encender");
+    assert_eq!(on.len(), 1);
+    assert!((secs(1000)..secs(1060)).contains(&on[0]), "{on:?}");
+}
+
+/// Sin la nota no se podría dejar como estaba al desinstalar.
+#[test]
+fn si_no_se_puede_anotar_no_se_enciende_y_se_dice() {
+    let mut pc = Pc::new(secs(10));
+    pc.note_fails = true;
+    pc.collecting.set(false);
+    let seen = pc.run();
+    assert!(!pc.collecting.get());
+    assert!(pc.times("encender").is_empty());
+    assert_eq!(seen.last_health().collecting, Some(false));
+}
