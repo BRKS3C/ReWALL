@@ -14,7 +14,8 @@
 //!   ([`UnverifiedChange`]) no puede ver qué pide sin un [`VerifiedClient`].
 //! - **Viajan datos, no frases** (R42): [`Diagnosis`](rewall_diag::Diagnosis),
 //!   [`StatusReport`](rewall_diag::StatusReport) y los motivos ([`Refusal`]); el idioma lo pone el
-//!   cliente.
+//!   cliente. Los nombres y las rutas que llevan son de fuera y llegan sin limpiar: antes de
+//!   enseñarlos, [`display_text`](rewall_diag::display_text).
 //! - **Topes**: los textos, las listas y los niveles del JSON ([`MAX_TEXT_BYTES`],
 //!   [`MAX_LIST_ITEMS`], [`MAX_DEPTH`]) se comprueban al leer, antes de crear ningún dato, y al
 //!   escribir, para no mandar lo que el otro lado va a rechazar.
