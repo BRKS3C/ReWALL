@@ -17,27 +17,19 @@ use rewall_ipc::{
     ChangeRequest, IpcError, MAX_REQUEST_BYTES, ProgramPath, QueryRequest, Refusal, Request,
     Response, client, server,
 };
-use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HANDLE, WIN32_ERROR};
-use windows::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, SDDL_REVISION_1,
-};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Security::{
-    DACL_SECURITY_INFORMATION, GetKernelObjectSecurity, GetTokenInformation, PSECURITY_DESCRIPTOR,
-    RevertToSelf, SECURITY_IMPERSONATION_LEVEL, SecurityIdentification, TOKEN_QUERY,
-    TokenImpersonationLevel,
+    GetTokenInformation, RevertToSelf, SECURITY_IMPERSONATION_LEVEL, SecurityIdentification,
+    TOKEN_QUERY, TokenImpersonationLevel,
 };
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING,
-    PIPE_ACCESS_DUPLEX,
-};
-use windows::Win32::System::Pipes::{CreateNamedPipeW, ImpersonateNamedPipeClient, PIPE_TYPE_BYTE};
+use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
-use windows::core::{Error, HSTRING, PWSTR};
+use windows::core::HSTRING;
 
+use super::test_support::{create_instance, open, owner_and_dacl};
 use super::*;
 use crate::files::tests::TempTree;
 use crate::handle::raw;
-use crate::sid::LocalString;
 use crate::token::is_elevated;
 
 /// De sobra para un mensaje en el mismo PC, también con el equipo cargado.
@@ -199,7 +191,7 @@ fn un_segundo_servidor_con_el_mismo_nombre_no_arranca() {
 #[test]
 fn si_el_pipe_ya_es_de_otro_el_servidor_no_se_mete_en_el() {
     let endpoint = endpoint("ocupado");
-    let _squatter = create_raw(&endpoint).expect("se crea");
+    let _squatter = create_instance(&endpoint, None).expect("se crea");
     assert!(matches!(
         PipeServer::new(&endpoint),
         Err(ServerError::NameTaken)
@@ -227,9 +219,10 @@ fn el_nombre_nunca_queda_libre_mientras_el_servidor_vive() {
 fn la_acl_del_pipe_es_la_del_plan() {
     let endpoint = endpoint_like_service("acl");
     let _server = PipeServer::for_tests(&endpoint, 1, 1).expect("se crea");
-    let pipe = open_raw(&endpoint, security::CLIENT_ACCESS).expect("se abre");
+    let pipe = open(&endpoint).expect("se abre");
+    let (_, dacl) = owner_and_dacl(&pipe).expect("se lee");
     assert_eq!(
-        dacl(&pipe),
+        dacl,
         "D:P(D;;FA;;;NU)(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12019b;;;IU)"
     );
 }
@@ -240,84 +233,9 @@ fn la_acl_del_pipe_es_la_del_plan() {
 fn un_usuario_no_puede_crear_instancias_del_pipe() {
     let endpoint = endpoint_like_service("instancia");
     let _server = PipeServer::for_tests(&endpoint, 1, 1).expect("se crea");
-    assert_eq!(create_raw(&endpoint).err(), Some(ERROR_ACCESS_DENIED));
-    open_raw(&endpoint, security::CLIENT_ACCESS).expect("se abre");
-}
-
-/// Una instancia del pipe creada sin [`PipeServer`], como lo haría otro programa.
-fn create_raw(endpoint: &Endpoint) -> Result<OwnedHandle, WIN32_ERROR> {
-    // SAFETY: el nombre termina en cero y vive durante la llamada; sin atributos de seguridad.
-    let pipe = unsafe {
-        CreateNamedPipeW(
-            endpoint.path(),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-            PIPE_TYPE_BYTE,
-            255,
-            4096,
-            4096,
-            0,
-            None,
-        )
-    };
-    owned(if pipe.is_invalid() {
-        Err(Error::from_thread())
-    } else {
-        Ok(pipe)
-    })
-}
-
-/// Abre el pipe sin [`PipeClient`], pidiendo `access`.
-fn open_raw(endpoint: &Endpoint, access: u32) -> Result<OwnedHandle, WIN32_ERROR> {
-    // SAFETY: el nombre termina en cero y vive durante la llamada; sin atributos de seguridad ni
-    // plantilla.
-    owned(unsafe {
-        CreateFileW(
-            endpoint.path(),
-            access,
-            FILE_SHARE_MODE(0),
-            None,
-            OPEN_EXISTING,
-            FILE_FLAGS_AND_ATTRIBUTES(0),
-            None,
-        )
-    })
-}
-
-fn owned(handle: windows::core::Result<HANDLE>) -> Result<OwnedHandle, WIN32_ERROR> {
-    match handle {
-        // SAFETY: el handle se acaba de abrir y nadie más lo cierra.
-        Ok(handle) => Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) }),
-        Err(error) => Err(WIN32_ERROR::from_error(&error).expect("un error de Win32")),
-    }
-}
-
-/// La ACL de un pipe abierto, en SDDL.
-fn dacl(pipe: &OwnedHandle) -> String {
-    let mut buffer = [0u64; 128];
-    let descriptor = PSECURITY_DESCRIPTOR(buffer.as_mut_ptr().cast());
-    let mut needed = 0;
-    let mut text = LocalString(PWSTR::null());
-    // SAFETY: el pipe está abierto con `READ_CONTROL`; `buffer` es nuestro, alineado a 8 y se pasa su
-    // tamaño; `text` es una salida válida que se libera sola, y si no hay error termina en cero.
-    unsafe {
-        GetKernelObjectSecurity(
-            raw(pipe),
-            DACL_SECURITY_INFORMATION.0,
-            Some(descriptor),
-            u32::try_from(size_of_val(&buffer)).expect("cabe"),
-            &mut needed,
-        )
-        .expect("se lee la ACL");
-        ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            descriptor,
-            SDDL_REVISION_1,
-            DACL_SECURITY_INFORMATION,
-            &mut text.0,
-            None,
-        )
-        .expect("se convierte");
-        text.0.to_string().expect("es texto")
-    }
+    let created = create_instance(&endpoint, None).map_err(|error| error.kind());
+    assert_eq!(created.err(), Some(ErrorKind::PermissionDenied));
+    open(&endpoint).expect("se abre");
 }
 
 // --- Topes y clientes que no se portan bien ---

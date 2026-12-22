@@ -44,10 +44,10 @@ pub(super) fn sddl(account: Option<&str>) -> String {
 }
 
 /// Un descriptor de seguridad que reservó Windows; se libera al soltarlo.
-pub(super) struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
+pub(crate) struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
 
 impl SecurityDescriptor {
-    pub(super) fn from_sddl(sddl: &str) -> Result<Self> {
+    pub(crate) fn from_sddl(sddl: &str) -> Result<Self> {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         // SAFETY: la cadena termina en cero y vive durante la llamada; `descriptor` es una salida
         // válida, y sin pedir el tamaño.
@@ -63,7 +63,7 @@ impl SecurityDescriptor {
     }
 
     /// Para crear un objeto con él, que no heredan los procesos hijos. Vale mientras viva `self`.
-    pub(super) fn attributes(&self) -> SECURITY_ATTRIBUTES {
+    pub(crate) fn attributes(&self) -> SECURITY_ATTRIBUTES {
         SECURITY_ATTRIBUTES {
             nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
             lpSecurityDescriptor: self.0.0,

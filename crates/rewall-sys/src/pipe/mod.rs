@@ -26,9 +26,11 @@ mod client;
 mod endpoint;
 mod error;
 mod peer;
-mod security;
+pub(crate) mod security;
 mod server;
 mod stream;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 mod verify;
 
 pub use client::PipeClient;

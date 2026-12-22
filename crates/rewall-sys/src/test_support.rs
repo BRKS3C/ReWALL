@@ -1,4 +1,5 @@
-//! Apoyo a los tests de archivos: un *oplock* sobre un archivo, como el que pondría su dueño para
+//! Apoyo a los tests. Lanzar un programa sin administrador, en [`unelevated`]. Y, para los de archivos, un
+//! *oplock* sobre un archivo, como el que pondría su dueño para
 //! colgar a quien lo abra (hallazgos `F-97d430c466` y `X-ed8fda0091` de la auditoría de la
 //! fase 1). Solo existe en los tests de este crate y con la feature `test-support`: nunca entra en
 //! ReWALL.
@@ -7,6 +8,8 @@
 //! archivo para leer su contenido lo rompe y, si no pasa `FILE_COMPLETE_IF_OPLOCKED`, espera a que
 //! el dueño confirme la ruptura. Aquí nunca se confirma: el oplock se suelta al soltar el
 //! [`Oplock`], que cierra su handle.
+
+pub mod unelevated;
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
