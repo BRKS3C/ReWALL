@@ -643,6 +643,37 @@ fn un_programa_que_inunda_no_retrasa_a_los_demas() {
     }
 }
 
+/// Revisión de seguridad del prompt 25: otra cuenta (P1), con muchos programas distintos que cuesta mirar (le
+/// basta con enlaces a un `.exe` enorme), dejaba para el final los bloqueos de los demás usuarios, o los echaba.
+#[test]
+fn regresion_los_programas_de_un_usuario_no_retrasan_a_los_de_otro() {
+    let by = |user: &str, app: &str| NetEvent {
+        user_sid: Some(format!("S-1-5-21-{user}")),
+        ..event(OLD_FILTER, app, 443)
+    };
+    let mut drops: Vec<_> = (0..2000u32)
+        .map(|i| {
+            let app = format!(r"\device\harddiskvolume2\{i}.exe");
+            (secs(5) + millis(10) * i, by("1001", &app))
+        })
+        .collect();
+    // Los de otro usuario, con la lista ya llena.
+    let programs = [JAVA, FLOOD];
+    drops.splice(1000..1000, programs.map(|app| (secs(15), by("1002", app))));
+    let mut pc = Pc::new(secs(120)).with_drops(drops);
+    pc.explain_takes = secs(1);
+    let seen = pc.run();
+    let order: Vec<_> = seen.blocks.iter().map(|b| b.app.as_str()).collect();
+    for app in programs {
+        assert!(
+            order.contains(&app),
+            "{app}: ni siquiera sale entre {}",
+            order.len()
+        );
+    }
+    assert!(order.len() < 20, "solo ha dado tiempo a unos pocos");
+}
+
 /// Un grupo que no cupo tiene otra oportunidad si el programa lo vuelve a intentar.
 #[test]
 fn lo_que_no_se_explico_se_explica_si_se_repite() {

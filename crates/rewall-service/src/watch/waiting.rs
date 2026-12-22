@@ -1,6 +1,10 @@
-//! Los bloqueos que esperan a que se expliquen, por turnos: primero el primero de cada programa, después el
-//! segundo… Si no caben, sale el que más tenía que esperar. Así, un programa que descarta sin parar hacia
-//! destinos distintos no retrasa a los demás ni los echa.
+//! Los bloqueos que esperan a que se expliquen, por turnos entre usuarios y, en los de cada uno, entre
+//! programas: primero el primero de cada programa, después el segundo… Si no caben, sale el que más tenía que
+//! esperar del usuario que más ocupa.
+//!
+//! Así, un programa que descarta sin parar hacia destinos distintos no retrasa a los demás ni los echa, y otra
+//! cuenta tampoco, aunque use muchos programas (revisión de seguridad del prompt 25). Entre los programas de un
+//! mismo usuario no se puede hacer más: van por orden de llegada.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher as _, RandomState};
@@ -11,15 +15,26 @@ use rewall_diag::DropGroup;
 const MAX_WAITING: usize = 512;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
+/// Los usuarios y los programas se distinguen por un resumen: la ruta de un programa puede ser larguísima.
 #[derive(Default)]
 pub(super) struct Waiting {
-    /// Por orden: cuántos de su programa tiene delante, y su número.
+    users: HashMap<u64, User>,
+    /// Cuántos se han atendido.
+    served: u64,
+    len: usize,
+    bytes: usize,
+    hasher: RandomState,
+}
+
+/// Los de un usuario. Solo está mientras tenga alguno.
+struct User {
+    /// Por orden: cuántos de su programa tenía delante, y su número.
     turns: BTreeMap<(usize, u64), Turn>,
     /// Cuántos esperan de cada programa.
     programs: HashMap<u64, usize>,
     bytes: usize,
-    /// Los programas se distinguen por un resumen de su ruta, que puede ser larguísima.
-    hasher: RandomState,
+    /// Cuándo se atendió al último, o cuándo llegó el primero.
+    last_served: u64,
 }
 
 struct Turn {
@@ -27,57 +42,101 @@ struct Turn {
     group: DropGroup,
 }
 
-impl Waiting {
-    pub(super) fn len(&self) -> usize {
-        self.turns.len()
-    }
-
-    /// Añade uno, y devuelve los números de los que salen para hacerle sitio. Puede ser él mismo.
-    pub(super) fn push(&mut self, number: u64, group: DropGroup) -> Vec<u64> {
-        let program = self.hasher.hash_one(&group.key.app_id);
-        let ahead = self.programs.entry(program).or_default();
-        let turn = (*ahead, number);
-        *ahead += 1;
-        self.bytes = self.bytes.saturating_add(group.bytes());
-        self.turns.insert(turn, Turn { program, group });
-        let mut out = Vec::new();
-        while self.turns.len() > MAX_WAITING || self.bytes > MAX_BYTES {
-            let Some(((_, number), turn)) = self.turns.pop_last() else {
-                break;
-            };
-            self.removed(&turn);
-            out.push(number);
-        }
-        out
-    }
-
-    /// El siguiente, que sigue esperando.
-    pub(super) fn peek(&self) -> Option<&DropGroup> {
-        self.turns.first_key_value().map(|(_, turn)| &turn.group)
-    }
-
-    /// El siguiente, con su número.
-    pub(super) fn pop(&mut self) -> Option<(u64, DropGroup)> {
-        let ((_, number), turn) = self.turns.pop_first()?;
-        self.removed(&turn);
-        Some((number, turn.group))
-    }
-
+impl User {
     fn removed(&mut self, turn: &Turn) {
         self.bytes = self.bytes.saturating_sub(turn.group.bytes());
         if let Some(count) = self.programs.get_mut(&turn.program) {
-            *count -= 1;
+            *count = count.saturating_sub(1);
             if *count == 0 {
                 self.programs.remove(&turn.program);
             }
         }
     }
+}
+
+impl Waiting {
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Añade uno, y devuelve los números de los que salen para hacerle sitio. Puede ser él mismo.
+    pub(super) fn push(&mut self, number: u64, group: DropGroup) -> Vec<u64> {
+        let program = self.hasher.hash_one(&group.key.app_id);
+        let user = self.hasher.hash_one(&group.latest.user_sid);
+        let bytes = group.bytes();
+        // Quien llega se pone detrás de los que ya esperaban: vaciar la lista y volver no adelanta a nadie.
+        let user = self.users.entry(user).or_insert_with(|| User {
+            turns: BTreeMap::new(),
+            programs: HashMap::new(),
+            bytes: 0,
+            last_served: self.served,
+        });
+        let ahead = user.programs.entry(program).or_default();
+        let turn = (*ahead, number);
+        *ahead += 1;
+        user.bytes = user.bytes.saturating_add(bytes);
+        user.turns.insert(turn, Turn { program, group });
+        self.len += 1;
+        self.bytes = self.bytes.saturating_add(bytes);
+        let mut out = Vec::new();
+        while self.len > MAX_WAITING || self.bytes > MAX_BYTES {
+            let most = self.users.iter().max_by_key(|(_, user)| user.bytes);
+            let Some((number, _)) = most
+                .map(|(id, _)| *id)
+                .and_then(|id| self.take(id, BTreeMap::pop_last))
+            else {
+                break;
+            };
+            out.push(number);
+        }
+        out
+    }
+
+    /// El usuario al que le toca: el que hace más que no se atiende.
+    fn next_user(&self) -> Option<u64> {
+        let next = self
+            .users
+            .iter()
+            .min_by_key(|(id, user)| (user.last_served, **id));
+        next.map(|(id, _)| *id)
+    }
+
+    /// El siguiente, que sigue esperando.
+    pub(super) fn peek(&self) -> Option<&DropGroup> {
+        let user = self.users.get(&self.next_user()?)?;
+        user.turns.first_key_value().map(|(_, turn)| &turn.group)
+    }
+
+    /// El siguiente, con su número.
+    pub(super) fn pop(&mut self) -> Option<(u64, DropGroup)> {
+        let id = self.next_user()?;
+        self.served = self.served.saturating_add(1);
+        if let Some(user) = self.users.get_mut(&id) {
+            user.last_served = self.served;
+        }
+        self.take(id, BTreeMap::pop_first)
+    }
+
+    fn take(
+        &mut self,
+        id: u64,
+        which: impl Fn(&mut BTreeMap<(usize, u64), Turn>) -> Option<((usize, u64), Turn)>,
+    ) -> Option<(u64, DropGroup)> {
+        let user = self.users.get_mut(&id)?;
+        let ((_, number), turn) = which(&mut user.turns)?;
+        user.removed(&turn);
+        if user.turns.is_empty() {
+            self.users.remove(&id);
+        }
+        self.len = self.len.saturating_sub(1);
+        self.bytes = self.bytes.saturating_sub(turn.group.bytes());
+        Some((number, turn.group))
+    }
 
     /// Los filtros de los que esperan.
     pub(super) fn filters(&self) -> impl Iterator<Item = u64> {
-        self.turns
-            .values()
-            .filter_map(|turn| turn.group.latest.filter_id())
+        let turns = self.users.values().flat_map(|user| user.turns.values());
+        turns.filter_map(|turn| turn.group.latest.filter_id())
     }
 }
 
@@ -89,6 +148,10 @@ mod tests {
     use super::*;
 
     fn group(app: &str) -> DropGroup {
+        group_of("yo", app)
+    }
+
+    fn group_of(user: &str, app: &str) -> DropGroup {
         let event = NetEvent {
             time: UtcTime(0),
             kind: NetEventKind::Other(0),
@@ -98,7 +161,7 @@ mod tests {
             local_port: None,
             remote_port: None,
             app_id: Some(app.to_owned()),
-            user_sid: None,
+            user_sid: Some(user.to_owned()),
             package_sid: None,
         };
         let mut groups = DropGroups::new();
@@ -116,7 +179,44 @@ mod tests {
             .map(|(n, _)| n)
             .collect();
         assert_eq!(order, [0, 3, 4, 1, 5, 2]);
-        assert_eq!((waiting.bytes, waiting.programs.len()), (0, 0));
+        assert_eq!(
+            (waiting.bytes, waiting.len(), waiting.users.len()),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn y_por_turnos_entre_usuarios() {
+        let mut waiting = Waiting::default();
+        let users = ["yo", "yo", "yo", "otro", "yo", "otro"];
+        for (number, user) in users.into_iter().enumerate() {
+            waiting.push(number as u64, group_of(user, &format!("{number}")));
+        }
+        let mut order = Vec::new();
+        while let Some(next) = waiting.peek().cloned() {
+            let (number, group) = waiting.pop().unwrap();
+            assert_eq!(next, group, "el que se enseña es el que sale");
+            order.push(users[number as usize]);
+        }
+        let turns = &order[..4];
+        assert!(turns.windows(2).all(|pair| pair[0] != pair[1]), "{order:?}");
+        assert_eq!(order.len(), 6);
+    }
+
+    /// Quien vuelve a llegar cada vez que le atienden no pasa siempre delante.
+    #[test]
+    fn irse_y_volver_no_adelanta() {
+        let mut waiting = Waiting::default();
+        for number in 0..3 {
+            waiting.push(number, group_of("yo", &format!("{number}")));
+        }
+        let mut mine = 0;
+        for number in 100..106 {
+            waiting.push(number, group_of("otro", &format!("{number}")));
+            let (served, _) = waiting.pop().unwrap();
+            mine += u32::from(served < 100);
+        }
+        assert_eq!(mine, 3);
     }
 
     #[test]
