@@ -362,7 +362,8 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   2. Añadir a `KNOWN`, en `crates/rewall-diag/src/known.rs`, un `provider(…)` o un
      `sublayer(…)` con:
      - el GUID;
-     - un nombre legible en español;
+     - un nombre legible: una variante de `KnownName` (`known.rs`), con su texto en los dos
+       idiomas en `texts/owner.rs`;
      - la clase (`WindowsFirewall`, `Windows`, `Firewall`, `Vpn` o `Antivirus`);
      - sus pistas (`InstallHints`): los servicios que instala, su programa dentro de
        `Program Files` o `Program Files (x86)` y cómo aparece en "Programas instalados".
@@ -849,6 +850,31 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - `AtomicUsize::fetch_update` está obsoleto en Rust 1.100: se llama `try_update`.
 - **Comprobado**: 2026-12-20 (prompt 12), con los tests de administrador de
   `tests/admin/eventos_de_red.rs`: tres ejecuciones, sin restos.
+
+### Textos en español e inglés
+- **Cuándo**: añadir o cambiar cualquier texto que vea el usuario (R42, D9).
+- **Cómo**:
+  - `rewall_model::Lang` (`Es`, `En`) se pasa como parámetro, nunca es global. Un texto fijo es
+    `lang.pick("…", "…")` y uno con valores, `tr!(lang, "… {x} …", "… {x} …")`: primero en español.
+    Sin una de las dos traducciones no compila. Los valores son variables (`{x}`), no expresiones.
+  - Los del diagnóstico están juntos en `crates/rewall-diag/src/texts.rs` y `texts/`; `render.rs` y
+    `json.rs` solo eligen qué se dice y lo colocan. Los motivos de un fallo, en
+    `crates/rewall-model/src/probe_error.rs`.
+  - **Lo que viaja son datos**: una nota nueva es una variante de `Note`, y un motivo, de
+    `ProbeReason`. El texto que da Windows se guarda como venga (`WindowsError`).
+  - El idioma lo elige quien enseña el texto: `rewall_sys::ui_lang()` da el de la interfaz de
+    Windows del usuario. El servicio no la llama: es LocalSystem.
+  - Un JSON para personas o scripts sale de `DiagnosisJson`; el del pipe, de `serde` con el propio
+    `Diagnosis`. El primero no se puede leer como `Diagnosis`: los tests usan
+    `tests/integration/cli_json.rs`.
+- **Ojo**:
+  - Los plurales, las listas ("a, b y c") y el orden de las palabras cambian con el idioma: la frase
+    entera va en `texts/`, no a trozos desde fuera.
+  - `flat_text` de los tests de `rewall-diag` comprueba de paso cada diagnóstico en inglés: que no
+    quede español, que quepa en 76 columnas y que vaya y vuelva como datos.
+  - El inglés lleva comillas “ ” y las del español son « ».
+- **Comprobado**: 2026-12-22 (prompt 18): 215 órdenes sobre la copia real, con el `rewall` de antes y
+  el nuevo, sin un byte distinto en español.
 
 ### CLI `rewall`: estructura, tests y prueba a mano
 - **Cuándo**: para cambiar `rewall why` o `rewall status`, o probarlos.

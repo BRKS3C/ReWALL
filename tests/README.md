@@ -153,7 +153,7 @@ tests. Debe haber **cero** coincidencias. El resultado se anota en el informe.
   inventados y fijos. Origen y anonimización se anotan en `fixtures/README.md`.
 - **Golden**: misma ruta que el fixture del que salen, con la extensión de la salida.
   Ejemplo: `golden/wfp/2026-12-18-amwall/java-evento.json` (y `.txt`, el texto que lee el
-  usuario). Los tests los comparan con `golden::assert_golden` (`integration/golden.rs`): byte
+  usuario; `.en.txt`, el mismo en inglés). Los tests los comparan con `golden::assert_golden` (`integration/golden.rs`): byte
   a byte, con finales LF (`.gitattributes`). Para **regenerarlos a propósito**, después de un
   cambio de la salida:
   ```powershell
