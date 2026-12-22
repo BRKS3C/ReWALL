@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`20-diag-mayusculas-y-grupos.md`](20-diag-mayusculas-y-grupos.md).
+**Siguiente**: [`21-ipc-protocolo.md`](21-ipc-protocolo.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 20 | [Diagnóstico: regla que no casa por las letras y bloques repetidos](20-diag-mayusculas-y-grupos.md) | pendiente |
 | 21 | [`rewall-ipc`: protocolo del named pipe](21-ipc-protocolo.md) | pendiente |
 | 22 | [Named pipe en `rewall-sys`: servidor, cliente y verificación](22-pipe-sys.md) | pendiente |
 | 23 | [Named pipe: tests de administrador, revisión y fusión](23-pipe-tests-y-fusion.md) | pendiente |
