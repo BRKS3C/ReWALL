@@ -14,7 +14,7 @@
 | `cargo fmt --all -- --check` | ✅ | `scripts/check.ps1` |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ | también con `--features admin-tests` |
 | `cargo test --workspace` | ✅ | 374 pasan, 0 fallan |
-| Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner`. Prompt 14c2 (2026-12-22): 15 pasan (uno nuevo) y los 62 de integración, sin restos |
+| Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner`. Prompt 14c2 (2026-12-22): 15 pasan (uno nuevo) y los 62 de integración, sin restos. Prompt 14c4 (2026-12-22): 16 pasan (uno nuevo) y los 62 de integración, sin restos |
 | Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | ✅ | 28 crates públicos (OSV, que incluye RustSec), **0 avisos** (2026-12-21, dentro de la auditoría completa). `Cargo.lock` no cambia en esta rama |
 | Revisión de seguridad (`security-audit`, auditoría completa, *unit review*) | ❌ **25 hallazgos por arreglar** (4 medios, 21 bajos; ninguno alto ni crítico) | sección «Auditoría completa» abajo. Se arreglan en los prompts 14c1 a 14c5, en esta rama; después, *diff review* de la rama en el 14d |
 | Sin restos de los tests en WFP | ✅ | 0 coincidencias (`RESTOS:` de `run-admin-tests.ps1`, y 0 en un `show state` tomado después) |
@@ -123,32 +123,32 @@ usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación ex
 
 | # | Id | Severidad | Hallazgo | Qué se hace |
 | --- | --- | --- | --- | --- |
-| 1 | `X-e3ce282cb3` | medio (condicional) | La copia de `--state` se abre sin controlar enlaces ni unidades de red | arreglar: 14c4 |
-| 2 | `F-97d430c466` | medio | Abrir un ejecutable puede esperar sin límite (falta `FILE_COMPLETE_IF_OPLOCKED`) | arreglar: 14c4 |
-| 22 | `F-a32c9b1cf1` | bajo | Mismo defecto que el 2, vista desde `files.rs` | arreglar: 14c4 (con el 2) |
+| 1 | `X-e3ce282cb3` | medio (condicional) | La copia de `--state` se abre sin controlar enlaces ni unidades de red | arreglado (`82d5edf`) |
+| 2 | `F-97d430c466` | medio | Abrir un ejecutable puede esperar sin límite (falta `FILE_COMPLETE_IF_OPLOCKED`) | arreglado (`ef8320a`) |
+| 22 | `F-a32c9b1cf1` | bajo | Mismo defecto que el 2, vista desde `files.rs` | arreglado (`ef8320a`, con el 2) |
 | 3 | `F-0b89bb2e65` | medio (condicional) | La firma recibe la ruta real además del handle | arreglar: 14c5 |
 | 4 | `X-ebf7ebaeff` | medio (condicional; 2.ª comprobación *unclear*) | Lo mismo en la rama de catálogo | arreglar: 14c5 (con el 3) |
 | 23 | `F-f76bfb6207` | bajo | El `.mui` se acepta si el firmante tiene el mismo nombre, sin comparar el certificado | arreglar: 14c5 |
 | 24 | `F-49de038701` | bajo (condicional) | La verificación de firma acepta raíces del almacén del usuario | arreglar: 14c5 |
-| 19 | `F-a3836e2f6b` | bajo | Firma y versión se leen de un handle con `FILE_SHARE_WRITE` | arreglar: 14c4 |
-| 21 | `F-c99d4aa839` | bajo | Mismo defecto que el 19 | arreglar: 14c4 (con el 19) |
-| 20 | `F-cf1309bf8d` | bajo | Carpetas sensibles a mayúsculas: la ruta en minúsculas de WFP abre otro archivo | arreglar: 14c4 |
-| 25 | `F-a7cbc9f7f9` | bajo (condicional) | Mismo defecto que el 20 | arreglar: 14c4 (con el 20) |
-| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglado (`9530d73`); endurecimiento U+2028/U+2029 (`7728286`) |
-| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglado (`2a99dec`) |
-| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglado (`2a99dec`, con el 13) |
-| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglado (`3e6fb92`): `MAX_NODES` 2²⁴; real, un nodo cada 16,3–16,5 bytes |
-| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglado (`3e6fb92`, con el 15) |
-| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglado (`d0e0dbb`): `xmlns` rechazado; real, ninguno |
-| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglado (`d0e0dbb`, con el 17): `MAX_ATTRIBUTES` 16; real, 1 |
-| — | nuevo (14c3) | bajo | `roxmltree` reserva memoria según los `=` de todo el texto | arreglado (`e7e562c`): `MAX_EQUALS_SIGNS` 2²⁰; real, 1452–2348 |
-| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`75c8b99`) |
-| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`9aa0dee`) |
-| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`245e914`) |
-| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`004e9f1`) |
-| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`e66a507`) |
-| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`b47217b`) |
-| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`ef14fff`); decisión abajo: no se pliega solo ASCII |
+| 19 | `F-a3836e2f6b` | bajo | Firma y versión se leen de un handle con `FILE_SHARE_WRITE` | arreglado (`aa9b52d`) |
+| 21 | `F-c99d4aa839` | bajo | Mismo defecto que el 19 | arreglado (`aa9b52d`, con el 19) |
+| 20 | `F-cf1309bf8d` | bajo | Carpetas sensibles a mayúsculas: la ruta en minúsculas de WFP abre otro archivo | arreglado (`bfcc78b`) |
+| 25 | `F-a7cbc9f7f9` | bajo (condicional) | Mismo defecto que el 20 | arreglado (`bfcc78b`, con el 20; la condición se cumple en este PC) |
+| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglado (`628487c`); endurecimiento U+2028/U+2029 (`a5d545b`) |
+| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglado (`8059a7c`) |
+| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglado (`8059a7c`, con el 13) |
+| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglado (`6375b42`): `MAX_NODES` 2²⁴; real, un nodo cada 16,3–16,5 bytes |
+| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglado (`6375b42`, con el 15) |
+| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglado (`ac16dc0`): `xmlns` rechazado; real, ninguno |
+| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglado (`ac16dc0`, con el 17): `MAX_ATTRIBUTES` 16; real, 1 |
+| — | nuevo (14c3) | bajo | `roxmltree` reserva memoria según los `=` de todo el texto | arreglado (`7e27f53`): `MAX_EQUALS_SIGNS` 2²⁰; real, 1452–2348 |
+| 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`b4e5116`) |
+| 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`302a992`) |
+| 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`8e5825d`) |
+| 12 | `F-a1a1176ba8` | bajo | La tabla de descartes agrupados no tiene tope en bytes | arreglado (`439fb54`) |
+| 6 | `F-e4eea91b07` | bajo | El tope `MAX_OWN_PROGRAMS` deja programas sin comprobar sin marcarlos | arreglado (`1ce76f5`) |
+| 9 | `F-8b8a199a8d` | bajo (condicional; informado como medio) | La caché de servicios pliega mayúsculas distinto que el SCM | arreglado (`a546d28`) |
+| 11 | `X-e45e7450ad` | bajo (condicional) | El simulador pliega mayúsculas Unicode donde WFP solo pliega ASCII | arreglado (`18644e5`); decisión abajo: no se pliega solo ASCII |
 
 **Arreglos del prompt 14c1** (2026-12-22): cada test se escribió antes del arreglo y falló con
 el código de entonces; miden estados, pasos o bytes, no tiempo (los pasos, con el contador
@@ -246,6 +246,53 @@ y no guardado), y son constantes con su razón en `crates/rewall-netsh/src/scan.
   fallaba. `display_text` los pasa a espacio y `json_for_terminal` los escapa, lo que cubre
   `Io::fail` de la CLI y `cell` y `render_status_json` de `status.rs`.
 
+**Arreglos del prompt 14c4** (2026-12-22): un commit por causa, cada uno con su test escrito
+antes del arreglo y que falló con el código de entonces. Ningún test, fixture ni golden
+existente se tocó. `scripts/check.ps1` pasa, y los tests de administrador también (16, uno
+nuevo, y los 62 de integración, elevados, sin restos). Las consultas con oplock corren en otro
+hilo con 10 s de límite, para que un fallo no cuelgue la suite.
+
+- `F-97d430c466` y `F-a32c9b1cf1` (`ef8320a`): `un_oplock_sobre_el_programa_no_cuelga_la_identidad`
+  y `un_oplock_sobre_el_mui_no_cuelga_la_identidad` se colgaban (10 s y fuera). `open_child`
+  pasa `FILE_COMPLETE_IF_OPLOCKED`; ante `STATUS_OPLOCK_BREAK_IN_PROGRESS` (un código de
+  **éxito**, con el handle abierto) lo cierra y responde «no se sabe» (`OpenError::Oplock`).
+  El oplock lo pone `rewall_sys::test_support::Oplock` (RWH, `FSCTL_REQUEST_OPLOCK`, solo en
+  tests y con la feature `test-support`), y el ayudante comprueba además que la consulta llegó
+  a romperlo.
+- `F-a3836e2f6b` y `F-c99d4aa839` (`aa9b52d`): con otro programa escribiendo el archivo,
+  `un_programa_que_otro_esta_escribiendo_no_tiene_identidad` daba una identidad y
+  `un_mui_que_otro_esta_escribiendo_no_se_usa` abría el `.mui`. El último elemento se abre sin
+  `FILE_SHARE_WRITE` cuando se lee su contenido (`share_for`): nadie puede escribirlo mientras
+  tanto y, si alguien ya lo tenía abierto para escribir, `STATUS_SHARING_VIOLATION` da «no se
+  sabe» (`OpenError::InUse`). Las carpetas y las consultas de atributos siguen compartidas del
+  todo; un programa en marcha se sigue leyendo (su sección de imagen no es de escritura).
+- `F-cf1309bf8d` y `F-a7cbc9f7f9` (`bfcc78b`): en una carpeta con la distinción de mayúsculas
+  activada (con `fsutil`, sin administrador: el hallazgo condicional se cumple en este PC) y
+  `App.exe` y `app.exe`, `real_case` de la ruta de `App.exe` en minúsculas devolvía
+  `…\app.exe`, el otro archivo. `open_in` consulta `FILE_CASE_SENSITIVE_INFO` en cada carpeta en
+  la que busca un nombre y, si alguna distingue mayúsculas, «no se sabe»
+  (`OpenError::CaseSensitive`); también si está en medio de la ruta. Un sistema de archivos sin
+  esa consulta (FAT, exFAT, CDFS) cuenta como que no las distingue.
+- `X-e3ce282cb3` y `X-ed8fda0091` (`82d5edf`): la copia de `--state` se leía con `File::open`.
+  Fallaban: `la_copia_no_se_lee_a_traves_de_un_enlace` (un *junction*: la copia se leía),
+  `una_copia_con_un_oplock_no_cuelga_rewall` (se colgaba) y, elevado,
+  `la_copia_de_state_no_sigue_un_enlace_a_la_red` (un enlace simbólico a
+  `\\192.0.2.1\recurso`: Windows lo seguía y el redirector respondía con el error 31 en 85 ms).
+  Ahora la CLI lee los bytes con `rewall_sys::read_local_file` (`LocalPath` y
+  `open_no_follow`: unidad local, sin seguir enlaces, sin escritores, sin esperar a un oplock y
+  con tope de bytes) y se los pasa a `rewall_netsh::parse_state`; `rewall-netsh` sigue sin
+  `unsafe` y sin depender de `rewall-sys`, y `read_state_file` queda para rutas de confianza
+  (fixtures, ejemplos y tests). Una ruta relativa se completa con `std::path::absolute`, que no
+  abre nada. La ayuda dice que la copia tiene que estar en una unidad de este PC, sin enlaces.
+- **Un falso verde evitado**: la primera versión del test de administrador pasaba **antes** del
+  arreglo porque buscaba «enlace» en el mensaje, y la carpeta temporal se llama
+  `ReWALL-admin-enlace-copia-…`. Los tests de la copia buscan ahora el motivo entero («ReWALL no
+  sigue enlaces», «no espera a que lo suelte»), y con eso fallaba antes del arreglo. El límite
+  de 1 s no lo habría detectado: en este PC, seguir el enlace falló en 85 ms.
+- **Consecuencia para el usuario**: una copia guardada en una carpeta de OneDrive (archivo de
+  la nube), en una ruta de 260 caracteres o más o en una carpeta que distingue mayúsculas ya no
+  se lee: «no se sabe», con el motivo.
+
 **Refutados o sin efecto de seguridad** (una línea y su motivo; el detalle, en `FINAL-REPORT.md`):
 
 - `F-800df6d5d7` (refutado): no comprobar la revocación de certificados es una decisión
@@ -258,18 +305,18 @@ y no guardado), y son constantes con su razón en `crates/rewall-netsh/src/scan.
   del proveedor huérfano y no hay código que lo ejecute; **se anota para la fase 4**
   (`PLANS.md`), cuando se implemente el borrado.
 - `X-ed8fda0091` (sin efecto de seguridad según la 2.ª comprobación): `File::open` de la copia
-  de `--state` sin `FILE_COMPLETE_IF_OPLOCKED`. Comparte causa con el 1 y el 2: se arregla de
-  paso en el 14c4.
+  de `--state` sin `FILE_COMPLETE_IF_OPLOCKED`. Comparte causa con el 1 y el 2: arreglado de
+  paso en el 14c4 (`82d5edf`, con su test).
 
 **Hechos para los dueños** (14; comportamiento de Windows fuera del repositorio): 8 deciden un
 hallazgo condicional (los arreglos no dependen de ellos), 2 son de las consolas con U+2028 y
-U+2029 (endurecido en el 14c3, `7728286`), 2 son de SIP y catálogo de `wintrust` (los
+U+2029 (endurecido en el 14c3, `a5d545b`), 2 son de SIP y catálogo de `wintrust` (los
 cubre el 3), 1 es el tipo de acción desconocido de WFP y 1, los avisos de RustSec: ese se
 resolvió con la comprobación de dependencias (0 avisos).
 
 ## Veredicto
 
-**No se fusiona**: quedan 11 hallazgos de la auditoría sin arreglar (de 25; el 14c1 arregló 4,
-el 14c2, 3 y el 14c3, 7, más uno nuevo) y ninguno aceptado por el usuario. Se arreglan en esta
-rama con los prompts 14c4 y 14c5; el 14c6 comprueba cómo compara WFP el `ALE_APP_ID` (decisión del hallazgo 11), y el 14d
+**No se fusiona**: quedan 4 hallazgos de la auditoría sin arreglar (de 25; el 14c1 arregló 4,
+el 14c2, 3, el 14c3, 7, más uno nuevo, y el 14c4, 7) y ninguno aceptado por el usuario, todos
+de la firma digital. Se arreglan en esta rama con el prompt 14c5; el 14c6 comprueba cómo compara WFP el `ALE_APP_ID` (decisión del hallazgo 11), y el 14d
 comprueba que no queda ninguno, repasa la rama con un *diff review* y la fusiona.

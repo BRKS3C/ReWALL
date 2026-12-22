@@ -393,13 +393,20 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   2. La raíz `X:\` con `CreateFileW` (`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
      | FILE_FLAG_OPEN_NO_RECALL`) y después **cada elemento relativo al handle del anterior**:
      `NtCreateFile` con `RootDirectory`, `OBJ_CASE_INSENSITIVE`, `FILE_OPEN_REPARSE_POINT`,
-     `FILE_OPEN_NO_RECALL` y `FILE_SYNCHRONOUS_IO_NONALERT` (features `Wdk_Foundation`,
-     `Wdk_Storage_FileSystem` y `Win32_System_IO`).
+     `FILE_OPEN_NO_RECALL`, `FILE_COMPLETE_IF_OPLOCKED` y `FILE_SYNCHRONOUS_IO_NONALERT`
+     (features `Wdk_Foundation`, `Wdk_Storage_FileSystem` y `Win32_System_IO`). Las carpetas,
+     solo con `FILE_READ_ATTRIBUTES` y compartidas del todo; el último elemento, si se lee su
+     contenido (`FILE_READ_DATA`), **sin `FILE_SHARE_WRITE`** (`share_for`, prompt 14c4).
+     Antes de buscar un nombre en una carpeta (la raíz incluida), se mira con
+     `GetFileInformationByHandleEx(FileCaseSensitiveInfo)` que no distinga mayúsculas.
   3. A cada elemento, `GetFileInformationByHandleEx(FileAttributeTagInfo)`. Un punto de
      reanálisis no se sigue: enlace simbólico, *junction* o punto de montaje (bit `0x20000000`
      de la etiqueta) → `OpenError::Link`; archivo de la nube (`0x9000x01A`) o con
      `FILE_ATTRIBUTE_OFFLINE`, `RECALL_ON_OPEN` o `RECALL_ON_DATA_ACCESS` → `Offline`; cualquier
      otra etiqueta → `Reparse`. Todo eso es "no se sabe". `.`, `..` y `:` (flujos) → `BadName`.
+     Y desde el prompt 14c4: un oplock que se rompería → `Oplock`; otro programa con el archivo
+     abierto para escribir (`STATUS_SHARING_VIOLATION`) → `InUse`; una carpeta que distingue
+     mayúsculas (`FILE_CS_FLAG_CASE_SENSITIVE_DIR`) → `CaseSensitive`.
   4. Todo se lee de ese handle: existencia (`file_exists`), mayúsculas reales
      (`GetFinalPathNameByHandleW` con `VOLUME_NAME_DOS`), ruta NT (`VOLUME_NAME_NT`, con las
      letras ASCII en minúsculas), versión y firma. **Nada vuelve a abrir la ruta.**
@@ -434,6 +441,21 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     comprobación. Por eso no se fija la ruta: no se vuelve a abrir.
   - `FILE_OPEN_NO_RECALL` junto a `FILE_DIRECTORY_FILE` da `STATUS_INVALID_PARAMETER`: las
     carpetas se abren sin `FILE_DIRECTORY_FILE` y su tipo se mira en los atributos.
+  - **Oplocks** (prompt 14c4): abrir con `FILE_READ_DATA` rompe el oplock RWH o *batch* de
+    otro programa y, sin `FILE_COMPLETE_IF_OPLOCKED`, espera sin límite a que su dueño confirme
+    la ruptura. Con la opción, `NtCreateFile` devuelve `STATUS_OPLOCK_BREAK_IN_PROGRESS`
+    (`0x108`), que es un código de **éxito**, con el handle abierto: `status.is_ok()` no lo
+    detecta, hay que compararlo y cerrar el handle. Las aperturas solo de atributos no rompen
+    oplocks: `file_exists`, `real_case` y `dos_to_nt_path` no cambian.
+  - **Sin `FILE_SHARE_WRITE`** (prompt 14c4) un programa en marcha se sigue leyendo (su
+    sección de imagen no es de escritura); lo que se escribe en ese momento da "no se sabe".
+    `FILE_SHARE_DELETE` se deja: renombrar o borrar no cambia lo que se lee del handle.
+  - **Mayúsculas** (prompt 14c4): una cuenta sin administrador activa la distinción en sus
+    carpetas (`fsutil file setCaseSensitiveInfo <carpeta> enable`), y en ellas
+    `OBJ_CASE_INSENSITIVE` no vale: la ruta en minúsculas de `App.exe` abría `app.exe`, y
+    `GetFinalPathNameByHandleW` puede dar las mayúsculas de otra entrada. FAT, exFAT y CDFS no
+    saben responder a la consulta (`ERROR_INVALID_PARAMETER`, `ERROR_NOT_SUPPORTED` o
+    `ERROR_INVALID_FUNCTION`): cuentan como que no las distinguen.
   - `FwpmGetAppIdFromFileName0` no abre carpetas (acceso denegado, error 5).
   - Los archivos comprimidos con WOF (`compact /exe`, CompactOS) son puntos de reanálisis, pero
     WOF los esconde: se ven y se leen como archivos normales (test con `compact`).
@@ -448,6 +470,41 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   `tests/integration/live_probe.rs` sin administrador. En este PC, `C:` es
   `\Device\HarddiskVolume2`, y amwall sale "NO instalado" por su propio «Allow amwall.exe»: ni
   `C:\program files\amwall\amwall.exe` ni su carpeta.
+
+### Probar que una consulta no se cuelga con un oplock ni lee un archivo a medio escribir
+- **Cuándo**: un test de algo que abre archivos para leer su contenido (`rewall-sys` o la CLI).
+- **Cómo**:
+  - Oplock: `rewall_sys::test_support::Oplock::read_write_handle(&ruta)` pide un oplock RWH
+    (`FSCTL_REQUEST_OPLOCK` sobre un handle asíncrono) y lo suelta al soltarlo.
+    `query_with_oplock(oplock, move || consulta())` ejecuta la consulta en otro hilo, falla si
+    tarda 10 s o más (y entonces suelta el oplock para que el hilo termine) y comprueba que la
+    consulta llegó a romperlo (`Oplock::broken`): si no, el test no probaría nada.
+  - Solo existe en los tests de `rewall-sys` y con la feature `test-support`, que activan
+    `admin-tests` de `rewall-tests` y las dev-dependencies de `rewall-cli` (nunca el binario).
+    Necesita la feature `Win32_System_Ioctl` del crate `windows`, que va en las
+    dev-dependencies de `rewall-sys` y en `test-support`.
+  - Escritor: `std::fs::OpenOptions::new().write(true).open(&ruta)` (la biblioteca estándar
+    comparte lectura, escritura y borrado) y, mientras viva, la consulta debe decir "no se
+    sabe".
+  - Carpeta que distingue mayúsculas: `fsutil file setCaseSensitiveInfo <carpeta> enable`, sin
+    administrador.
+- **Ojo**:
+  - La petición del oplock (entrada, salida y `OVERLAPPED`) la escribe Windows por su cuenta:
+    va en memoria de `Box::into_raw` y solo se libera cuando el evento dice que la petición
+    terminó (al cerrar el handle); si no termina en 5 s, se pierde a propósito.
+  - **`fsutil ... enable` sale con 0 aunque no la active** si la carpeta no está vacía:
+    activarla con la carpeta vacía y comprobar después que `App.exe` y `app.exe` son dos
+    entradas. Las carpetas nuevas la heredan (`disable` en la subcarpeta, aún vacía, si no se
+    quiere). `remove_dir_all` borra la carpeta sin problema.
+  - **No buscar en un mensaje una palabra que puede estar en la ruta temporal**: un test que
+    buscaba «enlace» pasaba antes del arreglo porque la carpeta se llamaba
+    `ReWALL-admin-enlace-copia-…`. Buscar el motivo entero («ReWALL no sigue enlaces»).
+  - Un enlace simbólico a `\\192.0.2.1\recurso` que sí se sigue puede fallar rápido (85 ms,
+    error 31 del redirector, en este PC): el límite de 1 s de `enlace_a_la_red.rs` no basta, lo
+    que decide es el motivo.
+- **Comprobado**: 2026-12-22 (prompt 14c4): los tests de oplock se colgaban antes del arreglo
+  y pasan en milisegundos después; los de escritores y mayúsculas daban una identidad o un
+  archivo antes del arreglo.
 
 ### Identidad de un programa: versión y firma
 - **Cuándo**: para decir qué programa es (R03): descripción, producto, editor, versión y
@@ -560,8 +617,14 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 
 ### Leer una copia de `netsh wfp show state`
 - **Cuándo**: para analizar un estado de WFP sin administrador (R07), en los tests y en la CLI.
-- **Cómo**: `rewall_netsh::read_state_file(ruta)` (o `parse_state(&bytes)`) da un
-  `WfpSnapshot`. Para medir o probar una copia:
+- **Cómo**: `rewall_netsh::parse_state(&bytes)` (o `read_state_file(ruta)`) da un
+  `WfpSnapshot`. **La CLI no usa `read_state_file`** (prompt 14c4, hallazgo `X-e3ce282cb3`):
+  `File::open` sigue enlaces, también hasta una ruta de red, y espera al dueño de un oplock.
+  Lee los bytes con `rewall_sys::read_local_file(&ruta_absoluta, MAX_STATE_BYTES)` (las
+  reglas de `LiveProbe`: unidad local, sin enlaces, sin escritores, sin esperar a un oplock y
+  con tope) y se los pasa a `parse_state`; una ruta relativa se completa antes con
+  `std::path::absolute`, que no abre nada. `read_state_file` queda para rutas de confianza
+  (fixtures, ejemplos y tests). Para medir o probar una copia:
   `cargo run -p rewall-netsh --release --example read_state -- <state.xml> [veces]` (solo
   escribe recuentos y tiempos, así que vale para copias sin anonimizar).
 - **Formato de netsh** (visto en el fixture del caso amwall):

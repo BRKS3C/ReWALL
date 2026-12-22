@@ -97,7 +97,7 @@ imprime OK o FALLA por cada comprobación y sale con 0 o 1. Se lanza igual, con
 Los tests de administrador de Rust están comprobados desde el 2026-12-20 (prompt 11):
 `admin/wfp_en_vivo.rs` (la WFP real leída con `rewall_sys::wfp`, sola y frente a `netsh wfp
 show state`), `admin/enlace_a_la_red.rs` (enlaces simbólicos a `\\192.0.2.1\recurso` que
-`LiveProbe` no sigue) y, desde el prompt 12, `admin/eventos_de_red.rs` (la recogida, el
+`LiveProbe` no sigue, ni la lectura de la copia de `--state` desde el prompt 14c4) y, desde el prompt 12, `admin/eventos_de_red.rs` (la recogida, el
 registro y un descarte provocado que llega por la suscripción). Solo este último crea objetos
 en WFP, y lo hace con `rewall_sys::wfp::test_support` (feature `test-support`, que activa
 `admin-tests`): una sesión dinámica con el proveedor y la subcapa de los tests y un único
