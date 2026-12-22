@@ -389,6 +389,16 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     solo se silencia y se deja de silenciar un programa.
   - Topes: saludo, 1 KiB; petición, 128 KiB; respuesta o aviso, 2 MiB; texto, 96 KiB; lista, 65 536
     elementos; 32 niveles, y 100 entradas por página. Cabe la ruta más larga de Windows.
+- **El pipe**, en `rewall-sys` (`rewall_sys::pipe`). Hecho en el prompt 22:
+  - El servidor crea a la vez todas sus instancias (32, y 8 por usuario) y las reutiliza: el nombre no
+    queda libre mientras vive. Los usuarios interactivos tienen `0x12019b`, sin
+    `FILE_CREATE_PIPE_INSTANCE`: no pueden crear instancias.
+  - Cada mensaje tiene su tiempo límite, para el mensaje entero, y la parada corta cualquier espera.
+  - `Peer::verify_ui` da el `VerifiedUi` que exigen los cambios: sesión activa, el mismo archivo y en el
+    mismo sitio que el `rewall-ui.exe` instalado, firmado como el servicio (o los dos sin firmar) y en
+    marcha. La carpeta de instalación es la del propio servicio.
+  - El cliente comprueba el dueño del pipe (SYSTEM o Administradores) **y** que su servidor es el
+    proceso del servicio. El número de proceso solo no basta, porque se reutiliza.
 
 ### Bandeja y ventana (fase 2 y 5)
 

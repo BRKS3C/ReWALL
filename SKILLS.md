@@ -914,6 +914,35 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     viaje necesita `#[serde(with = "float")]` (`rewall-model/src/condition.rs`).
 - **Comprobado**: 2026-12-22 (prompt 21), con la explicación de cada filtro del fixture real.
 
+### Named pipe (`rewall_sys::pipe`): servir, conectar y probarlo
+- **Cuándo**: el servicio atiende a sus clientes, o un programa de ReWALL habla con él.
+- **Cómo**:
+  - **Servidor**: `PipeServer::new(&Endpoint::rewall())` y, en un hilo, `accept()` en bucle; cada
+    `Connection` se atiende en su propio hilo. Se lee y se escribe con
+    `connection.within(MESSAGE_LIMIT)`, que vale para las funciones de `rewall_ipc::server`.
+    `connection.peer()` dice quién es. Desde otro hilo, `stopper().stop()` lo corta todo.
+  - **Un cambio**: `let ui = connection.peer().verify_ui(&installation)?` y `change.authorize(&ui)`. Se
+    comprueba en cada cambio y no se guarda. `Installation::of_this_program()` se crea una vez.
+  - **Cliente**: `PipeClient::connect(&Endpoint::rewall(), límite)`, `within` para cada mensaje y
+    `unlimited` solo para esperar avisos.
+  - **Tests**: `Endpoint::for_tests("ReWALL-test-…", TestServer::…)`, con la *feature* `test-support`.
+    `ThisUser(pid)`, sin administrador; `Elevated(pid)`, el pipe igual que el del servicio, y
+    `Service(nombre)`, un servicio de verdad. Para un cliente con otro ejecutable, el test se copia a sí
+    mismo (`Install` en `pipe/tests.rs`).
+- **Ojo**:
+  - Al soltar una `Connection`, lo que el cliente no haya leído se pierde: la última respuesta necesita
+    `finish(límite)`. No se usa `FlushFileBuffers`, que espera sin límite.
+  - El sitio que deja un cliente vuelve a estar libre cuando se llama a `accept()`: en un test de un
+    solo hilo, conectar antes de llamarlo da `Busy`.
+  - Windows no mira `FILE_CREATE_PIPE_INSTANCE` (`0x4`) cuando un **cliente** abre el pipe, ni con
+    `GENERIC_WRITE`; solo al crear una instancia. Un test del permiso tiene que crearla.
+  - Un proceso sin administrador no puede crear la segunda instancia con la ACL de verdad: en esos tests,
+    `PipeServer::for_tests(…, 1, 1)`.
+  - `ImpersonateNamedPipeClient` falla hasta que se ha leído algo del cliente.
+  - Lanzado por una *junction*, la ruta de un proceso (`QueryFullProcessImageNameW`) es la de verdad; por
+    un enlace duro, la del enlace.
+- **Comprobado**: 2026-12-22 (prompt 22), en Windows 11 y sin administrador.
+
 ### CLI `rewall`: estructura, tests y prueba a mano
 - **Cuándo**: para cambiar `rewall why` o `rewall status`, o probarlos.
 - **Cómo**:
