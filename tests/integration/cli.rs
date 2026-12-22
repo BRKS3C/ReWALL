@@ -18,12 +18,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rewall_cli::{EventSource, Next, System, SystemError, exit, run};
-use rewall_diag::{Case, Diagnosis, StatusReport, Verdict};
+use rewall_diag::{Case, Verdict};
 use rewall_model::{
     Direction, EventCollectionStatus, KnownFolder, NetEvent, ProbeError, ProgramIdentity,
     ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
 };
 
+use crate::cli_json;
 use crate::diag_amwall::{AfterUninstall, FIXTURE, JAVA_NT, SNAP, event};
 use crate::golden::assert_golden;
 
@@ -261,7 +262,7 @@ fn why_java_json_se_lee_de_vuelta() {
         &["why", "java", "--json", "--state", STATE],
     );
     assert_eq!(r.code, exit::OK, "{}", r.err);
-    let d: Diagnosis = serde_json::from_str(&r.out).expect("el JSON se lee");
+    let d = cli_json::diagnosis(serde_json::from_str(&r.out).expect("el JSON se lee"));
     assert_eq!(d.verdict, Verdict::Blocked);
     assert_eq!(d.case, Some(Case::Orphan));
     assert_eq!(d.program.nt_path.as_deref(), Some(JAVA_NT));
@@ -284,7 +285,7 @@ fn why_con_destino_y_protocolo() {
         ],
     );
     assert_eq!(r.code, exit::OK, "{}", r.err);
-    let d: Diagnosis = serde_json::from_str(&r.out).expect("el JSON se lee");
+    let d = cli_json::diagnosis(serde_json::from_str(&r.out).expect("el JSON se lee"));
     let q = d.query.expect("consulta");
     assert_eq!(q.ip_protocol, Some(17));
     assert_eq!(q.remote_addr, Some("192.0.2.1".parse().unwrap()));
@@ -330,7 +331,7 @@ fn status_json_se_lee_de_vuelta() {
         &["status", "--json", "--state", STATE],
     );
     assert_eq!(r.code, exit::OK, "{}", r.err);
-    let report: StatusReport = serde_json::from_str(&r.out).expect("el JSON se lee");
+    let report = cli_json::status(serde_json::from_str(&r.out).expect("el JSON se lee"));
     let amwall = report
         .providers
         .iter()
@@ -396,7 +397,7 @@ fn una_ruta_nt_de_la_copia_se_usa_tal_cual() {
         ],
     );
     assert_eq!(r.code, exit::OK, "{}", r.err);
-    let d: Diagnosis = serde_json::from_str(&r.out).expect("el JSON se lee");
+    let d = cli_json::diagnosis(serde_json::from_str(&r.out).expect("el JSON se lee"));
     assert_eq!(d.verdict, Verdict::Permitted);
 }
 
@@ -524,8 +525,7 @@ fn why_last_explica_lo_que_importa_y_aparta_el_ruido() {
     let json: serde_json::Value = serde_json::from_str(&r.out).expect("el JSON se lee");
     assert_eq!(json["relevant"][0]["count"], 2);
     assert_eq!(json["noise"][0]["count"], 2);
-    let d: Diagnosis =
-        serde_json::from_value(json["relevant"][0]["diagnosis"].clone()).expect("diagnóstico");
+    let d = cli_json::diagnosis(json["relevant"][0]["diagnosis"].clone());
     assert_eq!(d.case, Some(Case::Orphan));
 }
 
@@ -642,7 +642,7 @@ fn why_watch_explica_cada_descarte_y_ctrl_c_cancela_la_suscripcion() {
     let lines: Vec<&str> = r.out.lines().collect();
     assert_eq!(lines.len(), 2, "{}", r.out);
     let first: serde_json::Value = serde_json::from_str(lines[0]).expect("JSON");
-    let d: Diagnosis = serde_json::from_value(first["diagnosis"].clone()).expect("diagnóstico");
+    let d = cli_json::diagnosis(first["diagnosis"].clone());
     assert_eq!(d.case, Some(Case::Orphan));
 }
 

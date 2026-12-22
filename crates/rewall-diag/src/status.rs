@@ -10,13 +10,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use rewall_model::{Key, SubLayer, SystemProbe, WfpSnapshot};
+use rewall_model::{Key, Lang, ProbeReason, SubLayer, SystemProbe, WfpSnapshot};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{CachedProbe, MAX_CACHED_BYTES, MAX_ENTRIES, Unchecked};
 use crate::diagnosis::{InstallState, OwnerCategory, OwnerStatus, ProductKind};
-use crate::owner::{assess_provider, assess_sublayer, evidence_phrase, is_windows_sublayer};
+use crate::json::StatusJson;
+use crate::owner::{assess_provider, assess_sublayer, is_windows_sublayer};
 use crate::text::{display_text, json_for_terminal};
+use crate::texts::owner::evidence_phrase;
 
 /// Como mucho se comprueban con consultas al sistema los dueños de estos proveedores y subcapas
 /// sin proveedor (los que tienen más filtros, primero); los demás quedan "no se sabe". Un PC
@@ -24,8 +26,9 @@ use crate::text::{display_text, json_for_terminal};
 /// de seguridad del prompt 13).
 pub const MAX_CHECKED_OWNERS: usize = 256;
 
-/// Por qué no se comprobó un dueño.
-const UNCHECKED_REASON: &str = "no se comprueba: hay demasiados proveedores y subcapas";
+/// Los textos de este módulo siguen fijos en español hasta el prompt 19, así que los que pide a
+/// `texts` van en el mismo idioma.
+const LANG: Lang = Lang::Es;
 
 /// Ancho total del texto, como el del diagnóstico.
 const TEXT_WIDTH: usize = 76;
@@ -175,7 +178,7 @@ pub fn status_report(
     // MAX_CHECKED_OWNERS dueños: primero los proveedores con más filtros, después las subcapas
     // sin proveedor que tengan filtros.
     let cached = CachedProbe::new(probe);
-    let unchecked = Unchecked(UNCHECKED_REASON);
+    let unchecked = Unchecked(ProbeReason::TooManyOwners);
     // WFP no repite la clave de un proveedor, pero una copia manipulada puede traer miles con la
     // misma, y cada uno recorrería todos los filtros de esa clave: se queda el primero, como en
     // los índices de la foto (revisión de la rama, prompt 14d).
@@ -299,7 +302,8 @@ pub fn status_report(
 
 /// El informe como JSON legible, sin salto de línea al final y apto para una consola.
 pub fn render_status_json(report: &StatusReport) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(report).map(|json| json_for_terminal(&json))
+    serde_json::to_string_pretty(&StatusJson::new(report, LANG))
+        .map(|json| json_for_terminal(&json))
 }
 
 /// `0xFFFE`.
@@ -336,7 +340,7 @@ fn owner_cell(owner: &OwnerStatus) -> String {
         OwnerCategory::RewallTests => "tests de ReWALL".to_owned(),
         OwnerCategory::WindowsFirewall => "Firewall de Windows".to_owned(),
         OwnerCategory::Windows => "Windows".to_owned(),
-        OwnerCategory::ThirdParty => format!("{}: {}", owner.name, state_word(owner)),
+        OwnerCategory::ThirdParty => format!("{}: {}", owner.name.text(LANG), state_word(owner)),
     }
 }
 
@@ -454,7 +458,12 @@ fn orphan_text(p: &ProviderStatus, own: &[&SubLayerStatus]) -> String {
         }
     }
     let mut phrases: Vec<String> = Vec::new();
-    for phrase in p.owner.evidence.iter().filter_map(evidence_phrase) {
+    for phrase in p
+        .owner
+        .evidence
+        .iter()
+        .filter_map(|e| evidence_phrase(LANG, e))
+    {
         if !phrases.contains(&phrase) {
             phrases.push(phrase);
         }

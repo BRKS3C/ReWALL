@@ -80,7 +80,7 @@ fn timed<R>(what: &str, path: &Path, query: impl FnOnce() -> R) -> R {
 /// "No se sabe", y el motivo habla del enlace.
 fn assert_unknown_by_link(what: &str, path: &Path, error: &ProbeError) {
     assert!(
-        error.reason.contains("enlace"),
+        error.reason.to_string().contains("enlace"),
         "{what}({}): el motivo no habla del enlace: {error}",
         path.display()
     );

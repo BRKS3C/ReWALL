@@ -45,7 +45,7 @@
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use rewall_model::ProbeError;
+use rewall_model::{ProbeError, ProbeReason, ProbeSubject};
 use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{
     FILE_COMPLETE_IF_OPLOCKED, FILE_OPEN, FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT,
@@ -71,7 +71,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
 
-use crate::{MAX_NT_PATH, short, win32_message};
+use crate::{MAX_NT_PATH, short, win32_error};
 
 // Tipos de unidad de `GetDriveTypeW` (`WinBase.h`). Están en `Win32_System_WindowsProgramming`
 // del crate `windows`, que no se activa solo por esto.
@@ -145,34 +145,18 @@ pub(crate) enum OpenError {
 
 impl OpenError {
     /// El motivo, para un [`ProbeError`].
-    pub(crate) fn reason(self) -> String {
+    pub(crate) fn reason(self) -> ProbeReason {
         match self {
-            Self::NotFound => "no existe".into(),
-            Self::Link => "la ruta pasa por un enlace (simbólico o junction) y ReWALL no sigue \
-                           enlaces: podría llevar a la red"
-                .into(),
-            Self::Offline => "la ruta pasa por un archivo o una carpeta de la nube, o que no está \
-                              entero en el disco, y ReWALL no lo descarga"
-                .into(),
-            Self::Reparse(tag) => format!(
-                "la ruta pasa por un punto de reanálisis (etiqueta 0x{tag:08X}) y ReWALL no lo sigue"
-            ),
-            Self::Oplock => "otro programa tiene reservado el archivo (oplock) y ReWALL no espera \
-                             a que lo suelte"
-                .into(),
-            Self::InUse => "otro programa tiene el archivo abierto para escribir en él (o sin \
-                            dejar leerlo), y ReWALL no lee un archivo que puede cambiar mientras lo \
-                            lee"
-                .into(),
-            Self::CaseSensitive => "la ruta pasa por una carpeta que distingue mayúsculas y \
-                                    minúsculas, y en ella la ruta (WFP la da en minúsculas) puede \
-                                    ser la de otro archivo"
-                .into(),
-            Self::IsDirectory => "es una carpeta, no un programa".into(),
-            Self::BadName => {
-                "la ruta lleva un elemento que no es un nombre de archivo (., .. o :)".into()
-            }
-            Self::Win32(code) => win32_message(code),
+            Self::NotFound => ProbeReason::NotFound,
+            Self::Link => ProbeReason::Link,
+            Self::Offline => ProbeReason::Offline,
+            Self::Reparse(tag) => ProbeReason::ReparsePoint { tag },
+            Self::Oplock => ProbeReason::Oplock,
+            Self::InUse => ProbeReason::InUse,
+            Self::CaseSensitive => ProbeReason::CaseSensitive,
+            Self::IsDirectory => ProbeReason::FolderNotProgram,
+            Self::BadName => ProbeReason::BadPathElement,
+            Self::Win32(code) => ProbeReason::Windows(win32_error(code)),
         }
     }
 }
@@ -219,36 +203,29 @@ pub(crate) struct LocalPath {
 
 impl LocalPath {
     /// Comprueba la ruta sin abrir nada (solo `GetDriveTypeW` sobre su letra). `what` es lo que
-    /// se quería comprobar, para el mensaje de error (`si existe C:\…`).
-    pub(crate) fn new(path: &Path, what: &str) -> Result<Self, ProbeError> {
-        let fail = |reason: String| ProbeError {
-            what: what.to_owned(),
+    /// se quería comprobar, para el error.
+    pub(crate) fn new(path: &Path, what: &ProbeSubject) -> Result<Self, ProbeError> {
+        let fail = |reason: ProbeReason| ProbeError {
+            what: what.clone(),
             reason,
         };
         let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
         let Some(root) = drive_root(&wide) else {
-            return Err(fail(
-                "no es una ruta de una unidad local (C:\\…); ReWALL no consulta rutas de red"
-                    .into(),
-            ));
+            return Err(fail(ProbeReason::NotLocalPath));
         };
         if wide.contains(&0) {
-            return Err(fail("la ruta lleva un carácter nulo".into()));
+            return Err(fail(ProbeReason::NulInPath));
         }
         if wide.len() >= MAX_PATH {
-            return Err(fail("la ruta es demasiado larga".into()));
+            return Err(fail(ProbeReason::PathTooLong));
         }
         // SAFETY: `root` es `X:\` terminado en cero y vive durante la llamada. GetDriveTypeW mira
         // la letra de unidad sin abrir nada en ella.
         match unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } {
             DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_CDROM | DRIVE_RAMDISK => {}
-            DRIVE_REMOTE => {
-                return Err(fail(
-                    "es una unidad de red; ReWALL no consulta rutas de red".into(),
-                ));
-            }
-            DRIVE_NO_ROOT_DIR => return Err(fail("esa unidad no existe".into())),
-            other => return Err(fail(format!("no se sabe qué tipo de unidad es ({other})"))),
+            DRIVE_REMOTE => return Err(fail(ProbeReason::NetworkDrive)),
+            DRIVE_NO_ROOT_DIR => return Err(fail(ProbeReason::NoSuchDrive)),
+            drive_type => return Err(fail(ProbeReason::UnknownDriveType { drive_type })),
         }
         wide.push(0);
         Ok(Self { wide })
@@ -583,7 +560,7 @@ impl Drop for OwnedHandle {
 }
 
 /// Un `ProbeError` con el motivo de un [`OpenError`].
-pub(crate) fn probe_error(what: String, error: OpenError) -> ProbeError {
+pub(crate) fn probe_error(what: ProbeSubject, error: OpenError) -> ProbeError {
     ProbeError {
         what,
         reason: error.reason(),
@@ -593,7 +570,9 @@ pub(crate) fn probe_error(what: String, error: OpenError) -> ProbeError {
 /// ¿Existe este archivo o esta carpeta? Solo rutas de unidades locales, abiertas sin seguir
 /// enlaces: si la ruta pasa por uno, no se sabe.
 pub(crate) fn file_exists(path: &Path) -> Result<bool, ProbeError> {
-    let what = format!("si existe {}", short(&path.to_string_lossy()));
+    let what = ProbeSubject::Exists {
+        path: short(&path.to_string_lossy()),
+    };
     let local = LocalPath::new(path, &what)?;
     match local.open_no_follow(FILE_READ_ATTRIBUTES, Want::Any) {
         Ok(_) => Ok(true),
@@ -617,22 +596,24 @@ const READ_CHUNK: usize = 256 * 1024;
 /// Si ocupa más de `max` bytes, no se lee; si crece mientras se lee (no debería, porque nadie
 /// puede escribirlo), se deja de leer al pasar de `max`.
 pub fn read_local_file(path: &Path, max: u64) -> Result<Vec<u8>, ProbeError> {
-    let what = format!("el contenido de {}", short(&path.to_string_lossy()));
-    let fail = |reason: String| ProbeError {
+    let what = ProbeSubject::Contents {
+        path: short(&path.to_string_lossy()),
+    };
+    let fail = |reason: ProbeReason| ProbeError {
         what: what.clone(),
         reason,
     };
-    let too_large = |size: u64| fail(format!("ocupa {size} bytes, más de los {max} que se leen"));
+    let too_large = |size: u64| fail(ProbeReason::TooLarge { size, max });
     let local = LocalPath::new(path, &what)?;
     let opened = match local.open_no_follow(FILE_GENERIC_READ, Want::File) {
         Ok(opened) => opened,
-        Err(OpenError::IsDirectory) => return Err(fail("es una carpeta, no un archivo".into())),
+        Err(OpenError::IsDirectory) => return Err(fail(ProbeReason::FolderNotFile)),
         Err(error) => return Err(fail(error.reason())),
     };
     let file = opened.file();
     let mut size = 0i64;
     // SAFETY: el handle es válido mientras viva `opened`; `size` es nuestro.
-    unsafe { GetFileSizeEx(file.raw(), &mut size) }.map_err(|e| fail(error_message(&e)))?;
+    unsafe { GetFileSizeEx(file.raw(), &mut size) }.map_err(|e| fail(windows_reason(&e)))?;
     let size = u64::try_from(size).unwrap_or(u64::MAX);
     if size > max {
         return Err(too_large(size));
@@ -653,10 +634,10 @@ pub fn read_local_file(path: &Path, max: u64) -> Result<Vec<u8>, ProbeError> {
                 None,
             )
         }
-        .map_err(|e| fail(error_message(&e)))?;
+        .map_err(|e| fail(windows_reason(&e)))?;
         let read = usize::try_from(read).unwrap_or(usize::MAX);
         let Some(part) = chunk.get(..read) else {
-            return Err(fail("Windows dijo haber leído más de lo que cabe".into()));
+            return Err(fail(ProbeReason::ReadOverflow));
         };
         if part.is_empty() {
             return Ok(bytes);
@@ -669,9 +650,12 @@ pub fn read_local_file(path: &Path, max: u64) -> Result<Vec<u8>, ProbeError> {
     }
 }
 
-/// El mensaje de un error de la API de Windows, con su número.
-fn error_message(error: &windows::core::Error) -> String {
-    WIN32_ERROR::from_error(error).map_or_else(|| error.message(), win32_message)
+/// Un error de la API de Windows, con su número si es de Win32.
+fn windows_reason(error: &windows::core::Error) -> ProbeReason {
+    WIN32_ERROR::from_error(error).map_or_else(
+        || ProbeReason::windows_message(error.message()),
+        |code| ProbeReason::Windows(win32_error(code)),
+    )
 }
 
 /// La misma ruta con sus mayúsculas reales (WFP la da en minúsculas), si es de una unidad local
@@ -682,7 +666,7 @@ fn error_message(error: &windows::core::Error) -> String {
 /// Se abre sin seguir enlaces, solo para leer sus atributos, y se pide su nombre normalizado
 /// (`GetFinalPathNameByHandleW`) al handle.
 pub(crate) fn real_case(path: &Path) -> Option<PathBuf> {
-    let local = LocalPath::new(path, "").ok()?;
+    let local = LocalPath::new(path, &ProbeSubject::AnyExists).ok()?;
     let opened = local.open_no_follow(FILE_READ_ATTRIBUTES, Want::Any).ok()?;
     let final_path = final_path_name(opened.file(), VOLUME_NAME_DOS)?;
     let final_path = strip_verbatim(&final_path)?;
@@ -784,13 +768,16 @@ pub(crate) mod tests {
             r"relativa\x.exe",
         ] {
             let err = file_exists(Path::new(path)).unwrap_err();
-            assert!(err.reason.contains("rutas de red"), "{path}: {err}");
+            assert!(
+                err.reason.to_string().contains("rutas de red"),
+                "{path}: {err}"
+            );
         }
         let err = file_exists(Path::new("C:\\a\0b")).unwrap_err();
-        assert!(err.reason.contains("nulo"), "{err}");
+        assert!(err.reason.to_string().contains("nulo"), "{err}");
         let long = format!(r"C:\{}", "x".repeat(MAX_PATH));
         let err = file_exists(Path::new(&long)).unwrap_err();
-        assert!(err.reason.contains("larga"), "{err}");
+        assert!(err.reason.to_string().contains("larga"), "{err}");
     }
 
     /// Una carpeta temporal propia con un archivo de nombre en mayúsculas y minúsculas; se borra
@@ -901,7 +888,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(reparse_policy(offline, 0), Err(OpenError::Offline));
         }
-        assert!(OpenError::Link.reason().contains("enlace"));
+        assert!(OpenError::Link.reason().to_string().contains("enlace"));
     }
 
     #[test]
@@ -911,11 +898,11 @@ pub(crate) mod tests {
         assert_eq!(share_for(FILE_READ_DATA), SHARE_NO_WRITE);
         assert_eq!(share_for(FILE_READ_ATTRIBUTES), SHARE_ALL);
         assert_eq!(SHARE_NO_WRITE.0 & FILE_SHARE_WRITE.0, 0);
-        assert!(OpenError::InUse.reason().contains("escribir"));
+        assert!(OpenError::InUse.reason().to_string().contains("escribir"));
     }
 
     fn local(path: &str) -> LocalPath {
-        LocalPath::new(Path::new(path), "test").expect("ruta local")
+        LocalPath::new(Path::new(path), &ProbeSubject::AnyExists).expect("ruta local")
     }
 
     #[test]
@@ -988,7 +975,7 @@ pub(crate) mod tests {
         assert_eq!(read_local_file(&tree.file, max).as_ref(), Ok(&bytes));
         // Un byte más que el máximo: no se lee.
         let error = read_local_file(&tree.file, max - 1).expect_err("pasa del máximo");
-        assert!(error.reason.contains("bytes"), "{error}");
+        assert!(error.reason.to_string().contains("bytes"), "{error}");
         // Vacío.
         std::fs::write(&tree.file, b"").expect("se vacía el archivo");
         assert_eq!(read_local_file(&tree.file, max), Ok(Vec::new()));
@@ -999,17 +986,20 @@ pub(crate) mod tests {
         let tree = TempTree::new("leer-no");
         let missing = tree.file.with_file_name("no-existe.xml");
         let error = read_local_file(&missing, 1024).expect_err("no existe");
-        assert!(error.reason.contains("no existe"), "{error}");
+        assert!(error.reason.to_string().contains("no existe"), "{error}");
         let dir = tree.file.parent().unwrap();
         let error = read_local_file(dir, 1024).expect_err("es una carpeta");
-        assert!(error.reason.contains("carpeta"), "{error}");
+        assert!(error.reason.to_string().contains("carpeta"), "{error}");
         for path in [
             r"\\192.0.2.1\recurso\state.xml",
             r"\\?\C:\Windows\win.ini",
             r"relativa\state.xml",
         ] {
             let error = read_local_file(Path::new(path), 1024).expect_err(path);
-            assert!(error.reason.contains("rutas de red"), "{path}: {error}");
+            assert!(
+                error.reason.to_string().contains("rutas de red"),
+                "{path}: {error}"
+            );
         }
     }
 
@@ -1021,7 +1011,7 @@ pub(crate) mod tests {
             .open(&tree.file)
             .expect("se abre para escribir");
         let error = read_local_file(&tree.file, 1024).expect_err("puede cambiar mientras se lee");
-        assert!(error.reason.contains("escribir"), "{error}");
+        assert!(error.reason.to_string().contains("escribir"), "{error}");
     }
 
     #[test]
@@ -1033,7 +1023,7 @@ pub(crate) mod tests {
         let error =
             crate::test_support::query_with_oplock(oplock, move || read_local_file(&path, 1024))
                 .expect_err("con el oplock de otro, no se lee");
-        assert!(error.reason.contains("oplock"), "{error}");
+        assert!(error.reason.to_string().contains("oplock"), "{error}");
     }
 
     #[test]
@@ -1132,14 +1122,14 @@ pub(crate) mod tests {
         let path = tree.lower("App.exe");
         assert_eq!(real_case(&path), None, "{}", path.display());
         let error = file_exists(&path).expect_err("la ruta es ambigua: no se sabe");
-        assert!(error.reason.contains("mayúsculas"), "{error}");
+        assert!(error.reason.to_string().contains("mayúsculas"), "{error}");
         let error =
             crate::identity::program_identity(&path).expect_err("la ruta es ambigua: no se sabe");
-        assert!(error.reason.contains("mayúsculas"), "{error}");
+        assert!(error.reason.to_string().contains("mayúsculas"), "{error}");
         // También si la carpeta está en medio de la ruta.
         let inside = tree.lower(r"Sub\Programa.EXE");
         let error = file_exists(&inside).expect_err("la ruta es ambigua: no se sabe");
-        assert!(error.reason.contains("mayúsculas"), "{error}");
+        assert!(error.reason.to_string().contains("mayúsculas"), "{error}");
     }
 
     #[test]
@@ -1149,6 +1139,11 @@ pub(crate) mod tests {
             case_policy(FILE_CS_FLAG_CASE_SENSITIVE_DIR),
             Err(OpenError::CaseSensitive)
         );
-        assert!(OpenError::CaseSensitive.reason().contains("mayúsculas"));
+        assert!(
+            OpenError::CaseSensitive
+                .reason()
+                .to_string()
+                .contains("mayúsculas")
+        );
     }
 }

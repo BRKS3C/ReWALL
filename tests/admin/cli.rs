@@ -20,7 +20,7 @@ use rewall_diag::Diagnosis;
 use rewall_sys::console::send_ctrl_break;
 use rewall_sys::wfp::test_support::{TEST_BLOCK_ADDR, TEST_BLOCK_PORT, TestBlockSession};
 
-use super::require_admin;
+use super::{cli_json, require_admin};
 
 /// `CREATE_NEW_PROCESS_GROUP`: el hijo es su propio grupo, para mandarle Ctrl+Break solo a él.
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -57,7 +57,7 @@ fn status_en_vivo_dice_la_recogida_de_eventos() {
     );
     let (code, json, err) = rewall(&["status", "--json"]);
     assert_eq!(code, exit::OK, "{err}");
-    let report: rewall_diag::StatusReport = serde_json::from_str(&json).expect("JSON");
+    let report = cli_json::status(serde_json::from_str(&json).expect("JSON"));
     println!(
         "status en vivo: {} subcapas, {} proveedores, {} huérfanos, {} empates",
         report.sublayers.len(),
@@ -73,7 +73,7 @@ fn why_en_vivo_explica_curl_de_windows() {
     let curl = std::env::var("SystemRoot").expect("SystemRoot") + r"\System32\curl.exe";
     let (code, json, err) = rewall(&["why", &curl, "--json"]);
     assert_eq!(code, exit::OK, "{err}");
-    let d: Diagnosis = serde_json::from_str(&json).expect("JSON");
+    let d = cli_json::diagnosis(serde_json::from_str(&json).expect("JSON"));
     assert_eq!(
         d.program.path.as_deref().map(str::to_lowercase),
         Some(curl.to_lowercase())
@@ -115,7 +115,7 @@ const LOG_TIMEOUT: Duration = Duration::from_secs(30);
 fn group_of(json: &str, filter_id: u64) -> Option<(u64, Diagnosis)> {
     let value: serde_json::Value = serde_json::from_str(json).expect("JSON de why --last");
     value["relevant"].as_array()?.iter().find_map(|group| {
-        let d: Diagnosis = serde_json::from_value(group["diagnosis"].clone()).ok()?;
+        let d = cli_json::diagnosis(group["diagnosis"].clone());
         (d.filter_id == Some(filter_id)).then(|| (group["count"].as_u64().unwrap_or(0), d))
     })
 }
@@ -280,7 +280,7 @@ fn ca4_los_descartes_del_firewall_de_windows_son_caso_a_o_e() {
     assert_eq!(code, exit::OK, "why --last --json: {err}");
     let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
     for group in value["relevant"].as_array().expect("relevant") {
-        let d: Diagnosis = serde_json::from_value(group["diagnosis"].clone()).expect("diagnóstico");
+        let d = cli_json::diagnosis(group["diagnosis"].clone());
         assert!(d.filter_id.is_some(), "un grupo que importa sin filtro");
     }
     for group in value["noise"].as_array().expect("noise") {
@@ -402,7 +402,8 @@ fn why_watch_explica_un_descarte_real_y_ctrl_break_cancela_la_suscripcion() {
     let is_ours = |line: &str| {
         serde_json::from_str::<serde_json::Value>(line)
             .ok()
-            .and_then(|v| serde_json::from_value::<Diagnosis>(v["diagnosis"].clone()).ok())
+            .filter(|v| v["diagnosis"].is_object())
+            .map(|v| cli_json::diagnosis(v["diagnosis"].clone()))
             .is_some_and(|d| d.filter_id == Some(filter_id))
     };
     let mut explained = None;

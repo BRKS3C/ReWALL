@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use rewall_model::{ProbeError, ProgramIdentity, Signature};
+use rewall_model::{ProbeError, ProbeSubject, ProgramIdentity, Signature};
 #[cfg(doc)]
 use signature::SignerId;
 use signature::Verified;
@@ -24,7 +24,9 @@ use crate::{short, signature, version};
 /// La identidad del ejecutable de esta ruta. `Ok(None)` si no existe; `ProbeError` si es una
 /// carpeta o si la ruta pasa por un enlace, entre otros.
 pub(crate) fn program_identity(path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
-    let what = format!("la identidad de {}", short(&path.to_string_lossy()));
+    let what = ProbeSubject::Identity {
+        path: short(&path.to_string_lossy()),
+    };
     let local = LocalPath::new(path, &what)?;
     let opened = match local.open_no_follow(FILE_GENERIC_READ, Want::File) {
         Ok(opened) => opened,
@@ -178,7 +180,7 @@ mod tests {
         let program = tree.program.clone();
         let error = query_with_oplock(oplock, move || program_identity(&program))
             .expect_err("con el oplock de otro, no se sabe");
-        assert!(error.reason.contains("oplock"), "{error}");
+        assert!(error.reason.to_string().contains("oplock"), "{error}");
     }
 
     #[test]
@@ -218,13 +220,13 @@ mod tests {
         let _writer = writer(&tree.program);
         let error = program_identity(&tree.program)
             .expect_err("puede cambiar entre la firma y la versión: no se sabe");
-        assert!(error.reason.contains("escribir"), "{error}");
+        assert!(error.reason.to_string().contains("escribir"), "{error}");
     }
 
     #[test]
     fn un_mui_que_otro_esta_escribiendo_no_se_usa() {
         let tree = MuiTree::new("escritor-mui", Some(windows_mui("cmd.exe")));
-        let local = LocalPath::new(&tree.program, "test").expect("ruta local");
+        let local = LocalPath::new(&tree.program, &ProbeSubject::AnyExists).expect("ruta local");
         let opened = local
             .open_no_follow(FILE_GENERIC_READ, Want::File)
             .expect("se abre el programa");

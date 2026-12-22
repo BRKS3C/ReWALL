@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 
 use rewall_model::probe::{Signature, VersionInfo};
 use rewall_model::{
-    KnownFolder, ProbeError, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry,
+    KnownFolder, ProbeError, ProbeReason, ProbeSubject, ProgramIdentity, ServiceState,
+    SignatureReason, SystemProbe, UninstallEntry, UnreadableDrive,
 };
 
 /// Lo más que guarda cada mapa.
@@ -151,7 +152,77 @@ impl<T: Bytes> Bytes for Answer<T> {
     fn heap_bytes(&self) -> usize {
         match self {
             Ok(value) => value.heap_bytes(),
-            Err(e) => e.what.len().saturating_add(e.reason.len()),
+            Err(e) => e.heap_bytes(),
+        }
+    }
+}
+
+impl Bytes for ProbeError {
+    fn heap_bytes(&self) -> usize {
+        let what = match &self.what {
+            ProbeSubject::Service { name: text }
+            | ProbeSubject::Exists { path: text }
+            | ProbeSubject::NtPath { path: text }
+            | ProbeSubject::DosPath { path: text }
+            | ProbeSubject::Identity { path: text }
+            | ProbeSubject::Contents { path: text } => text.len(),
+            ProbeSubject::DriveLetters
+            | ProbeSubject::InstalledPrograms
+            | ProbeSubject::Folder { .. }
+            | ProbeSubject::AnyExists
+            | ProbeSubject::AnyDosPath
+            | ProbeSubject::AnyService
+            | ProbeSubject::AnyFolder
+            | ProbeSubject::AnyIdentity => 0,
+        };
+        // Uno a uno: si un motivo nuevo lleva texto, tiene que contarse.
+        let reason = match &self.reason {
+            ProbeReason::Windows(error) | ProbeReason::Registry { error, .. } => {
+                error.message.len()
+            }
+            ProbeReason::UnreadableDrives { drives } => drives
+                .iter()
+                .map(|d| {
+                    size_of::<UnreadableDrive>()
+                        .saturating_add(d.drive.len())
+                        .saturating_add(d.error.message.len())
+                })
+                .fold(0, usize::saturating_add),
+            ProbeReason::TooManyOwners
+            | ProbeReason::NotLocalPath
+            | ProbeReason::NetworkDrive
+            | ProbeReason::NoSuchDrive
+            | ProbeReason::UnknownDriveType { .. }
+            | ProbeReason::NulInPath
+            | ProbeReason::PathTooLong
+            | ProbeReason::NtPathTooLong
+            | ProbeReason::BadPathElement
+            | ProbeReason::NotFound
+            | ProbeReason::Link
+            | ProbeReason::Offline
+            | ProbeReason::ReparsePoint { .. }
+            | ProbeReason::Oplock
+            | ProbeReason::InUse
+            | ProbeReason::CaseSensitive
+            | ProbeReason::FolderNotProgram
+            | ProbeReason::FolderNotFile
+            | ProbeReason::TooLarge { .. }
+            | ProbeReason::ReadOverflow
+            | ProbeReason::NoNtPath
+            | ProbeReason::DriveListTooLong { .. }
+            | ProbeReason::BadServiceName
+            | ProbeReason::ServiceConfigSizeMissing
+            | ProbeReason::ServiceConfigSizeUnexpected { .. } => 0,
+        };
+        what.saturating_add(reason)
+    }
+}
+
+impl Bytes for SignatureReason {
+    fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Windows(error) | Self::RootStore { error } => error.message.len(),
+            Self::UserRoot | Self::NoChain | Self::TooLarge { .. } | Self::NotExecutable => 0,
         }
     }
 }
@@ -175,10 +246,10 @@ impl Bytes for Signature {
         match self {
             Self::Valid { signer, .. } => signer.heap_bytes(),
             Self::Invalid { signer, reason, .. } => {
-                signer.heap_bytes().saturating_add(reason.len())
+                signer.heap_bytes().saturating_add(reason.heap_bytes())
             }
             Self::Unsigned { .. } => 0,
-            Self::Unknown { reason } => reason.len(),
+            Self::Unknown { reason } => reason.heap_bytes(),
         }
     }
 }
@@ -237,41 +308,42 @@ impl SystemProbe for CachedProbe<'_> {
 /// Una sonda que no pregunta nada: todo queda "no se pudo comprobar", con el motivo. Para lo que
 /// pasa de un tope (los dueños de `rewall status`): lo que no se comprueba nunca sale "no
 /// instalado".
-pub(crate) struct Unchecked(pub &'static str);
+pub(crate) struct Unchecked(pub ProbeReason);
 
 impl Unchecked {
-    fn error(&self, what: &str) -> ProbeError {
+    fn error(&self, what: ProbeSubject) -> ProbeError {
         ProbeError {
-            what: what.to_owned(),
-            reason: self.0.to_owned(),
+            what,
+            reason: self.0.clone(),
         }
     }
 }
 
 impl SystemProbe for Unchecked {
     fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
-        Err(self.error("si existe un archivo"))
+        Err(self.error(ProbeSubject::AnyExists))
     }
     fn nt_to_dos_path(&self, _: &str) -> Result<Option<PathBuf>, ProbeError> {
-        Err(self.error("la ruta normal de una ruta NT"))
+        Err(self.error(ProbeSubject::AnyDosPath))
     }
     fn service_state(&self, _: &str) -> Result<ServiceState, ProbeError> {
-        Err(self.error("un servicio"))
+        Err(self.error(ProbeSubject::AnyService))
     }
     fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
-        Err(self.error("los programas instalados"))
+        Err(self.error(ProbeSubject::InstalledPrograms))
     }
     fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
-        Err(self.error("una carpeta del sistema"))
+        Err(self.error(ProbeSubject::AnyFolder))
     }
     fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
-        Err(self.error("la identidad de un programa"))
+        Err(self.error(ProbeSubject::AnyIdentity))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rewall_model::{WindowsCode, WindowsError};
     use std::cell::Cell;
 
     #[derive(Default)]
@@ -325,6 +397,14 @@ mod tests {
         assert_eq!(cached.files.borrow().len(), MAX_ENTRIES);
     }
 
+    /// Un error de Windows con este mensaje.
+    fn windows(message: &str) -> WindowsError {
+        WindowsError {
+            code: WindowsCode::Unquoted,
+            message: message.to_owned(),
+        }
+    }
+
     /// Responde con lo que le preguntan: rutas y textos tan largos como la pregunta.
     struct Echo;
 
@@ -337,8 +417,10 @@ mod tests {
         }
         fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
             Err(ProbeError {
-                what: name.to_owned(),
-                reason: name.to_owned(),
+                what: ProbeSubject::Service {
+                    name: name.to_owned(),
+                },
+                reason: ProbeReason::windows_message(name),
             })
         }
         fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
@@ -354,7 +436,9 @@ mod tests {
                     description: Some(text.clone()),
                     ..Default::default()
                 }),
-                signature: rewall_model::probe::Signature::Unknown { reason: text },
+                signature: rewall_model::probe::Signature::Unknown {
+                    reason: SignatureReason::Windows(windows(&text)),
+                },
             }))
         }
     }
@@ -364,7 +448,16 @@ mod tests {
     fn retained(cached: &CachedProbe<'_>) -> usize {
         let path = |p: &PathBuf| p.as_os_str().len();
         let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
-        let error = |e: &ProbeError| e.what.len() + e.reason.len();
+        let error = |e: &ProbeError| match (&e.what, &e.reason) {
+            (ProbeSubject::Service { name }, ProbeReason::Windows(w)) => {
+                name.len() + w.message.len()
+            }
+            other => panic!("`Echo` no da ese error: {other:?}"),
+        };
+        let reason = |r: &SignatureReason| match r {
+            SignatureReason::Windows(w) => w.message.len(),
+            other => panic!("`Echo` no da ese motivo: {other:?}"),
+        };
         let files: usize = cached
             .files
             .borrow()
@@ -407,9 +500,11 @@ mod tests {
                                     text(signer)
                                 }
                                 rewall_model::probe::Signature::Invalid {
-                                    signer, reason, ..
-                                } => text(signer) + reason.len(),
-                                rewall_model::probe::Signature::Unknown { reason } => reason.len(),
+                                    signer,
+                                    reason: r,
+                                    ..
+                                } => text(signer) + reason(r),
+                                rewall_model::probe::Signature::Unknown { reason: r } => reason(r),
                                 rewall_model::probe::Signature::Unsigned { .. } => 0,
                             }
                         }
@@ -457,12 +552,12 @@ mod tests {
 
     #[test]
     fn la_sonda_que_no_comprueba_nada_siempre_da_error() {
-        let probe = Unchecked("hay demasiados");
+        let probe = Unchecked(ProbeReason::TooManyOwners);
         assert!(probe.file_exists(Path::new("C:\\x")).is_err());
         assert!(probe.uninstall_entries().is_err());
         assert_eq!(
             probe.service_state("x").unwrap_err().reason,
-            "hay demasiados"
+            ProbeReason::TooManyOwners
         );
     }
 

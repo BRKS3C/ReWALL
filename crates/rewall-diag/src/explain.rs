@@ -16,8 +16,9 @@ use rewall_model::{
 
 use crate::diagnosis::{
     Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, ExceptionReason,
-    FilterSummary, IdentityStatus, InstallState, LayerSimulation, LayerSummary, OthersAllowed,
-    OwnerCategory, OwnerStatus, Program, ProviderSummary, RewallPosition, SubLayerSummary, Verdict,
+    FilterSummary, IdentityStatus, InstallState, LayerSimulation, LayerSummary, Note,
+    OthersAllowed, OwnerCategory, OwnerName, OwnerStatus, Program, ProviderSummary, RewallPosition,
+    SubLayerSummary, Verdict,
 };
 use crate::eval::eval_field;
 use crate::owner;
@@ -61,11 +62,9 @@ pub fn explain_event(
             ..
         } => (filter_id, Some(layer_id), false),
         NetEventKind::CapabilityDrop { filter_id, .. } => (filter_id, None, true),
-        NetEventKind::Other(kind) => {
+        NetEventKind::Other(event_type) => {
             diagnosis.verdict = Verdict::Unknown;
-            diagnosis.notes.push(format!(
-                "El evento no es un descarte (tipo {kind}): no hay nada que explicar."
-            ));
+            diagnosis.notes.push(Note::NotADrop { event_type });
             return diagnosis;
         }
     };
@@ -79,9 +78,7 @@ pub fn explain_event(
         Some(id) => {
             let info = snapshot.layer_by_id(id);
             if info.is_none() {
-                notes.push(format!(
-                    "La capa {id} del evento no está en la foto de WFP."
-                ));
+                notes.push(Note::LayerMissing { layer_id: id });
             }
             info
         }
@@ -91,24 +88,20 @@ pub fn explain_event(
     if let Some(layer) = &diagnosis.layer
         && layer.discard
     {
-        notes.push(format!(
-            "La capa {} es de descartes: solo ve lo que ya se descartó.",
-            layer.name
-        ));
+        notes.push(Note::DiscardLayer {
+            layer: layer.name.clone(),
+        });
     }
 
     let Some(filter) = filter else {
         if capability {
             diagnosis.strength = Some(BlockStrength::Capability);
             diagnosis.case = Some(Case::Capability);
-            notes.push(capability_note());
+            notes.push(Note::Capability);
         } else {
             diagnosis.case = Some(Case::FilterGone);
             diagnosis.actions.push(Action::Retry);
-            notes.push(format!(
-                "El filtro {filter_id} ya no existe: era de una sesión dinámica que ya se cerró o \
-                 se borró después del descarte."
-            ));
+            notes.push(Note::FilterGone { filter_id });
         }
         diagnosis.notes = notes;
         return diagnosis;
@@ -117,12 +110,11 @@ pub fn explain_event(
     if let Some(layer) = layer_info
         && layer.key != filter.layer_key
     {
-        notes.push(format!(
-            "El filtro {} está en otra capa ({}) que la del evento ({}).",
-            filter.filter_id,
-            layer_label(&filter.layer_key),
-            layer_label(&layer.key)
-        ));
+        notes.push(Note::OtherLayer {
+            filter_id: filter.filter_id,
+            filter_layer: layer_label(&filter.layer_key),
+            event_layer: layer_label(&layer.key),
+        });
     }
 
     // Pasos 3 a 8 y 10.
@@ -218,23 +210,15 @@ pub fn explain_program(
         (_, None) => {}
     }
     if query.app_id.is_none() {
-        notes.push(
-            "No se dijo qué programa es: las reglas de un programa concreto quedan en \
-             «depende»."
-                .to_owned(),
-        );
+        notes.push(Note::ProgramNotGiven);
     }
     if simulation
         .iter()
         .flat_map(|s| &s.exceptions)
         .any(|e| e.reason == ExceptionReason::SameWeight)
     {
-        notes.push(
-            "Hay filtros del mismo peso que el que decide, y Windows no documenta en qué orden \
-             los consulta: ReWALL da por bueno el filtro normal (fue lo que pasó en el caso real \
-             de amwall) y cita el otro como excepción."
-                .to_owned(),
-        );
+        // ReWALL da por bueno el filtro normal, que fue lo que pasó en el caso real de amwall.
+        notes.push(Note::SameWeightFilters);
     }
     diagnosis.simulation = simulation;
     diagnosis.notes = notes;
@@ -271,7 +255,7 @@ fn provider_of<'a>(snapshot: &'a WfpSnapshot, filter: &'a Filter) -> Option<(&'a
 /// Pasos 3 a 10 para el filtro que bloquea (de un evento o del simulador).
 fn analyze_block(
     diagnosis: &mut Diagnosis,
-    notes: &mut Vec<String>,
+    notes: &mut Vec<Note>,
     snapshot: &WfpSnapshot,
     filter: &Filter,
     capability: bool,
@@ -281,10 +265,9 @@ fn analyze_block(
     // Paso 3: la subcapa.
     let sublayer = snapshot.sublayer(&filter.sublayer_key);
     if sublayer.is_none() {
-        notes.push(format!(
-            "La subcapa {} del filtro no está en la foto de WFP.",
-            filter.sublayer_key
-        ));
+        notes.push(Note::SubLayerMissing {
+            key: filter.sublayer_key.clone(),
+        });
     }
     diagnosis.sublayer = sublayer.map(sublayer_summary);
 
@@ -292,9 +275,7 @@ fn analyze_block(
     let provider_key = snapshot.effective_provider(filter);
     let provider = provider_key.and_then(|k| snapshot.provider(k));
     if let (Some(key), None) = (provider_key, provider) {
-        notes.push(format!(
-            "El proveedor {key} del filtro no está en la foto de WFP."
-        ));
+        notes.push(Note::ProviderMissing { key: key.clone() });
     }
     diagnosis.provider = provider.map(|p| provider_summary(p, filter.provider_key.is_none()));
 
@@ -306,10 +287,9 @@ fn analyze_block(
             Some(ActionStrength::HardBlock) => BlockStrength::Hard,
             Some(ActionStrength::Callout) => BlockStrength::Callout,
             _ => {
-                notes.push(format!(
-                    "La acción del filtro ({}) no es un bloqueo: el descarte lo decidió otra cosa.",
-                    filter.action.action_type.name()
-                ));
+                notes.push(Note::NotABlock {
+                    action: filter.action.action_type.name().to_owned(),
+                });
                 BlockStrength::NotABlock
             }
         }
@@ -641,7 +621,7 @@ fn actions(
     app_id: Option<&str>,
 ) -> Vec<Action> {
     let rewall_wins = arbitration.is_some_and(|a| a.rewall == RewallPosition::Above);
-    let hard_permit = |overrides: String| {
+    let hard_permit = |overrides: OwnerName| {
         app_id
             .filter(|a| !a.is_empty() && rewall_wins)
             .map(|a| Action::HardPermit {
@@ -688,39 +668,25 @@ fn actions(
     actions
 }
 
-fn capability_note() -> String {
-    "La app no declara en su manifiesto que necesite la red (capacidades de las apps de la \
-     Store): Windows la bloquea y ReWALL no puede cambiarlo."
-        .to_owned()
-}
-
 fn case_notes(
     case: Option<Case>,
     filter: &Filter,
     owner: &OwnerStatus,
     arbitration: Option<&Arbitration>,
-) -> Vec<String> {
+) -> Vec<Note> {
     let mut notes = Vec::new();
     match case {
-        Some(Case::Capability) => notes.push(capability_note()),
-        Some(Case::Callout) => notes.push(
-            "Lo decide un driver (callout), que puede vetar incluso un permiso duro: ReWALL solo \
-             puede explicarlo."
-                .to_owned(),
-        ),
-        Some(Case::ForeignBelow) => notes.push(format!(
-            "Un permiso duro de ReWALL anularía este bloqueo de {}: si es el kill switch de una \
-             VPN, el programa saldría por fuera de ella.",
-            owner.name
-        )),
+        Some(Case::Capability) => notes.push(Note::Capability),
+        Some(Case::Callout) => notes.push(Note::Callout),
+        Some(Case::ForeignBelow) => notes.push(Note::HardPermitOverrides {
+            owner: owner.name.clone(),
+        }),
         Some(Case::ForeignAboveOrTie)
             if arbitration.is_some_and(|a| a.rewall == RewallPosition::Tie) =>
         {
-            notes.push(format!(
-                "La subcapa que bloquea pesa lo mismo que la de ReWALL \
-                 ({REWALL_SUBLAYER_WEIGHT:#06X}): con un empate, Windows no garantiza cuál de \
-                 las dos decide antes."
-            ));
+            notes.push(Note::TieWithRewall {
+                weight: REWALL_SUBLAYER_WEIGHT,
+            });
         }
         _ => {}
     }
@@ -730,20 +696,15 @@ fn case_notes(
             Some(Case::WindowsFirewall | Case::ForeignBelow | Case::ForeignAboveOrTie) | None
         )
     {
-        notes.push(format!("No se sabe si {} sigue instalado.", owner.name));
+        notes.push(Note::OwnerUnknown {
+            owner: owner.name.clone(),
+        });
     }
     if case == Some(Case::Orphan) && filter.is_persistent() {
-        notes.push(
-            "El filtro es persistente: Windows lo guarda y lo vuelve a aplicar en cada arranque, \
-             aunque se desinstale el programa que lo creó."
-                .to_owned(),
-        );
+        notes.push(Note::PersistentOrphan);
     }
     if case.is_none() {
-        notes.push(
-            "No se puede saber si una regla de ReWALL podría ganarle: falta la subcapa del filtro."
-                .to_owned(),
-        );
+        notes.push(Note::CannotCompare);
     }
     notes
 }

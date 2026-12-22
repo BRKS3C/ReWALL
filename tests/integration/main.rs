@@ -2,6 +2,7 @@
 //! `tests/README.md`). Los prompts siguientes añaden aquí sus módulos.
 
 mod cli;
+mod cli_json;
 mod diag_amwall;
 mod golden;
 mod live_probe;

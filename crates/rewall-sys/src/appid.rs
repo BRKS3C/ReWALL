@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use rewall_model::ProbeError;
+use rewall_model::{ProbeError, ProbeReason, ProbeSubject};
 use windows::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, VOLUME_NAME_NT};
 
 use crate::files::{LocalPath, Want, final_path_name, probe_error};
@@ -24,7 +24,9 @@ const DEVICE_PREFIX: &str = r"\device\";
 
 /// La ruta NT, con las letras ASCII en minúsculas, de un archivo que existe en una unidad local.
 pub(crate) fn dos_to_nt_path(path: &Path) -> Result<String, ProbeError> {
-    let what = format!("la ruta NT de {}", short(&path.to_string_lossy()));
+    let what = ProbeSubject::NtPath {
+        path: short(&path.to_string_lossy()),
+    };
     let local = LocalPath::new(path, &what)?;
     let opened = local
         .open_no_follow(FILE_READ_ATTRIBUTES, Want::Any)
@@ -33,9 +35,9 @@ pub(crate) fn dos_to_nt_path(path: &Path) -> Result<String, ProbeError> {
     let nt = final_path_name(opened.file(), VOLUME_NAME_NT)
         .map(|nt| nt.to_ascii_lowercase())
         .filter(|nt| nt.starts_with(DEVICE_PREFIX))
-        .ok_or_else(|| ProbeError {
+        .ok_or(ProbeError {
             what,
-            reason: "Windows no dio la ruta NT del archivo abierto".into(),
+            reason: ProbeReason::NoNtPath,
         })?;
     Ok(nt)
 }
@@ -67,7 +69,7 @@ mod tests {
     /// La ruta NT que da WFP para una ruta local de los tests (que no pasa por enlaces), con
     /// `FwpmGetAppIdFromFileName0`: UTF-16 con ceros al final.
     fn wfp_app_id(path: &Path) -> String {
-        let local = LocalPath::new(path, "test").expect("ruta local");
+        let local = LocalPath::new(path, &ProbeSubject::AnyExists).expect("ruta local");
         let mut raw: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
         // SAFETY: la ruta termina en cero y vive durante la llamada; `raw` es nuestro y WFP
         // deja en él un blob suyo, que pasa enseguida a `AppIdBlob` para liberarlo.
@@ -125,7 +127,10 @@ mod tests {
     fn una_ruta_de_red_no_se_abre() {
         for path in [r"\\192.0.2.1\recurso\x.exe", r"\\?\UNC\192.0.2.1\r\x.exe"] {
             let err = dos_to_nt_path(Path::new(path)).unwrap_err();
-            assert!(err.reason.contains("rutas de red"), "{path}: {err}");
+            assert!(
+                err.reason.to_string().contains("rutas de red"),
+                "{path}: {err}"
+            );
         }
     }
 }

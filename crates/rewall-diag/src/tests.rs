@@ -11,9 +11,10 @@ use rewall_model::flags::filter::{CLEAR_ACTION_RIGHT, PERSISTENT};
 use rewall_model::identity::{REWALL_PROVIDER, REWALL_SUBLAYER, REWALL_SUBLAYER_WEIGHT};
 use rewall_model::{
     ActionType, Condition, ConditionValue, Direction, Filter, FilterAction, Flags, Guid, Key,
-    KnownFolder, LayerInfo, MatchType, NetEvent, NetEventKind, ProbeError, ProgramIdentity,
-    Provider, RequestedWeight, ServiceState, Signature, SignatureSource, SnapshotParts, StartType,
-    SubLayer, SystemProbe, UninstallEntry, UtcTime, VersionInfo, WfpSnapshot, wellknown as wk,
+    KnownFolder, Lang, LayerInfo, MatchType, NetEvent, NetEventKind, ProbeError, ProbeReason,
+    ProbeSubject, ProgramIdentity, Provider, RequestedWeight, ServiceState, Signature,
+    SignatureSource, SnapshotParts, StartType, SubLayer, SystemProbe, UninstallEntry, UtcTime,
+    VersionInfo, WfpSnapshot, wellknown as wk,
 };
 
 use crate::explain::position;
@@ -23,11 +24,13 @@ use crate::owner::MAX_OWN_PROGRAMS;
 mod dueno;
 /// La identidad del programa del prompt 10: nombre legible, editor y firma.
 mod identidad;
+/// Los dos idiomas (prompt 18).
+mod idiomas;
 /// Lo que se imprime (prompt 13): textos limpios, detalles y `rewall status`.
 mod salida;
 use crate::{
-    Action, BlockStrength, Case, Diagnosis, Evidence, InstallState, OwnerCategory, Query,
-    RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,
+    Action, BlockStrength, Case, Diagnosis, Evidence, InstallState, OwnerCategory, OwnerName,
+    Query, RewallPosition, Verdict, explain_event, explain_program, render_json, render_text,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -96,8 +99,8 @@ impl SystemProbe for FakeProbe {
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
         if self.paths_fail {
             return Err(ProbeError {
-                what: "la ruta normal de una ruta NT".into(),
-                reason: "no se pueden leer las unidades".into(),
+                what: ProbeSubject::AnyDosPath,
+                reason: ProbeReason::windows_message("no se pueden leer las unidades"),
             });
         }
         let Some(rest) = nt_path.strip_prefix(VOLUME) else {
@@ -111,8 +114,8 @@ impl SystemProbe for FakeProbe {
     fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
         if self.services_fail {
             return Err(ProbeError {
-                what: format!("el servicio {name}"),
-                reason: "acceso denegado".into(),
+                what: ProbeSubject::Service { name: name.into() },
+                reason: denied(),
             });
         }
         Ok(self
@@ -126,8 +129,8 @@ impl SystemProbe for FakeProbe {
         self.uninstall_reads.set(self.uninstall_reads.get() + 1);
         if self.uninstall_fail {
             return Err(ProbeError {
-                what: "los programas instalados".into(),
-                reason: "acceso denegado".into(),
+                what: ProbeSubject::InstalledPrograms,
+                reason: denied(),
             });
         }
         Ok(self.uninstall.clone())
@@ -136,8 +139,8 @@ impl SystemProbe for FakeProbe {
     fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
         if self.identity_fail {
             return Err(ProbeError {
-                what: "la identidad del programa".into(),
-                reason: "acceso denegado".into(),
+                what: ProbeSubject::AnyIdentity,
+                reason: denied(),
             });
         }
         let path = path.to_string_lossy();
@@ -160,8 +163,8 @@ impl SystemProbe for FakeProbe {
     fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
         if self.folders_fail {
             return Err(ProbeError {
-                what: "la carpeta de programas".into(),
-                reason: "acceso denegado".into(),
+                what: ProbeSubject::AnyFolder,
+                reason: denied(),
             });
         }
         Ok(Some(PathBuf::from(match folder {
@@ -323,16 +326,46 @@ fn foreign(weight: u16, service: Option<&str>) -> WfpSnapshot {
     )
 }
 
-/// El texto en una sola línea: las frases se pueden partir en cualquier espacio.
+/// Lo que dice Windows cuando no deja mirar algo.
+fn denied() -> ProbeReason {
+    ProbeReason::windows_message("acceso denegado")
+}
+
+/// Un error cualquiera, por acceso denegado.
+fn denied_error() -> ProbeError {
+    ProbeError {
+        what: ProbeSubject::AnyService,
+        reason: denied(),
+    }
+}
+
+/// Las notas del diagnóstico, redactadas en español.
+fn notes(diagnosis: &Diagnosis) -> Vec<String> {
+    diagnosis
+        .notes
+        .iter()
+        .map(|n| crate::texts::notes::note(Lang::Es, n))
+        .collect()
+}
+
+/// El diagnóstico, escrito y leído como viaja por el named pipe.
+fn round_trip(diagnosis: &Diagnosis) -> Diagnosis {
+    let json = serde_json::to_string(diagnosis).expect("se escribe");
+    serde_json::from_str(&json).expect("se lee")
+}
+
+/// El texto en una sola línea: las frases se pueden partir en cualquier espacio. De paso, comprueba
+/// lo que cualquier diagnóstico cumple en los dos idiomas.
 fn flat_text(diagnosis: &Diagnosis) -> String {
-    render_text(diagnosis)
+    idiomas::check_both_languages(diagnosis);
+    render_text(diagnosis, Lang::Es)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
 fn check_text_width(diagnosis: &Diagnosis) {
-    for line in render_text(diagnosis).lines() {
+    for line in render_text(diagnosis, Lang::Es).lines() {
         // Solo una palabra suelta (una ruta) puede pasarse del ancho.
         assert!(
             line.chars().count() <= 76 || !line.trim().contains(' '),
@@ -435,11 +468,11 @@ fn caso_b_ajeno_instalado_por_debajo_de_rewall() {
         d.actions,
         vec![Action::HardPermit {
             app_id: JAVA.into(),
-            overrides: "OtroWall".into()
+            overrides: OwnerName::Given("OtroWall".into())
         }]
     );
     assert!(
-        d.notes.iter().any(|n| n.contains("kill switch")),
+        notes(&d).iter().any(|n| n.contains("kill switch")),
         "{:?}",
         d.notes
     );
@@ -464,12 +497,12 @@ fn caso_c_ajeno_instalado_empatado_con_rewall_en_0xffff() {
     assert_eq!(
         d.actions,
         vec![Action::AskOwner {
-            owner_name: "OtroWall".into()
+            owner_name: OwnerName::Given("OtroWall".into())
         }]
     );
     // El empate se dice como tal.
     assert!(
-        d.notes.iter().any(|n| n.contains("empate")),
+        notes(&d).iter().any(|n| n.contains("empate")),
         "{:?}",
         d.notes
     );
@@ -586,7 +619,7 @@ fn caso_d_ajeno_huerfano_sin_servicio_y_sin_carpeta() {
             },
             Action::HardPermit {
                 app_id: JAVA.into(),
-                overrides: "ViejoWall".into()
+                overrides: OwnerName::Given("ViejoWall".into())
             },
         ]
     );
@@ -717,7 +750,7 @@ fn caso_g_filtro_desaparecido() {
     // Volver a probar.
     assert_eq!(d.actions, vec![Action::Retry]);
     assert!(
-        d.notes.iter().any(|n| n.contains("dinámica")),
+        notes(&d).iter().any(|n| n.contains("dinámica")),
         "{:?}",
         d.notes
     );
@@ -782,7 +815,7 @@ fn regresion_un_filtro_ajeno_en_la_subcapa_de_rewall_no_es_de_rewall() {
     let d = explain_event(&snap, &drop_event(901), &probe);
     let owner = d.owner.as_ref().unwrap();
     assert_eq!(owner.category, OwnerCategory::ThirdParty);
-    assert_eq!(owner.name, "OtroWall");
+    assert_eq!(owner.name.text(Lang::Es), "OtroWall");
     assert_ne!(d.case, Some(Case::Rewall));
     assert!(
         !d.actions
@@ -839,7 +872,7 @@ fn dueno_sin_servicio_ni_rutas_propias_no_se_sabe() {
     assert_eq!(d.owner.as_ref().unwrap().state, InstallState::Unknown);
     assert_eq!(d.case, Some(Case::ForeignBelow));
     assert!(
-        d.notes
+        notes(&d)
             .iter()
             .any(|n| n.contains("No se sabe si OtroWall sigue instalado"))
     );
@@ -861,7 +894,7 @@ fn si_no_se_puede_comprobar_el_servicio_no_se_sabe() {
     assert_eq!(owner.state, InstallState::Unknown);
     assert!(
         matches!(&owner.evidence[0], Evidence::ServiceUnchecked { name, error }
-        if name == "otrowallsvc" && error.contains("acceso denegado"))
+        if name == "otrowallsvc" && error.text(Lang::Es).contains("acceso denegado"))
     );
     assert_ne!(d.case, Some(Case::Orphan));
 }
@@ -1041,7 +1074,7 @@ fn un_evento_que_no_es_un_descarte_no_se_explica() {
     assert_eq!(d.verdict, Verdict::Unknown);
     assert_eq!(d.case, None);
     assert!(d.actions.is_empty());
-    assert!(render_text(&d).starts_with("No hay nada que explicar."));
+    assert!(render_text(&d, Lang::Es).starts_with("No hay nada que explicar."));
 }
 
 #[test]
@@ -1107,18 +1140,17 @@ fn una_capa_de_descartes_se_dice() {
     let layer = d.layer.as_ref().unwrap();
     assert!(layer.discard);
     assert_eq!(layer.name, "ALE_AUTH_CONNECT_V4_DISCARD");
-    assert!(d.notes.iter().any(|n| n.contains("es de descartes")));
+    assert!(notes(&d).iter().any(|n| n.contains("es de descartes")));
     // Y que el filtro está en otra capa que la del evento.
-    assert!(d.notes.iter().any(|n| n.contains("otra capa")));
+    assert!(notes(&d).iter().any(|n| n.contains("otra capa")));
 }
 
 #[test]
 fn el_diagnostico_va_y_vuelve_por_json() {
     let snap = orphan_snapshot();
     let d = explain_event(&snap, &drop_event(600), &FakeProbe::default());
-    let json = render_json(&d).unwrap();
-    let back: Diagnosis = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, d);
+    let json = render_json(&d, Lang::Es).unwrap();
+    assert_eq!(round_trip(&d), d);
     // El caso va como su letra.
     assert!(json.contains("\"case\": \"D\""), "{json}");
 }
@@ -1135,7 +1167,9 @@ fn un_programa_sin_ruta_se_dice_sin_identificar() {
             .iter()
             .all(|a| !matches!(a, Action::HardPermit { .. }))
     );
-    assert!(render_text(&d).starts_with("Un programa sin identificar no tiene internet."));
+    assert!(
+        render_text(&d, Lang::Es).starts_with("Un programa sin identificar no tiene internet.")
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1400,7 +1434,7 @@ fn sin_evento_las_capas_dependen_de_la_direccion_y_del_destino() {
     assert_eq!(layers(&to_v6), ["ALE_AUTH_CONNECT_V6"]);
     // Una consulta de entrada que se permite lo dice así.
     let d = explain_program(&snap, &inbound, &FakeProbe::default());
-    assert!(render_text(&d).starts_with("java.exe puede recibir conexiones."));
+    assert!(render_text(&d, Lang::Es).starts_with("java.exe puede recibir conexiones."));
 }
 
 #[test]
@@ -1414,13 +1448,11 @@ fn sin_evento_y_sin_programa_se_dice_que_falta() {
     assert_eq!(d.verdict, Verdict::Blocked);
     assert_eq!(d.program.exe_name, None);
     assert!(
-        d.notes
+        notes(&d)
             .iter()
             .any(|n| n.contains("No se dijo qué programa es"))
     );
-    let json = render_json(&d).unwrap();
-    let back: Diagnosis = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, d);
+    assert_eq!(round_trip(&d), d);
 }
 
 // ---------------------------------------------------------------------------------------------

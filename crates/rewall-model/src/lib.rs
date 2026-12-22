@@ -10,7 +10,9 @@
 //! - Eventos de red ([`NetEvent`]), el estado de su recogida ([`EventCollectionStatus`]) y la
 //!   foto del estado de WFP ([`WfpSnapshot`]).
 //! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]), incluida la identidad de un
-//!   programa ([`ProgramIdentity`]: versión y firma).
+//!   programa ([`ProgramIdentity`]: versión y firma). Lo que no se pudo comprobar son datos
+//!   ([`ProbeError`]), que se redactan al enseñarlos.
+//! - El idioma de los textos ([`Lang`], [`tr!`]).
 //! - La identidad fija de ReWALL en WFP: proveedor, subcapa y su peso ([`identity`]).
 //! - Un contador de trabajo para los tests que vigilan el coste ([`work`]).
 //!
@@ -26,9 +28,11 @@ pub mod flags;
 mod guid;
 pub mod identity;
 mod key;
+mod lang;
 pub mod layer;
 mod object;
 pub mod probe;
+mod probe_error;
 mod snapshot;
 pub mod wellknown;
 pub mod work;
@@ -39,10 +43,15 @@ pub use event::{Direction, EventCollectionStatus, NetEvent, NetEventKind, UtcTim
 pub use flags::Flags;
 pub use guid::{Guid, GuidParseError};
 pub use key::{Key, known_guid, known_name};
+pub use lang::Lang;
 pub use layer::{IpVersion, KnownLayer};
 pub use object::{Filter, LayerInfo, Provider, RequestedWeight, SubLayer};
 pub use probe::{
-    KnownFolder, ProbeError, ProgramIdentity, ServiceState, Signature, SignatureSource, StartType,
-    SystemProbe, UninstallEntry, VersionInfo,
+    KnownFolder, ProgramIdentity, ServiceState, Signature, SignatureSource, StartType, SystemProbe,
+    UninstallEntry, VersionInfo,
+};
+pub use probe_error::{
+    ProbeError, ProbeReason, ProbeSubject, RegistryView, SignatureReason, UnreadableDrive,
+    WindowsCode, WindowsError,
 };
 pub use snapshot::{SnapshotParts, WfpSnapshot};

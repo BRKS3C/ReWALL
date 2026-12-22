@@ -4,11 +4,21 @@
 //! si no del producto y si no del ejecutable; si el archivo ya no existe, se dice; si no se
 //! puede comprobar, "no se sabe"), no del código.
 
+use rewall_model::{SignatureReason, WindowsCode, WindowsError};
+
 use super::*;
 use crate::IdentityStatus;
 
 fn java_identity(version: Option<VersionInfo>, signature: Signature) -> ProgramIdentity {
     ProgramIdentity { version, signature }
+}
+
+/// Lo que dice Windows de una firma.
+fn windows_reason(message: &str) -> SignatureReason {
+    SignatureReason::Windows(WindowsError {
+        code: WindowsCode::Unquoted,
+        message: message.into(),
+    })
 }
 
 fn oracle_version() -> VersionInfo {
@@ -141,7 +151,7 @@ fn una_firma_que_no_es_valida_se_dice_con_su_motivo() {
         Signature::Invalid {
             signer: Some("Oracle America, Inc.".into()),
             source: SignatureSource::Embedded,
-            reason: "el archivo se ha modificado".into(),
+            reason: windows_reason("el archivo se ha modificado"),
         },
     ));
     assert!(
@@ -197,7 +207,7 @@ fn si_no_se_pudo_comprobar_la_firma_se_dice() {
     let d = diagnose_java(java_identity(
         Some(oracle_version()),
         Signature::Unknown {
-            reason: "acceso denegado".into(),
+            reason: windows_reason("acceso denegado"),
         },
     ));
     assert!(
@@ -236,9 +246,7 @@ fn si_no_se_puede_comprobar_la_identidad_no_se_sabe() {
     let d = explain_event(&foreign(0x8000, None), &drop_event(500), &probe);
     assert_eq!(
         d.program.identity,
-        Some(IdentityStatus::Unknown {
-            reason: "acceso denegado".into()
-        })
+        Some(IdentityStatus::Unknown { reason: denied() })
     );
     assert_eq!(d.program.name.as_deref(), Some("java.exe"));
     assert!(
@@ -276,9 +284,8 @@ fn la_identidad_va_en_el_json() {
         Some(oracle_version()),
         signed_by("Oracle America, Inc."),
     ));
-    let json = render_json(&d).unwrap();
-    let back: Diagnosis = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, d);
+    let json = render_json(&d, Lang::Es).unwrap();
+    assert_eq!(round_trip(&d), d);
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     let identity = &value["program"]["identity"];
     assert_eq!(identity["state"], "known");

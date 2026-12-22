@@ -2,9 +2,8 @@
 //!
 //! WFP guarda el `appId` como ruta NT en minúsculas (`FwpmGetAppIdFromFileName0` hace la
 //! conversión contraria). Para volver a la ruta normal se pregunta a `QueryDosDeviceW` a qué
-//! dispositivo apunta cada letra de unidad (`GetLogicalDriveStringsW`). Portado del prototipo
-//! `wfp-read` (`prototypes/wfp-read/src/paths.rs`, rama `proto/wfp-read`). Receta en
-//! `SKILLS.md`, "Rutas NT a rutas normales".
+//! dispositivo apunta cada letra de unidad (`GetLogicalDriveStringsW`). Receta en `SKILLS.md`,
+//! "Rutas NT a rutas normales".
 //!
 //! La ruta NT llega de fuera (condiciones de filtros ajenos, el `appId` de un evento) y **solo se
 //! trata como texto**: no se abre ni se pasa a ninguna API. Lo único que se consulta son las
@@ -19,12 +18,12 @@
 
 use std::path::PathBuf;
 
-use rewall_model::ProbeError;
+use rewall_model::{ProbeError, ProbeReason, ProbeSubject, UnreadableDrive};
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError, WIN32_ERROR};
 use windows::Win32::Storage::FileSystem::{GetLogicalDriveStringsW, QueryDosDeviceW};
 use windows::core::PCWSTR;
 
-use crate::{MAX_NT_PATH, short, wide, win32_message};
+use crate::{MAX_NT_PATH, short, wide, win32_error};
 
 /// Las rutas NT de dispositivo empiezan así.
 const DEVICE_PREFIX: &str = r"\device\";
@@ -53,15 +52,15 @@ pub(crate) struct DeviceMap {
     /// `(\device\harddiskvolume2, C:)`, con el dispositivo en minúsculas ASCII.
     entries: Vec<(String, String)>,
     /// Letras cuyo dispositivo no se pudo leer, con el motivo.
-    unreadable: Vec<String>,
+    unreadable: Vec<UnreadableDrive>,
 }
 
 impl DeviceMap {
     /// Lee las letras de unidad y sus dispositivos. Solo guarda los que son `\device\…`: un
     /// `subst` (`\??\C:\carpeta`) no es el volumen de nada que dé WFP.
     pub(crate) fn from_system() -> Result<Self, ProbeError> {
-        let fail = |reason: String| ProbeError {
-            what: "las letras de unidad".into(),
+        let fail = |reason: ProbeReason| ProbeError {
+            what: ProbeSubject::DriveLetters,
             reason,
         };
         let mut buf = [0u16; DRIVES_BUFFER];
@@ -72,13 +71,11 @@ impl DeviceMap {
         if len == 0 {
             // SAFETY: sin parámetros; lee el error de la llamada anterior, del mismo hilo.
             let code = unsafe { GetLastError() };
-            return Err(fail(win32_message(code)));
+            return Err(fail(ProbeReason::Windows(win32_error(code))));
         }
         if len > buf.len() {
             // Si no cabe, devuelve la longitud que haría falta: con 26 letras no puede pasar.
-            return Err(fail(format!(
-                "GetLogicalDriveStringsW pide {len} caracteres"
-            )));
+            return Err(fail(ProbeReason::DriveListTooLong { chars: len }));
         }
         let mut map = Self::default();
         let mut target = vec![0u16; DEVICE_BUFFER];
@@ -88,9 +85,10 @@ impl DeviceMap {
                     map.entries.push((device.to_ascii_lowercase(), drive));
                 }
                 Ok(_) => {}
-                Err(code) => map
-                    .unreadable
-                    .push(format!("{drive} ({})", win32_message(code))),
+                Err(code) => map.unreadable.push(UnreadableDrive {
+                    drive,
+                    error: win32_error(code),
+                }),
             }
         }
         Ok(map)
@@ -154,12 +152,14 @@ pub(crate) fn nt_to_dos_path(nt_path: &str) -> Result<Option<PathBuf>, ProbeErro
     if strip_prefix_ci(nt_path, DEVICE_PREFIX).is_none() {
         return Ok(None);
     }
-    let fail = |reason: String| ProbeError {
-        what: format!("la ruta normal de {}", short(nt_path)),
+    let fail = |reason: ProbeReason| ProbeError {
+        what: ProbeSubject::DosPath {
+            path: short(nt_path),
+        },
         reason,
     };
     if nt_path.encode_utf16().count() > MAX_NT_PATH {
-        return Err(fail("la ruta NT es demasiado larga".into()));
+        return Err(fail(ProbeReason::NtPathTooLong));
     }
     // Una ruta de red se traduce como texto: no hace falta consultar las unidades.
     let map = if strip_prefix_ci(nt_path, MUP_PREFIX).is_some() {
@@ -171,10 +171,9 @@ pub(crate) fn nt_to_dos_path(nt_path: &str) -> Result<Option<PathBuf>, ProbeErro
         Some(dos) => Ok(Some(PathBuf::from(dos))),
         None if map.unreadable.is_empty() => Ok(None),
         // Quizá era de una de las letras que no se pudieron leer: no se sabe.
-        None => Err(fail(format!(
-            "no se pudo leer el dispositivo de {}",
-            map.unreadable.join(", ")
-        ))),
+        None => Err(fail(ProbeReason::UnreadableDrives {
+            drives: map.unreadable,
+        })),
     }
 }
 
@@ -314,8 +313,9 @@ mod tests {
     fn una_ruta_demasiado_larga_no_se_traduce() {
         let long = format!(r"\device\harddiskvolume3\{}", "x".repeat(MAX_NT_PATH));
         let err = nt_to_dos_path(&long).unwrap_err();
-        assert!(err.reason.contains("demasiado larga"), "{err}");
-        assert!(err.what.chars().count() < 120, "{err}");
+        assert!(err.reason.to_string().contains("demasiado larga"), "{err}");
+        let what = err.what.text(rewall_model::Lang::Es);
+        assert!(what.chars().count() < 120, "{err}");
     }
 
     #[test]

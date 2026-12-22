@@ -27,6 +27,7 @@ pub use system::{EventSource, LiveSystem, Next, System, SystemError};
 
 use args::Command;
 use rewall_diag::display_text;
+use rewall_model::Lang;
 
 /// Códigos de salida (también en la ayuda).
 pub mod exit {
@@ -44,10 +45,11 @@ pub mod exit {
     pub const AMBIGUOUS: u8 = 5;
 }
 
-/// La salida estándar y la de errores.
+/// La salida estándar y la de errores, y el idioma en el que se escribe.
 pub(crate) struct Io<'a> {
     out: &'a mut dyn Write,
     err: &'a mut dyn Write,
+    pub(crate) lang: Lang,
 }
 
 impl Io<'_> {
@@ -78,7 +80,10 @@ pub fn run(
     sys: &dyn System,
 ) -> u8 {
     let args: Vec<OsString> = args.into_iter().collect();
-    let mut io = Io { out, err };
+    // En español hasta que se traduzcan los textos de la CLI (prompt 19), para no mezclar idiomas;
+    // entonces lo dirá Windows (`rewall_sys::ui_lang`).
+    let lang = Lang::Es;
+    let mut io = Io { out, err, lang };
     match args::parse(&args) {
         Err(error) => {
             io.fail(&error.0);
@@ -112,7 +117,8 @@ pub(crate) fn read_copy(
     let bytes = std::path::absolute(path)
         .map_err(|e| e.to_string())
         .and_then(|full| {
-            rewall_sys::read_local_file(&full, rewall_netsh::MAX_STATE_BYTES).map_err(|e| e.reason)
+            rewall_sys::read_local_file(&full, rewall_netsh::MAX_STATE_BYTES)
+                .map_err(|e| e.reason.text(io.lang))
         });
     let snapshot =
         bytes.and_then(|bytes| rewall_netsh::parse_state(&bytes).map_err(|e| e.to_string()));
@@ -188,6 +194,7 @@ mod tests {
             &mut Io {
                 out: &mut out,
                 err: &mut err,
+                lang: Lang::Es,
             },
         );
         result

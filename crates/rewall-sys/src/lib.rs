@@ -6,8 +6,8 @@
 //! la identidad de un programa: versión y firma (prompt 10). Y [`wfp`]: el estado de WFP en vivo,
 //! de solo lectura (prompt 11), con los eventos de red (12). Para la CLI (13): "App Paths"
 //! ([`LiveProbe::app_paths`]) y el aviso de Ctrl+C ([`console::CtrlC`]). Y [`read_local_file`]:
-//! la copia de `--state`, leída con las mismas reglas que lo demás (prompt 14c4). Reglas
-//! (`CLAUDE.md`, "Convenciones"):
+//! la copia de `--state`, leída con las mismas reglas que lo demás (prompt 14c4). Y [`ui_lang`]:
+//! el idioma del usuario (18). Reglas (`CLAUDE.md`, "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -21,6 +21,7 @@ mod appid;
 pub mod console;
 mod files;
 mod identity;
+mod lang;
 mod live;
 mod paths;
 mod pe;
@@ -33,8 +34,10 @@ mod version;
 pub mod wfp;
 
 pub use files::read_local_file;
+pub use lang::ui_lang;
 pub use live::LiveProbe;
 
+use rewall_model::{WindowsCode, WindowsError};
 use windows::Win32::Foundation::WIN32_ERROR;
 
 /// Una ruta NT no puede pasar de 32 767 caracteres (`UNICODE_STRING`).
@@ -94,14 +97,11 @@ fn wide(text: &str) -> Option<Vec<u16>> {
     Some(text.encode_utf16().chain(Some(0)).collect())
 }
 
-/// Mensaje de un código de error de Win32, con su número.
-fn win32_message(code: WIN32_ERROR) -> String {
-    let message = code.to_hresult().message();
-    let message = message.trim();
-    if message.is_empty() {
-        format!("error {}", code.0)
-    } else {
-        format!("{message} (error {})", code.0)
+/// Un código de error de Win32, con el mensaje que le da Windows.
+fn win32_error(code: WIN32_ERROR) -> WindowsError {
+    WindowsError {
+        code: WindowsCode::Win32(code.0),
+        message: code.to_hresult().message().trim().to_owned(),
     }
 }
 

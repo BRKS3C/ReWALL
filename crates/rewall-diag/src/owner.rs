@@ -34,15 +34,16 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rewall_model::{
-    Filter, Key, KnownFolder, Provider, ServiceState, StartType, SubLayer, SystemProbe,
-    UninstallEntry, WfpSnapshot, known_name, wellknown as wk,
+    Filter, Key, KnownFolder, Provider, ServiceState, SubLayer, SystemProbe, UninstallEntry,
+    WfpSnapshot, known_name, wellknown as wk,
 };
 
 use crate::diagnosis::{
-    CategorySource, Evidence, InstallState, OwnerCategory, OwnerStatus, ProductKind, UninstallMatch,
+    CategorySource, Evidence, InstallState, OwnerCategory, OwnerName, OwnerStatus, ProductKind,
+    UninstallMatch,
 };
 use crate::known::{
-    KnownCategory, KnownObject, VolatileProvider, known_provider, known_sublayer,
+    KnownCategory, KnownName, KnownObject, VolatileProvider, known_provider, known_sublayer,
     known_volatile_provider,
 };
 use crate::text::display_text;
@@ -380,18 +381,18 @@ fn assess_by(
 ) -> OwnerStatus {
     let identity = identify(snapshot, provider_key, sublayer_key, provider);
     let name = match identity.category {
-        OwnerCategory::Rewall => "ReWALL".to_owned(),
-        OwnerCategory::RewallTests => "tests de ReWALL".to_owned(),
-        OwnerCategory::WindowsFirewall => "Firewall de Windows".to_owned(),
+        OwnerCategory::Rewall => OwnerName::Known(KnownName::Rewall),
+        OwnerCategory::RewallTests => OwnerName::Known(KnownName::RewallTests),
+        OwnerCategory::WindowsFirewall => OwnerName::Known(KnownName::WindowsFirewall),
         OwnerCategory::Windows | OwnerCategory::ThirdParty => match (identity.known, provider) {
-            (Some(known), _) => known.name.to_owned(),
-            (None, Some(p)) => p.name.clone(),
-            (None, None) => match sublayer_key {
+            (Some(known), _) => OwnerName::Known(known.name),
+            (None, Some(p)) => OwnerName::Given(p.name.clone()),
+            (None, None) => OwnerName::Given(match sublayer_key {
                 Some(key) => snapshot
                     .sublayer(key)
                     .map_or_else(|| key.to_string(), |s| s.name.clone()),
                 None => provider_key.map_or_else(String::new, ToString::to_string),
-            },
+            }),
         },
     };
     let evidence = match identity.category {
@@ -430,10 +431,7 @@ fn gather(
             checked_services.push(name.to_ascii_lowercase());
             evidence.push(match probe.service_state(&name) {
                 Ok(state) => Evidence::Service { name, state },
-                Err(e) => Evidence::ServiceUnchecked {
-                    name,
-                    error: e.to_string(),
-                },
+                Err(error) => Evidence::ServiceUnchecked { name, error },
             });
         }
         None if identity.category == OwnerCategory::Windows => evidence.push(Evidence::BuiltIn),
@@ -483,10 +481,10 @@ fn gather(
                     state: Some(state),
                     error: None,
                 },
-                Err(e) => Evidence::KnownService {
+                Err(error) => Evidence::KnownService {
                     name: service.to_owned(),
                     state: None,
-                    error: Some(e.to_string()),
+                    error: Some(error),
                 },
             });
         }
@@ -691,7 +689,7 @@ fn check_program(nt_path: &str, provider_name: &str, probe: &dyn SystemProbe) ->
     let dos = match probe.nt_to_dos_path(nt_path) {
         Ok(dos) => dos,
         Err(e) => {
-            error = Some(e.to_string());
+            error = Some(e);
             None
         }
     };
@@ -699,7 +697,7 @@ fn check_program(nt_path: &str, provider_name: &str, probe: &dyn SystemProbe) ->
     if let Some(dos) = &dos {
         match probe.file_exists(dos) {
             Ok(e) => exists = Some(e),
-            Err(e) => error = Some(e.to_string()),
+            Err(e) => error = Some(e),
         }
         let dos_text = dos.to_string_lossy();
         if let Some(depth) = matching_folder(&dos_text, &normalize(provider_name)) {
@@ -711,7 +709,7 @@ fn check_program(nt_path: &str, provider_name: &str, probe: &dyn SystemProbe) ->
                 .into();
             match probe.file_exists(&dir) {
                 Ok(e) => folder_exists = Some(e),
-                Err(e) => error = Some(e.to_string()),
+                Err(e) => error = Some(e),
             }
             folder = Some(dir.to_string_lossy().into_owned());
         }
@@ -748,10 +746,8 @@ fn check_uninstall(
     }
     let entries = match probe.uninstall_entries() {
         Ok(entries) => entries,
-        Err(e) => {
-            return vec![Evidence::UninstallUnchecked {
-                error: e.to_string(),
-            }];
+        Err(error) => {
+            return vec![Evidence::UninstallUnchecked { error }];
         }
     };
     let mut found = Vec::new();
@@ -815,7 +811,7 @@ fn check_known_program(
                 exists: None,
                 folder: None,
                 folder_exists: None,
-                error: Some(e.to_string()),
+                error: Some(e),
             });
         }
     };
@@ -829,7 +825,7 @@ fn check_known_program(
     let exists = match probe.file_exists(Path::new(&path)) {
         Ok(e) => Some(e),
         Err(e) => {
-            error = Some(e.to_string());
+            error = Some(e);
             None
         }
     };
@@ -838,7 +834,7 @@ fn check_known_program(
         let d = format!(r"{base}\{relative_dir}");
         match probe.file_exists(Path::new(&d)) {
             Ok(e) => folder_exists = Some(e),
-            Err(e) => error = Some(e.to_string()),
+            Err(e) => error = Some(e),
         }
         dir = Some(d);
     }
@@ -848,79 +844,5 @@ fn check_known_program(
         folder: dir,
         folder_exists,
         error,
-    })
-}
-
-// ---------------------------------------------------------------------------------------------
-// Texto
-// ---------------------------------------------------------------------------------------------
-
-fn service_phrase(name: &str, state: ServiceState, declared: bool) -> String {
-    match state {
-        ServiceState::Missing if declared => format!("su servicio «{name}» ya no existe"),
-        ServiceState::Missing => format!("no existe su servicio «{name}»"),
-        ServiceState::Present {
-            start_type: StartType::Disabled,
-            ..
-        } => format!("su servicio «{name}» existe, pero está deshabilitado"),
-        ServiceState::Present { running: true, .. } => {
-            format!("su servicio «{name}» está en marcha")
-        }
-        ServiceState::Present { .. } => format!("su servicio «{name}» existe, aunque está parado"),
-    }
-}
-
-fn program_phrase(exists: Option<bool>, folder_exists: Option<bool>, path: &str) -> String {
-    match (exists, folder_exists) {
-        (Some(true), _) => format!("su programa sigue en {path}"),
-        (Some(false), Some(false)) => "su carpeta ya no existe".to_owned(),
-        (Some(false), Some(true)) => "su programa ya no está, aunque su carpeta sigue".to_owned(),
-        (Some(false), None) => "su programa ya no está".to_owned(),
-        (None, _) => "no se pudo comprobar su programa".to_owned(),
-    }
-}
-
-/// Frase corta de una prueba, para el texto ("no tiene servicio", "su carpeta ya no existe").
-pub(crate) fn evidence_phrase(evidence: &Evidence) -> Option<String> {
-    Some(match evidence {
-        Evidence::OwnProvider | Evidence::BuiltIn | Evidence::TestObjects => return None,
-        Evidence::NoServiceDeclared => "no tiene servicio".to_owned(),
-        Evidence::Service { name, state } => service_phrase(name, *state, true),
-        Evidence::ServiceUnchecked { name, .. }
-        | Evidence::KnownService {
-            name, state: None, ..
-        } => {
-            format!("no se pudo comprobar su servicio «{name}»")
-        }
-        Evidence::KnownService {
-            name,
-            state: Some(state),
-            ..
-        } => service_phrase(name, *state, false),
-        Evidence::Program {
-            exists,
-            folder_exists,
-            path,
-            nt_path,
-            ..
-        } => program_phrase(*exists, *folder_exists, path.as_deref().unwrap_or(nt_path)),
-        Evidence::MoreProgramsUnchecked { checked } => {
-            format!(
-                "no se pudo comprobar todo porque sus filtros nombran más de {checked} programas suyos"
-            )
-        }
-        Evidence::KnownProgram {
-            exists,
-            folder_exists,
-            path,
-            ..
-        } => program_phrase(*exists, *folder_exists, path),
-        Evidence::UninstallEntry { display_name, .. } => {
-            format!("aparece entre los programas instalados como «{display_name}»")
-        }
-        Evidence::NoUninstallEntry => "no aparece entre los programas instalados".to_owned(),
-        Evidence::UninstallUnchecked { .. } => {
-            "no se pudo consultar la lista de programas instalados".to_owned()
-        }
     })
 }

@@ -15,8 +15,8 @@ use rewall_diag::{
     explain_program, render_text,
 };
 use rewall_model::{
-    Direction, Key, KnownFolder, NetEvent, NetEventKind, ServiceState, Signature, SignatureSource,
-    StartType, SystemProbe, UtcTime, WfpSnapshot, wellknown,
+    Direction, Key, KnownFolder, Lang, NetEvent, NetEventKind, ServiceState, Signature,
+    SignatureSource, StartType, SystemProbe, UtcTime, WfpSnapshot, wellknown,
 };
 use rewall_sys::LiveProbe;
 
@@ -112,7 +112,10 @@ fn una_ruta_de_red_da_error_sin_tocar_la_red() {
         let result = LiveProbe.file_exists(Path::new(path));
         let elapsed = start.elapsed();
         let err = result.expect_err(path);
-        assert!(err.reason.contains("rutas de red"), "{path}: {err}");
+        assert!(
+            err.reason.to_string().contains("rutas de red"),
+            "{path}: {err}"
+        );
         assert!(elapsed < Duration::from_secs(1), "{path}: {elapsed:?}");
     }
 }
@@ -126,7 +129,7 @@ fn una_letra_de_unidad_que_no_existe_no_es_no_existe() {
     if let Some(letter) = free {
         let path = format!(r"{letter}:\rewall\x.exe");
         let err = LiveProbe.file_exists(Path::new(&path)).expect_err(&path);
-        assert!(err.reason.contains("no existe"), "{err}");
+        assert!(err.reason.to_string().contains("no existe"), "{err}");
     }
 }
 
@@ -205,7 +208,7 @@ fn este_pc_amwall_sale_como_no_instalado() {
     };
     let d = explain_event(&SNAP, &event, &LiveProbe);
     let owner = d.owner.as_ref().expect("dueño");
-    assert_eq!(owner.name, "amwall");
+    assert_eq!(owner.name.text(Lang::Es), "amwall");
     assert_eq!(owner.category, OwnerCategory::ThirdParty);
     assert_eq!(owner.kind, Some(ProductKind::Firewall));
     assert_eq!(
@@ -238,7 +241,7 @@ fn este_pc_amwall_sale_como_no_instalado() {
         "en este PC no está C:\\Program Files\\amwall: {:?}",
         owner.evidence
     );
-    assert!(render_text(&d).contains("NO está instalado"));
+    assert!(render_text(&d, Lang::Es).contains("NO está instalado"));
 }
 
 // --- Identidad del programa (prompt 10) ----------------------------------------------------
@@ -347,18 +350,21 @@ fn una_ruta_de_red_de_wfp_se_traduce_y_su_identidad_no_se_sabe_sin_tocar_la_red(
             .expect("es una ruta de red");
         assert_eq!(path, PathBuf::from(dos));
         let err = LiveProbe.program_identity(&path).expect_err(dos);
-        assert!(err.reason.contains("rutas de red"), "{dos}: {err}");
+        assert!(
+            err.reason.to_string().contains("rutas de red"),
+            "{dos}: {err}"
+        );
         assert!(LiveProbe.dos_to_nt_path(&path).is_err(), "{dos}");
 
         // El diagnóstico lo dice: la ruta y que no se sabe quién lo hizo ni quién lo firma.
         let d = explain_program(&SNAP, &Query::outbound_tcp(nt), &LiveProbe);
         assert_eq!(d.program.path.as_deref(), Some(dos));
         assert!(
-            matches!(&d.program.identity, Some(IdentityStatus::Unknown { reason }) if reason.contains("rutas de red")),
+            matches!(&d.program.identity, Some(IdentityStatus::Unknown { reason }) if reason.to_string().contains("rutas de red")),
             "{:?}",
             d.program.identity
         );
-        let text = render_text(&d);
+        let text = render_text(&d, Lang::Es);
         assert!(
             text.contains("No se sabe quién lo hizo ni quién lo firma"),
             "{text}"
@@ -446,7 +452,7 @@ fn la_identidad_no_sigue_un_enlace_en_medio_de_la_ruta() {
     let err = LiveProbe
         .program_identity(&tree.through_link())
         .expect_err("el enlace no se sigue: no se sabe");
-    assert!(says_link(&err.reason), "{err}");
+    assert!(says_link(&err.reason.to_string()), "{err}");
     // El archivo real sí tiene identidad: lo que falla es el camino.
     let real = LiveProbe
         .program_identity(&tree.root.join(r"destino\Programa.EXE"))
@@ -461,7 +467,7 @@ fn la_identidad_no_sigue_un_enlace_al_final_de_la_ruta() {
     let err = LiveProbe
         .program_identity(&tree.root.join("Enlace"))
         .expect_err("el enlace no se sigue: no se sabe");
-    assert!(says_link(&err.reason), "{err}");
+    assert!(says_link(&err.reason.to_string()), "{err}");
 }
 
 #[test]
@@ -471,7 +477,11 @@ fn file_exists_no_sigue_enlaces() {
         let err = LiveProbe
             .file_exists(&path)
             .expect_err("el enlace no se sigue: no se sabe");
-        assert!(says_link(&err.reason), "{}: {err}", path.display());
+        assert!(
+            says_link(&err.reason.to_string()),
+            "{}: {err}",
+            path.display()
+        );
     }
     // Sin enlaces por medio, como siempre.
     assert_eq!(
@@ -513,7 +523,7 @@ fn la_ruta_nt_de_wfp_no_se_calcula_a_traves_de_un_enlace() {
     let err = LiveProbe
         .dos_to_nt_path(&tree.through_link())
         .expect_err("el enlace no se sigue: no se sabe");
-    assert!(says_link(&err.reason), "{err}");
+    assert!(says_link(&err.reason.to_string()), "{err}");
 }
 
 #[test]
@@ -590,6 +600,11 @@ fn un_archivo_que_no_esta_en_el_disco_no_se_abre() {
     let err = LiveProbe
         .program_identity(&path)
         .expect_err("no está entero en el disco: no se sabe");
-    assert!(err.reason.contains("no está entero en el disco"), "{err}");
+    assert!(
+        err.reason
+            .to_string()
+            .contains("no está entero en el disco"),
+        "{err}"
+    );
     assert!(LiveProbe.file_exists(&path).is_err());
 }
