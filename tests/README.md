@@ -130,6 +130,12 @@ se le pregunta al registro, a `sc.exe` y a `whoami.exe`, no a ReWALL. `servicio_
 test: es este ejecutable haciendo de servicio, con la cuenta y los privilegios de la instalación, para ver
 qué puede hacer con WFP. Cada `Trial` lo quita todo al soltarse, también si el test falla.
 
+Desde el prompt 25, `admin/servicio_descartes.rs` prueba el servicio vigilando la WFP real, con la misma
+instalación de prueba: explica un descarte provocado, y gasta poco en reposo y después de una ráfaga. Dos de
+sus tests **cambian la recogida de eventos de WFP, que es de todo el PC**: cada uno la deja como la encontró,
+también si falla (`Collection`), y `run-admin-tests.ps1` la compara con la de antes y, si no es la misma, la
+restaura y sale con un fallo. `vigilante_en_otro_proceso` no es un test: es este ejecutable haciendo de servicio.
+
 `run-admin-tests.ps1` comprueba después que no quedan procesos, pipes, carpetas, archivos de `%TEMP%` ni
 tareas de esos tests, y enseña las líneas **`NO PROBADO: …`** del log: lo que un test no ha podido montar en
 ese PC. No es un fallo, pero tampoco está probado, y va al informe.
