@@ -725,7 +725,7 @@ pub(crate) fn why_it_wins(
             lang,
             "el filtro está en {place} y deja la decisión a un driver, que puede bloquear incluso \
              lo que otra regla permita con un permiso duro.",
-            "the filter is in {place} and leaves the decision to a driver, which can block even \
+            "the filter is in {place}, and it leaves the decision to a driver, which can block even \
              what another rule allows with a hard permit."
         )),
         BlockStrength::NotABlock => Some(tr!(

@@ -511,6 +511,100 @@ mod tests {
         assert_eq!(serde_json::from_str::<ProbeReason>(&json).unwrap(), windows);
     }
 
+    /// Un texto en inglés no lleva nada en español: ni sus letras ni sus signos.
+    #[track_caller]
+    fn assert_translated(es: &str, en: &str) {
+        assert_ne!(es, en);
+        assert!(
+            en.chars().all(|c| c.is_ascii() || "“”…".contains(c)),
+            "{en}"
+        );
+        for text in [es, en] {
+            assert!(!text.ends_with('.') && !text.contains("  "), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn cada_cosa_que_se_comprueba_se_nombra_en_los_dos_idiomas() {
+        let path = || r"C:\x.exe".to_owned();
+        for subject in [
+            ProbeSubject::Service { name: "x".into() },
+            ProbeSubject::Exists { path: path() },
+            ProbeSubject::NtPath { path: path() },
+            ProbeSubject::DosPath { path: path() },
+            ProbeSubject::Identity { path: path() },
+            ProbeSubject::Contents { path: path() },
+            ProbeSubject::DriveLetters,
+            ProbeSubject::InstalledPrograms,
+            ProbeSubject::Folder {
+                folder: KnownFolder::ProgramFiles,
+            },
+            ProbeSubject::AnyExists,
+            ProbeSubject::AnyDosPath,
+            ProbeSubject::AnyService,
+            ProbeSubject::AnyFolder,
+            ProbeSubject::AnyIdentity,
+        ] {
+            assert_translated(&subject.text(Lang::Es), &subject.text(Lang::En));
+        }
+    }
+
+    #[test]
+    fn cada_motivo_se_redacta_en_los_dos_idiomas() {
+        let quiet = || WindowsError {
+            code: WindowsCode::Win32(5),
+            message: String::new(),
+        };
+        for reason in [
+            ProbeReason::TooManyOwners,
+            ProbeReason::NotLocalPath,
+            ProbeReason::NetworkDrive,
+            ProbeReason::NoSuchDrive,
+            ProbeReason::UnknownDriveType { drive_type: 9 },
+            ProbeReason::NulInPath,
+            ProbeReason::PathTooLong,
+            ProbeReason::NtPathTooLong,
+            ProbeReason::BadPathElement,
+            ProbeReason::NotFound,
+            ProbeReason::Link,
+            ProbeReason::Offline,
+            ProbeReason::ReparsePoint { tag: 0x8000_001B },
+            ProbeReason::Oplock,
+            ProbeReason::InUse,
+            ProbeReason::CaseSensitive,
+            ProbeReason::FolderNotProgram,
+            ProbeReason::FolderNotFile,
+            ProbeReason::TooLarge { size: 9, max: 5 },
+            ProbeReason::ReadOverflow,
+            ProbeReason::NoNtPath,
+            ProbeReason::DriveListTooLong { chars: 900 },
+            ProbeReason::UnreadableDrives {
+                drives: vec![UnreadableDrive {
+                    drive: "D:".into(),
+                    error: quiet(),
+                }],
+            },
+            ProbeReason::BadServiceName,
+            ProbeReason::ServiceConfigSizeMissing,
+            ProbeReason::ServiceConfigSizeUnexpected { bytes: 9 },
+            ProbeReason::Registry {
+                view: RegistryView::Machine64,
+                error: quiet(),
+            },
+        ] {
+            assert_translated(&reason.text(Lang::Es), &reason.text(Lang::En));
+        }
+        for reason in [
+            SignatureReason::UserRoot,
+            SignatureReason::NoChain,
+            SignatureReason::RootStore { error: quiet() },
+            SignatureReason::TooLarge { max_mib: 512 },
+            SignatureReason::NotExecutable,
+        ] {
+            assert_translated(&reason.text(Lang::Es), &reason.text(Lang::En));
+        }
+    }
+
     #[test]
     fn el_numero_de_un_error_de_windows_se_cita_segun_su_tipo() {
         let text = |code, message: &str| {
