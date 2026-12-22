@@ -15,7 +15,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   *parsers*, *history lens* y variantes; 0 avisos de dependencias) está **hecha**: 25 hallazgos
   (4 medios, 21 bajos, ninguno alto ni crítico), todos por arreglar; resumen en el informe de
   la rama y detalle en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\FINAL-REPORT.md`.
-  Los arreglos van en los prompts `14c1` a `14c5`, el `14c6` comprueba cómo casa WFP el
+  Los arreglos van en los prompts `14c1` a `14c5`, el `14c6` comprobó cómo casa WFP el
   `ALE_APP_ID` (D14), y la fusión y el cierre de la fase 1, en el 14d.
   **Hecho el 14c1** (2026-12-22): arreglados los 4 topes de recursos de `rewall-diag`
   (simulador, `status`, caché y tabla de descartes). **Hecho el 14c2** (2026-12-22): los 3 del
@@ -27,7 +27,8 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
   `--state`. **Hecho el 14c5** (2026-12-22): los 4 de la firma digital (solo PE, raíz del
   equipo y el firmante del `.mui` por DN y raíz): **los 25 hallazgos están arreglados**. El 14c2 descubrió en vivo que el
   kernel no escribe el `appId` como `FwpmGetAppIdFromFileName0` (pliega `Ñ` → `ñ`, no el signo
-  Kelvin): falta saber si WFP compara byte a byte, lo que decide D14 (prompt nuevo `14c6`).
+  Kelvin). **Hecho el 14c6** (2026-12-22): WFP compara byte a byte (D14 cerrada), así que una
+  regla de `FwpmGetAppIdFromFileName0` para una carpeta con `Ñ` no casa, y el simulador lo dice.
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
   `why --watch`, `status` y `--state`).
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
@@ -52,7 +53,10 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
   **Propuesta del prompt 14c2** (tampoco escrita): en I13, que los programas que deja sin mirar
   el tope `MAX_OWN_PROGRAMS` también impiden el «no instalado» (`MoreProgramsUnchecked`); y una
   invariante para el `ALE_APP_ID`: nunca se compara con la minúscula Unicode, y lo que solo
-  casa plegando letras no ASCII da «depende» (`rewall_diag::appid`, D14).
+  casa plegando letras no ASCII da «depende» (`rewall_diag::appid`, D14). **El 14c6 la
+  cambia** (tampoco escrita): se compara byte a byte con la ruta como la escribe el kernel, y
+  «depende» queda solo para letras plegables fuera del latín, el griego y el cirílico; y en I28,
+  que la excepción de `test_support` admite además limitar el bloqueo de prueba a un programa.
   **Propuesta del prompt 14c3** (tampoco escrita): en I5, que los nombres de los errores de
   `roxmltree` también se recortan (`error.rs` `xml_message`); una invariante nueva en S1: antes
   de analizar, `scan::check` rechaza el texto con más de `MAX_NODES` nodos (2²⁴), con `xmlns`,
@@ -107,13 +111,30 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14c6-appid-comparacion.md`. Después, a petición del usuario,
+- **Siguiente paso**: a petición del usuario,
   `prompts/14c7-revisar-decisiones.md`: el usuario decide las tres decisiones del 14c5 que
   tomó Claude solo (cómo se reprodujo el fallo de las raíces del usuario, solo PE sin nombre
   imposible de abrir, y DN y raíz para el `.mui`) y las propuestas sin escribir y las
   invariantes `(assumed)` de `THREAT-MODEL.md`. Luego, el 14d.
 
 ## Historial
+
+### 2026-12-22 — Prompt 14c6: cómo casa WFP el `ALE_APP_ID` (D14)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar): comprobado en vivo que **WFP compara
+  byte a byte**. Una regla con la ruta de `FwpmGetAppIdFromFileName0` para un programa en una
+  carpeta con `Ñ` o `Ж` no casa; con la del kernel (`ñ`, `ж`), sí. Tampoco casan las mayúsculas
+  ASCII ni el signo Kelvin con la `k`. El kernel pliega las 164 mayúsculas probadas del latín,
+  el griego y el cirílico.
+- `TestBlockSession::open_for_app` y dos tests de administrador nuevos; `app_id_matches`
+  compara como WFP. El usuario aprobó cambiar lo que esperaban dos tests del 14c2.
+- D14 cerrada en `PLANS.md`, con un requisito para la fase 2 (decir por qué una regla ajena no
+  casa) y otro para la 3 (filtros con la ruta del kernel). `SKILLS.md` al día.
+- **Tests**: `scripts/check.ps1` en verde (433); tests de administrador, 24 (dos nuevos), y los
+  62 de integración, elevados, sin restos. `Cargo.lock` no cambia: sin comprobación de dependencias. La revisión del
+  diff de la rama la hace el 14d.
+- Prompt 14c6 borrado (también del historial de la rama).
+- **Siguiente**: `prompts/14c7-revisar-decisiones.md`.
 
 ### 2026-12-22 — Prompt 14c5: `rewall-sys`, verificación de la firma digital (auditoría)
 

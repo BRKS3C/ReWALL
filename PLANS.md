@@ -151,9 +151,8 @@ desinstalación) lo pide a través de un *trait* (`SystemProbe`), que en los tes
   *depende* (por ejemplo, del destino si no se da `--to`). Campos de la fase 1: `ALE_APP_ID`,
   direcciones y puertos remotos y locales, protocolo, `ALE_PACKAGE_ID` y las flags de
   loopback. Los demás (`ALE_USER_ID` con descriptor de seguridad, interfaz…) dan *depende*.
-  El `ALE_APP_ID` se compara sin mayúsculas ASCII, y una ruta que solo casa plegando letras no
-  ASCII que Windows escribe de otra forma en el kernel (`Ñ`/`ñ`) da *depende* (prompt 14c2,
-  D14).
+  El `ALE_APP_ID` se compara byte a byte con la ruta como la escribe el kernel, igual que WFP
+  (`Ñ` → `ñ`); solo da *depende* con letras que no se sabe cómo escribe (prompt 14c6, D14).
 - **Resultado** por capa: permitido, bloqueado o depende, con el filtro y la subcapa que
   deciden y el derecho de acción (duro o blando) al salir de cada subcapa.
 
@@ -382,8 +381,11 @@ con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los d
 - "Hasta reiniciar" = filtro **estático** (ni persistente ni dinámico): Windows lo quita al
   reiniciar. "Durante X minutos": el servicio lo borra al vencer.
 - Por servicio: condición con el SID del servicio ⚠️. Por app de la Store: `ALE_PACKAGE_ID`.
-- Por programa: `ALE_APP_ID`, con la ruta como la escribe el kernel o como la da
-  `FwpmGetAppIdFromFileName0`, según lo que decida D14 ⚠️. No son la misma con letras no ASCII.
+- Por programa: `ALE_APP_ID`, con la ruta **como la escribe el kernel** (D14), no como la dan
+  `FwpmGetAppIdFromFileName0` ni `dos_to_nt_path`: con letras no ASCII (`Ñ`, `Ж`) esas reglas
+  no casan nunca. Con test de administrador: la regla de un programa en una carpeta con `Ñ` lo
+  permite de verdad. Falta decidir de dónde sale la forma del kernel para las letras fuera de
+  los alfabetos comprobados (por ejemplo, del `appId` del propio descarte).
 
 ### Seguridad y salida limpia (fase 3)
 
@@ -408,7 +410,6 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | D7 | Cuenta del servicio | LocalSystem, recortando privilegios con `RequiredPrivileges` si WFP lo permite | Fase 2 |
 | D13 | Licencia y si el repositorio pasa a ser público | Se publica el `.exe` (D8); el código, a decidir. Si se porta código de terceros (por ejemplo, de simplewall), su licencia condiciona la de ReWALL ⚠️ | Fase 5 |
 | D10 | Protocolo del pipe | Mensajes JSON (`serde_json`) con prefijo de longitud y número de versión | Fase 2 |
-| D14 | Cómo casa WFP el `ALE_APP_ID` de un filtro con el `appId` del kernel. Comprobado (prompt 14c2): `FwpmGetAppIdFromFileName0` solo pasa a minúsculas las letras ASCII y el kernel pliega también otras (`Ñ` → `ñ`, no el signo Kelvin; `SKILLS.md`, "Rutas NT a rutas normales"). Falta saber si compara byte a byte | Comprobarlo con un filtro de programa en la sesión de prueba (prompt `14c6`). Si es byte a byte: los filtros de ReWALL (fase 3) llevan la ruta como la escribe el kernel; el diagnóstico pasa de *depende* a *no* cuando el filtro lleva letras que el kernel pliega, y explica que una regla de otro cortafuegos no casa por eso | Prompt 14c6, antes de cerrar la fase 1 |
 
 ## Decisiones tomadas
 
@@ -444,6 +445,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-20 | La CLI escribe en **UTF-8** y deja la consola a la biblioteca estándar de Rust, que escribe en UTF-16 (`WriteConsoleW`) cuando la salida es una consola; no cambia el código de página. Los textos de fuera se limpian antes de imprimirlos (`rewall_diag::display_text`, `json_for_terminal`) | Comprobado en PowerShell 5.1 (página 850) y en Windows Terminal. Cambiar el código de página afectaría a la consola del usuario después de salir; al redirigir, PowerShell 5.1 necesita `[Console]::OutputEncoding = UTF8` (lo dice la ayuda) |
 | 2026-12-20 | **R08**: importa un descarte con `appId` en `ALE_AUTH_CONNECT`, `ALE_AUTH_RECV_ACCEPT`, `ALE_RESOURCE_ASSIGNMENT` o `ALE_AUTH_LISTEN` (v4 y v6) o uno por capacidad con programa; es ruido, con su motivo, lo que no es un descarte, el *port scan*, el descubrimiento de la red local que entra (SSDP, mDNS, LLMNR, NetBIOS, WS-Discovery, multicast y broadcast), lo que no trae programa y lo que lo trae en otra capa; ante la duda, importa. Los repetidos se agrupan por programa, filtro y destino (el ruido, sin destino), y con la tabla llena sale el grupo visto hace más tiempo, primero el ruido (`rewall_diag::classify_event`, `DropGroups`) | Prompt 12 y su revisión de seguridad: en este PC el registro era casi todo *port scan* del Firewall de Windows, y un escaneo de puertos no puede esconder un descarte que importa |
 | 2026-12-22 | El simulador compara el `ALE_APP_ID` con `rewall_diag::appid`: *sí* si casan sin mayúsculas ASCII y sin letras que Windows pueda plegar, *depende* si solo casan con ellas, *no* si no casan ni así. Nunca con la minúscula Unicode de Rust. Para saber si dos rutas son del mismo programa (`resolve`, `--watch`), `app_id_key` | Auditoría de la fase 1, `X-e45e7450ad`, y un test de administrador: el kernel no escribe el `appId` como `FwpmGetAppIdFromFileName0`, y plegar solo ASCII o con Unicode daría explicaciones falsas (D14) |
+| 2026-12-22 | **D14**: WFP compara el `ALE_APP_ID` de un filtro con el `appId` del kernel **byte a byte**. El simulador pasa la ruta de la consulta a como la escribe el kernel y la compara tal cual (sustituye a la fila anterior): *no* para la regla con `Ñ`, *sí* para la que lleva `ñ`, y *depende* solo con letras plegables fuera del latín (Latin-1 y Extended-A), el griego y el cirílico. Los filtros de programa de ReWALL (fase 3) llevarán la ruta como la escribe el kernel | Comprobado en vivo (prompt 14c6) con filtros de programa en una sesión dinámica. El usuario aprobó cambiar los dos tests del 14c2 que esperaban *depende* |
 
 ## Fases
 
@@ -472,6 +474,10 @@ tests en verde y su informe en `tests/reports/`.
 - Visto en la aceptación de la fase 1 (prompt 14): `why --last` agrupa por filtro, así que
   los descartes de filtros dinámicos ya cerrados (caso G) del mismo programa y destino salen
   en bloques iguales, uno por filtro. Los avisos agrupados de esta fase deben juntarlos.
+- **Regla ajena que no casa por las letras de la ruta** (D14, prompt 14c6): si un programa está
+  bloqueado y hay un permiso de otro cortafuegos cuya ruta solo se diferencia en mayúsculas
+  (`Ñ`/`ñ`), el diagnóstico y el aviso lo dicen: la regla existe, pero Windows no la aplica
+  porque compara la ruta letra a letra. Hoy el simulador solo responde que no casa.
 
 ### Fase 3 — Reglas propias
 

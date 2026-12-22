@@ -209,6 +209,30 @@ pasa.
   `ñ` de un descarte son el mismo programa) y
   `los_descartes_recientes_cuentan_aunque_el_kernel_escriba_la_n_en_minuscula` (integración;
   lo rompía plegar solo ASCII en `resolve.rs`, y lo arregla `app_id_key` en `why.rs`).
+- `X-e45e7450ad`, **cerrado en el prompt 14c6** (2026-12-22): WFP compara el *blob* byte a byte
+  (D14). Lo comprueba en vivo `wfp_compara_el_app_id_del_filtro_byte_a_byte`, con copias de
+  `curl.exe` y `TestBlockSession::open_for_app`:
+
+  | Carpeta del programa | Filtro con | ¿Bloquea? |
+  | --- | --- | --- |
+  | `Ñ` / `Ж` | `Ñ` / `Ж` (`dos_to_nt_path`) | no |
+  | `Ñ` / `Ж` | `ñ` / `ж` (kernel) | sí |
+  | `ñ` | `ñ` / `Ñ` | sí / no |
+  | signo Kelvin | signo Kelvin / `k` | sí / no |
+  | `k` | `k` / signo Kelvin | sí / no |
+  | `ascii` | `ascii` / `ASCII` | sí / no |
+
+  `el_kernel_pliega_todo_el_latin_el_griego_y_el_cirilico` comprueba además 164 mayúsculas.
+  `app_id_matches` compara ahora como WFP. **Tests existentes cambiados, con la aprobación
+  explícita del usuario** (2026-12-22), porque esperaban *depende* solo por no saberse el hecho:
+  `regresion_app_id_con_letras_que_no_son_ascii` (filtro con `Ñ`: *no*; con `ñ` y consulta con
+  `Ñ`: *sí*) y `una_ruta_que_solo_cambia_en_letras_no_ascii_no_se_da_por_buena_ni_por_mala`, que
+  se llama ahora `un_filtro_con_letras_que_el_kernel_pliega_no_bloquea_al_programa` y exige que
+  ese filtro no salga como causa. Tests nuevos: `app_id_byte_a_byte_y_letras_sin_comprobar` y
+  `una_letra_que_no_se_sabe_como_escribe_el_kernel_no_se_da_por_buena_ni_por_mala` (el Ohm sigue
+  en *depende*; el texto dice «según cómo escriba Windows las letras no ASCII de su ruta»). Los
+  cuatro fallaban con el código de antes. `scripts/check.ps1` pasa (433 tests), y los de
+  administrador también (24, y los 62 de integración, elevados; sin restos).
 
 **Arreglos del prompt 14c3** (2026-12-22): cada test se escribió antes del arreglo y falló con
 el código de entonces; los de topes usan una entrada algo mayor que el tope y miden que se
@@ -377,6 +401,6 @@ resolvió con la comprobación de dependencias (0 avisos).
 
 **No se fusiona todavía**: los 25 hallazgos de la auditoría están arreglados (el 14c1, 4; el
 14c2, 3; el 14c3, 7, más uno nuevo; el 14c4, 7, y el 14c5, 4), cada uno con su test, y ninguno
-se ha aceptado sin arreglar. Falta el prompt 14c6, que comprueba cómo compara WFP el
-`ALE_APP_ID` (decisión del hallazgo 11), y el 14d, que repasa la rama con un *diff review* y la
-fusiona.
+se ha aceptado sin arreglar. El 14c6 cerró la decisión del hallazgo 11 (WFP compara el
+`ALE_APP_ID` byte a byte). Faltan el 14c7, en el que el usuario revisa las decisiones
+pendientes, y el 14d, que repasa la rama con un *diff review* y la fusiona.

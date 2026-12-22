@@ -307,16 +307,23 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     `Ñ Ω Ж Ա Ⅷ Ⓐ Ａ` y deja tal cual el signo Kelvin (U+212A), el Ångström (U+212B), el Ohm
     (U+2126), `İ`, `ẞ`, `ǅ`, la georgiana Mtavruli (U+1C90) y las de fuera del plano básico
     (Deseret). Es decir, la misma carpeta con `Ñ` da `Ñ` en el filtro y `ñ` en el evento.
-  - **Sin comprobar**: si WFP compara el *blob* del filtro con el `appId` byte a byte. Si es
-    así, un filtro de programa creado con `FwpmGetAppIdFromFileName0` no casaría con un programa
-    en una carpeta con esas letras (por ejemplo, un usuario `Иван`). Lo comprueba el prompt
-    `14c6`.
+  - **WFP compara byte a byte** el *blob* del filtro con el `appId` del kernel (comprobado el
+    2026-12-22 en Windows 11, prompt 14c6, test de administrador
+    `wfp_compara_el_app_id_del_filtro_byte_a_byte`). Con el programa en una carpeta con `Ñ` o
+    `Ж`, el filtro de `FwpmGetAppIdFromFileName0` **no casa nunca** y el que lleva `ñ` o `ж`,
+    sí. Tampoco casa uno con mayúsculas ASCII, ni el signo Kelvin con la `k`. `FwpmFilterAdd0`
+    guarda el *blob* tal cual, sin avisar. Probado con `FWP_MATCH_EQUAL`, no con prefijos.
+  - **Para crear un filtro de programa**: la ruta como la escribe el kernel. El kernel pliega
+    todas las mayúsculas de Latin-1, Latin Extended-A, griego y cirílico (164 letras, test
+    `el_kernel_pliega_todo_el_latin_el_griego_y_el_cirilico`).
   - **Para comparar** (`rewall-diag`, `appid.rs`): **nunca** con la minúscula Unicode de Rust
     (`to_lowercase` convierte el signo Kelvin en `k`, que es otro programa). Para saber si dos
     rutas pueden ser del mismo programa, `app_id_key` (ASCII en minúsculas y, de las demás, solo
-    las que pasan a otra letra no ASCII). Para saber si un filtro casa, `app_id_matches`: «sí» si
-    casan sin letras que Windows pueda plegar, «depende» si solo casan con ellas, «no» si no
-    casan ni así.
+    las que pasan a otra letra no ASCII). Para saber si un filtro casa, `app_id_matches`: pasa
+    la consulta a la forma del kernel y la compara tal cual; «depende» solo si queda una letra
+    plegable fuera de esos alfabetos.
+  - **Para probar un filtro de programa sin riesgo**: `TestBlockSession::open_for_app(ruta)`
+    (feature `test-support`). Con `curl`, código 7 y descarte si casa; código 28 si no.
   - **ReWALL no la usa** (prompt 10b): `LiveProbe::dos_to_nt_path` (`appid.rs`) abre el
     archivo sin seguir enlaces y pide al handle `GetFinalPathNameByHandleW` con
     `VOLUME_NAME_NT`, con las letras ASCII en minúsculas. Da lo mismo (un test lo compara con
