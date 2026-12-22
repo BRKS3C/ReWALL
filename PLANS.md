@@ -352,7 +352,8 @@ programa está bloqueado), 1 no se pudo leer WFP, la copia o el registro, 2 uso 
 3 hace falta administrador, 4 programa no encontrado y 5 programa ambiguo. `--details` añade
 la sección "Detalles" (claves, identificadores, pesos, pruebas y lo que decide cada subcapa) y,
 con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los detalles" como lo
-último de "Qué se puede hacer". `status` sale de `rewall_diag::status_report`.
+último de "Qué se puede hacer". `status` sale de `rewall_diag::status_report`. Todo sale en español o
+en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 
 ### Servicio (fase 2)
 
@@ -507,8 +508,8 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
 
 - Primero, el prototipo de interfaz que decide D1 (RAM y arranque medidos).
 - Antes de los textos de la bandeja y los avisos, separar los textos que ve el usuario para
-  traducirlos (R42, D9). Los del diagnóstico ya lo están (prompt 18, `rewall-diag/src/texts.rs`);
-  faltan los de `status` y la CLI (prompt 19).
+  traducirlos (R42, D9). Hecho: los del diagnóstico y `status` están en `rewall-diag/src/texts/`
+  (prompts 18 y 19), y los de la CLI, en `rewall-cli/src/texts/` (prompt 19).
 - Servicio (sin escribir en WFP, salvo activar la recogida si está apagada), historial
   propio, named pipe con ACL y verificación del cliente, bandeja y avisos agrupados y
   limitados, y comandos de desarrollo para instalar y quitar el servicio.
