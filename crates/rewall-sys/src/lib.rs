@@ -5,8 +5,9 @@
 //! rutas normales (prompt 09); las mayúsculas reales de esas rutas, la conversión normal → NT y
 //! la identidad de un programa: versión y firma (prompt 10). Y [`wfp`]: el estado de WFP en vivo,
 //! de solo lectura (prompt 11), con los eventos de red (12). Para la CLI (13): "App Paths"
-//! ([`LiveProbe::app_paths`]) y el aviso de Ctrl+C ([`console::CtrlC`]). Reglas (`CLAUDE.md`,
-//! "Convenciones"):
+//! ([`LiveProbe::app_paths`]) y el aviso de Ctrl+C ([`console::CtrlC`]). Y [`read_local_file`]:
+//! la copia de `--state`, leída con las mismas reglas que lo demás (prompt 14c4). Reglas
+//! (`CLAUDE.md`, "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -31,6 +32,7 @@ pub mod test_support;
 mod version;
 pub mod wfp;
 
+pub use files::read_local_file;
 pub use live::LiveProbe;
 
 use windows::Win32::Foundation::WIN32_ERROR;

@@ -36,6 +36,9 @@
 //!    abrirlo lo rompe, Windows no espera a que su dueño confirme la ruptura (podría no hacerlo
 //!    nunca y colgar a ReWALL); se cierra y la respuesta es "no se sabe" ([`OpenError::Oplock`]).
 //!
+//! [`read_local_file`] lee así un archivo entero: la copia de `netsh wfp show state` que se
+//! pasa a `--state`, cuya ruta puede estar en una carpeta donde escribe otra cuenta.
+//!
 //! De paso, como los nombres se abren tal cual dentro de su carpeta, `COM1.exe` es el archivo y
 //! no el puerto serie, y `..` o `:` (flujos de datos alternativos) no se aceptan.
 
@@ -59,11 +62,11 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_CASE_SENSITIVE_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAGS_AND_ATTRIBUTES, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-    FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
-    FileCaseSensitiveInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
-    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING, SYNCHRONIZE,
-    VOLUME_NAME_DOS,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+    FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FileAttributeTagInfo, FileCaseSensitiveInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetFileSizeEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
+    ReadFile, SYNCHRONIZE, VOLUME_NAME_DOS,
 };
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
@@ -600,6 +603,77 @@ pub(crate) fn file_exists(path: &Path) -> Result<bool, ProbeError> {
     }
 }
 
+/// De cuánto en cuánto se lee un archivo entero ([`read_local_file`]).
+const READ_CHUNK: usize = 256 * 1024;
+
+/// Lee entero un archivo de una unidad local con las reglas de este módulo: solo rutas `X:\…` de
+/// una unidad que no es de red, sin seguir enlaces, sin esperar al dueño de un oplock y sin que
+/// nadie pueda escribirlo mientras se lee. Es para la copia de `netsh wfp show state` que se pasa
+/// a `--state` (hallazgos `X-e3ce282cb3` y `X-ed8fda0091`): un enlace simbólico en una carpeta
+/// donde escribe otra cuenta llevaría a `\\atacante\recurso`, y Windows se autenticaría ante él
+/// con la cuenta de quien ejecuta `rewall`. Una ruta relativa no se acepta: quien llama la
+/// completa antes.
+///
+/// Si ocupa más de `max` bytes, no se lee; si crece mientras se lee (no debería, porque nadie
+/// puede escribirlo), se deja de leer al pasar de `max`.
+pub fn read_local_file(path: &Path, max: u64) -> Result<Vec<u8>, ProbeError> {
+    let what = format!("el contenido de {}", short(&path.to_string_lossy()));
+    let fail = |reason: String| ProbeError {
+        what: what.clone(),
+        reason,
+    };
+    let too_large = |size: u64| fail(format!("ocupa {size} bytes, más de los {max} que se leen"));
+    let local = LocalPath::new(path, &what)?;
+    let opened = match local.open_no_follow(FILE_GENERIC_READ, Want::File) {
+        Ok(opened) => opened,
+        Err(OpenError::IsDirectory) => return Err(fail("es una carpeta, no un archivo".into())),
+        Err(error) => return Err(fail(error.reason())),
+    };
+    let file = opened.file();
+    let mut size = 0i64;
+    // SAFETY: el handle es válido mientras viva `opened`; `size` es nuestro.
+    unsafe { GetFileSizeEx(file.raw(), &mut size) }.map_err(|e| fail(error_message(&e)))?;
+    let size = u64::try_from(size).unwrap_or(u64::MAX);
+    if size > max {
+        return Err(too_large(size));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    let mut chunk = vec![0u8; READ_CHUNK];
+    loop {
+        let mut read = 0u32;
+        // SAFETY: el handle es válido mientras viva `opened` y se abrió para E/S síncrona
+        // (`FILE_SYNCHRONOUS_IO_NONALERT`), así que va sin OVERLAPPED; el crate pasa el puntero
+        // y la longitud de `chunk`, que es nuestro, y Windows escribe como mucho eso y dice
+        // cuánto en `read`.
+        unsafe {
+            ReadFile(
+                file.raw(),
+                Some(chunk.as_mut_slice()),
+                Some(&mut read),
+                None,
+            )
+        }
+        .map_err(|e| fail(error_message(&e)))?;
+        let read = usize::try_from(read).unwrap_or(usize::MAX);
+        let Some(part) = chunk.get(..read) else {
+            return Err(fail("Windows dijo haber leído más de lo que cabe".into()));
+        };
+        if part.is_empty() {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(part);
+        let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if total > max {
+            return Err(too_large(total));
+        }
+    }
+}
+
+/// El mensaje de un error de la API de Windows, con su número.
+fn error_message(error: &windows::core::Error) -> String {
+    WIN32_ERROR::from_error(error).map_or_else(|| error.message(), win32_message)
+}
+
 /// La misma ruta con sus mayúsculas reales (WFP la da en minúsculas), si es de una unidad local
 /// y existe. `None` si no se puede saber: ruta de red, no existe, acceso denegado, pasa por un
 /// enlace o la ruta final es distinta de la pedida (un nombre corto `PROGRA~1`), porque entonces
@@ -901,6 +975,65 @@ pub(crate) mod tests {
         // Un archivo en medio de la ruta: no existe lo de detrás.
         let inside = format!(r"{}\x.exe", tree.file.display());
         assert_eq!(file_exists(Path::new(&inside)), Ok(false));
+    }
+
+    // --- Leer un archivo entero (la copia de `--state`) ------------------------------------
+
+    #[test]
+    fn un_archivo_local_se_lee_entero() {
+        let tree = TempTree::new("leer");
+        let bytes: Vec<u8> = (0..READ_CHUNK * 2 + 7).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&tree.file, &bytes).expect("se escribe el archivo");
+        let max = u64::try_from(bytes.len()).unwrap();
+        assert_eq!(read_local_file(&tree.file, max).as_ref(), Ok(&bytes));
+        // Un byte más que el máximo: no se lee.
+        let error = read_local_file(&tree.file, max - 1).expect_err("pasa del máximo");
+        assert!(error.reason.contains("bytes"), "{error}");
+        // Vacío.
+        std::fs::write(&tree.file, b"").expect("se vacía el archivo");
+        assert_eq!(read_local_file(&tree.file, max), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn un_archivo_que_no_es_local_o_no_existe_no_se_lee() {
+        let tree = TempTree::new("leer-no");
+        let missing = tree.file.with_file_name("no-existe.xml");
+        let error = read_local_file(&missing, 1024).expect_err("no existe");
+        assert!(error.reason.contains("no existe"), "{error}");
+        let dir = tree.file.parent().unwrap();
+        let error = read_local_file(dir, 1024).expect_err("es una carpeta");
+        assert!(error.reason.contains("carpeta"), "{error}");
+        for path in [
+            r"\\192.0.2.1\recurso\state.xml",
+            r"\\?\C:\Windows\win.ini",
+            r"relativa\state.xml",
+        ] {
+            let error = read_local_file(Path::new(path), 1024).expect_err(path);
+            assert!(error.reason.contains("rutas de red"), "{path}: {error}");
+        }
+    }
+
+    #[test]
+    fn un_archivo_que_otro_esta_escribiendo_no_se_lee() {
+        let tree = TempTree::new("leer-escritor");
+        let _writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&tree.file)
+            .expect("se abre para escribir");
+        let error = read_local_file(&tree.file, 1024).expect_err("puede cambiar mientras se lee");
+        assert!(error.reason.contains("escribir"), "{error}");
+    }
+
+    #[test]
+    fn un_archivo_con_un_oplock_no_cuelga_la_lectura() {
+        let tree = TempTree::new("leer-oplock");
+        let oplock = crate::test_support::Oplock::read_write_handle(&tree.file)
+            .expect("se concede el oplock");
+        let path = tree.file.clone();
+        let error =
+            crate::test_support::query_with_oplock(oplock, move || read_local_file(&path, 1024))
+                .expect_err("con el oplock de otro, no se lee");
+        assert!(error.reason.contains("oplock"), "{error}");
     }
 
     #[test]

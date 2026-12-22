@@ -39,6 +39,11 @@ pub use trim::trim_document;
 pub const MAX_STATE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Lee un archivo de `netsh wfp show state`.
+///
+/// Lo abre con `File::open`, que sigue los enlaces (también hasta una ruta de red) y espera al
+/// dueño de un oplock: solo para rutas de confianza, como los fixtures y los ejemplos. La CLI
+/// lee la copia de `--state` con `rewall_sys::read_local_file` y le pasa los bytes a
+/// [`parse_state`] (prompt 14c4, hallazgo `X-e3ce282cb3`).
 pub fn read_state_file(path: impl AsRef<Path>) -> Result<WfpSnapshot, NetshError> {
     let path = path.as_ref();
     let io = |source| NetshError::Io {

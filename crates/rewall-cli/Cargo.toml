@@ -24,3 +24,8 @@ rewall-diag.workspace = true
 rewall-sys.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# Los tests de `read_copy` ponen un oplock sobre la copia (rewall_sys::test_support). Las
+# dev-dependencies no llegan al binario `rewall`.
+[dev-dependencies]
+rewall-sys = { workspace = true, features = ["test-support"] }

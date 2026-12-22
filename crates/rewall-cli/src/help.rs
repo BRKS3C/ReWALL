@@ -38,7 +38,8 @@ Opciones:
   --json                Salida en JSON (con --watch, un objeto por línea).
   --state <state.xml>   Analiza una copia de netsh wfp show state en vez de este PC, sin
                         administrador. Solo con why <programa> y status. El dueño de cada
-                        filtro se comprueba en este PC.
+                        filtro se comprueba en este PC. La copia tiene que estar en una
+                        unidad de este PC, sin enlaces en su ruta.
   -h, --help            Esta ayuda.
   -V, --version         La versión.
 
