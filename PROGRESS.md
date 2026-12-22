@@ -5,8 +5,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Estado actual
 
-- **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35, aún sin
-  código. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
+- **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
 - **Último hito**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
   cumplidos, los 25 hallazgos de la auditoría completa y los 4 del *diff review* arreglados,
   437 tests y 24 de administrador en verde, sin restos (informe
@@ -45,17 +44,42 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Interfaz (D1, cerrada)**: la ventana se hace con **Slint** (elección del usuario). Los
   prototipos siguen en la rama `proto/ui`, sin fusionar: los usan los prompts 30, 32 y 32b, y se
   borran en el 35.
-- **Peticiones nuevas del usuario** (2026-12-22): logo de estilo hacker (R43), fondos para elegir
-  (R44) y botón de actualizar (R45, D22). El logo y los fondos ya
-  están elegidos; quedan los prompts 32b y, para la fase 5, 90 a 92.
-- **Logo** (D24): elegido por Claude por encargo del usuario, en `assets/logo/`. Las otras propuestas
-  siguen en `assets/logo/propuestas/` hasta que el usuario dé el visto bueno.
-- **Estilo y fondos** (D25): tema propio y siete fondos en el prototipo de Slint, con `muro` de fábrica,
-  también elegidos por Claude por encargo. Falta el visto bueno del usuario: se ven con
-  `prototypes\ui\target\release\proto-slint.exe --animar si` (F2 cambia de fondo).
-- **Siguiente paso**: `prompts/18-textos-diagnostico.md`.
+- **Peticiones del usuario** (2026-12-22): logo (R43, hecho), fondos para elegir (R44, prompt 32b) y
+  botón de actualizar (R45, D22, prompts 90 a 92, fase 5).
+- **Logo** (D24): **elegido por el usuario**, un escudo atravesado por un pulso, en `assets/logo/`. El
+  prototipo de `proto/ui` aún lleva la sirena; la ventana de verdad (prompt 32) usará el nuevo.
+- **Estilo y fondos** (D25): tema propio y siete fondos, con `muro` de fábrica, elegidos por Claude por
+  encargo. **El usuario no los quiere animados**: van quietos y sin ajuste de movimiento. Falta su visto
+  bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
+  (F2 cambia de fondo).
+- **Textos** (R42): el diagnóstico sale en español o en inglés; `status` y la CLI, solo en español hasta
+  el prompt 19.
+- **Para que lo mire el usuario** (prompt 18): el añadido `(assumed)` de S2 en `THREAT-MODEL.md` y el
+  test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»» (motivo, en
+  `tests/reports/2026-12-22-feat-textos-diag.md`).
+- **Siguiente paso**: `prompts/19-textos-cli.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 18: textos del diagnóstico en español e inglés, logo y fondos
+
+- **Textos**, fusionado en `main`: `Lang` (`rewall-model`) va siempre como parámetro y, sin una
+  traducción, no compila. Los textos del diagnóstico están juntos en `rewall-diag/src/texts/`.
+- **`Diagnosis` son datos**: notas (`Note`), motivos (`ProbeReason`, `SignatureReason`) y nombres que
+  pone ReWALL (`OwnerName`). También los motivos de `rewall-sys`, que acababan ahí escritos en español.
+  Hay dos JSON: el de `serde`, para el pipe, y `DiagnosisJson`, con textos, para `--json`.
+- **`rewall_sys::ui_lang`**: español si el primer idioma preferido del usuario es español; si no, inglés.
+  La CLI aún no lo usa: `Io::lang` (`rewall-cli/src/lib.rs`) y `LANG` (`status.rs`) son español.
+- **Comprobado**: los golden en español no han cambiado, y 215 órdenes sobre la copia real dan lo mismo
+  byte a byte que antes. Los tres golden en inglés se escribieron a mano antes que el código.
+- **Logo** (petición del usuario), fusionado: el escudo con el pulso sustituye a la sirena (D24), con los
+  tres estados de la bandeja a juego. Informe: `tests/reports/2026-12-22-feat-logo-pulso.md`.
+- **Fondos** (petición del usuario): sin animación (D25). Cambiados R44, `SKILLS.md` y el prompt 32b; aún
+  no hay código que cambiar, salvo el prototipo, que no se toca.
+- **Tests**: 459 en verde (20 nuevos) y 24 de administrador, sin restos. *Diff review* sin hallazgos.
+  Informe: `tests/reports/2026-12-22-feat-textos-diag.md`.
+- Prompt 18 borrado (también del historial).
+- **Siguiente**: `prompts/19-textos-cli.md`.
 
 ### 2026-12-22 — Prompt 17c: tema propio y fondos en el prototipo de Slint
 
