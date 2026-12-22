@@ -968,6 +968,35 @@ fn regresion_los_programas_que_deja_sin_mirar_el_tope_impiden_el_no_instalado() 
 }
 
 #[test]
+fn regresion_el_programa_del_dueno_se_busca_con_sus_letras() {
+    // Revisión de la rama (prompt 14d; variante de X-e45e7450ad): la ruta del programa del dueño
+    // se pasaba a minúsculas Unicode antes de buscarlo en el disco. Con el signo Kelvin o la `İ`
+    // turca es la ruta de otro archivo, que no existe, y un dueño instalado salía "NO instalado"
+    // (I13, W2).
+    //
+    // Se mira la ruta por la que se pregunta: `FakeProbe` compara plegando Unicode, y NTFS no.
+    for nt in [
+        "\\device\\harddiskvolume2\\\u{212a}arpeta\\viejowall\\viejowall.exe",
+        "\\device\\harddiskvolume2\\\u{130}stanbul\\viejowall\\viejowall.exe",
+    ] {
+        let mut parts = many_copies_snapshot(0).into_parts();
+        parts.filters[1].conditions = vec![app_id(nt)];
+        let snap = WfpSnapshot::new(parts);
+        let d = explain_event(&snap, &drop_event(600), &FakeProbe::default());
+        let asked: Vec<&str> = d
+            .owner
+            .iter()
+            .flat_map(|o| &o.evidence)
+            .filter_map(|e| match e {
+                Evidence::Program { nt_path, .. } => Some(nt_path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [nt]);
+    }
+}
+
+#[test]
 fn sin_programas_de_mas_el_tope_no_dice_que_falte_nada() {
     // Con justo el tope de programas propios, todos se comprueban: no queda nada sin mirar.
     let snap = many_copies_snapshot(MAX_OWN_PROGRAMS as u64 - 1);

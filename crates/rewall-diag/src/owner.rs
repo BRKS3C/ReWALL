@@ -451,7 +451,7 @@ fn gather(
         for nt_path in &own.paths {
             let program = check_program(nt_path, &provider.name, probe);
             if let Evidence::Program { path: Some(p), .. } = &program {
-                checked_paths.push(p.to_lowercase());
+                checked_paths.push(p.to_ascii_lowercase());
             }
             evidence.push(program);
         }
@@ -493,7 +493,7 @@ fn gather(
         for &(folder, relative) in known.hints.programs {
             if let Some(program) = check_known_program(folder, relative, &checked_paths, probe) {
                 if let Evidence::KnownProgram { path, .. } = &program {
-                    checked_paths.push(path.to_lowercase());
+                    checked_paths.push(path.to_ascii_lowercase());
                 }
                 evidence.push(program);
             }
@@ -646,7 +646,9 @@ fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> OwnPrograms {
         let Some(path) = condition.value.blob_as_utf16() else {
             continue;
         };
-        let path = path.to_lowercase();
+        // Solo las ASCII: con la minúscula Unicode del signo Kelvin o de la `İ` se buscaría otro
+        // archivo, y el dueño saldría "no instalado" (variante de X-e45e7450ad, prompt 14d).
+        let path = path.to_ascii_lowercase();
         if matching_folder(&path, &name).is_none() && !exe_matches(&path, &name) {
             continue;
         }
@@ -820,7 +822,7 @@ fn check_known_program(
     let base = base.to_string_lossy();
     let base = base.trim_end_matches('\\');
     let path = format!(r"{base}\{relative}");
-    if checked_paths.contains(&path.to_lowercase()) {
+    if checked_paths.contains(&path.to_ascii_lowercase()) {
         return None;
     }
     let mut error = None;
