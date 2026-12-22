@@ -8,6 +8,7 @@
 
 pub mod setup;
 
+use std::io::Write as _;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -25,7 +26,8 @@ pub fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let error = error.text(rewall_sys::ui_lang());
-            eprintln!("rewall-service: {error}");
+            // `eprintln!` entraría en pánico si no se puede escribir.
+            let _ = writeln!(std::io::stderr(), "rewall-service: {error}");
             ExitCode::FAILURE
         }
     }

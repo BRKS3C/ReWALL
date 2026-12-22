@@ -109,8 +109,10 @@ impl SetupError {
             }
             Self::InUse { program } => tr!(
                 lang,
-                "{program} está en marcha desde la carpeta de ReWALL: ciérralo y repite la orden",
-                "{program} is running from the ReWALL folder: close it and repeat the command"
+                "{program} está en marcha desde la carpeta de ReWALL: ciérralo y repite la orden con un \
+                 rewall de otra carpeta",
+                "{program} is running from the ReWALL folder: close it and repeat the command with a \
+                 rewall from another folder"
             ),
             Self::Remove(error) => tr!(
                 lang,

@@ -326,8 +326,9 @@ fn si_falla_se_reinicia_con_esperas_crecientes() {
 
 // --- Lo que puede hacer el servicio, y lo que pueden hacerle ---
 
-/// Delante de lo que se le pide a este ejecutable cuando hace de servicio.
-const ORDER: &str = "servicio:";
+/// Delante de lo que se le pide a este ejecutable cuando hace de servicio. No puede ser el principio del
+/// nombre de un test: también va en la orden.
+const ORDER: &str = "informe=";
 
 /// No es un test: es lo que hace este ejecutable cuando Windows lo arranca como servicio, con el
 /// archivo donde contarlo detrás de [`ORDER`].
