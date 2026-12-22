@@ -16,9 +16,10 @@ use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW}
 
 use super::endpoint::Endpoint;
 use super::error::ConnectError;
-use super::security::{CLIENT_ACCESS, owner};
+use super::security::CLIENT_ACCESS;
 use super::stream::{Event, PipeIo, Stream, io_error};
 use crate::handle::raw;
+use crate::security::owner;
 
 /// Las veces seguidas que se intenta conectar cuando Windows avisa de que hay un hueco.
 ///

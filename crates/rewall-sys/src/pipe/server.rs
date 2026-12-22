@@ -20,8 +20,9 @@ use windows::core::Error;
 use super::endpoint::Endpoint;
 use super::error::ServerError;
 use super::peer::Peer;
-use super::security::{SecurityDescriptor, sddl};
+use super::security::sddl;
 use super::stream::{Event, PipeIo, Stream, io_error, wait_any};
+use crate::security::SecurityDescriptor;
 
 /// Las conexiones que caben a la vez.
 pub const MAX_CLIENTS: usize = 32;

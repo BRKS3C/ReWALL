@@ -41,6 +41,8 @@ const MAX_KEY_NAME: usize = 255;
 
 const UNINSTALL_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const CURRENT_VERSION_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion";
+const WINDOWS_NT_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+const PROFILE_LIST_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
 const APP_PATHS_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
 
 /// Una clave abierta, cerrada al soltarla.
@@ -253,6 +255,31 @@ pub(crate) fn program_files(folder: KnownFolder) -> Result<Option<PathBuf>, Prob
         .map(PathBuf::from))
 }
 
+/// `%ProgramData%` (`C:\ProgramData`), del registro de la máquina. Windows la guarda como
+/// `%SystemDrive%\ProgramData`: la unidad se saca de `SystemRoot`, también del registro, y no de la variable
+/// de entorno, que la puede cambiar el usuario. Con cualquier otra variable, `None`.
+pub(crate) fn program_data() -> Result<Option<PathBuf>, WIN32_ERROR> {
+    let read = |path: &str, value: &str| {
+        RegKey::open(HKEY_LOCAL_MACHINE, path, KEY_QUERY_VALUE | KEY_WOW64_64KEY)?
+            .map_or(Ok(None), |key| key.string(value))
+    };
+    let folder = read(PROFILE_LIST_KEY, "ProgramData")?;
+    let root = read(WINDOWS_NT_KEY, "SystemRoot")?;
+    Ok(folder.and_then(|folder| on_system_drive(&folder, root.as_deref())))
+}
+
+/// `folder` con la unidad de `root` en lugar de `%SystemDrive%`.
+fn on_system_drive(folder: &str, root: Option<&str>) -> Option<PathBuf> {
+    const VARIABLE: &str = "%SystemDrive%";
+    let path = match folder.split_at_checked(VARIABLE.len()) {
+        Some((start, rest)) if start.eq_ignore_ascii_case(VARIABLE) => {
+            format!("{}{rest}", root?.get(..2)?)
+        }
+        _ => folder.to_owned(),
+    };
+    (!path.is_empty() && !path.contains('%')).then(|| PathBuf::from(path))
+}
+
 /// Las rutas que registra "App Paths" para un ejecutable (`chrome.exe`): el valor por defecto de
 /// `App Paths\<ejecutable>`, del usuario y de la máquina (64 y 32 bits), sin repetir, con las
 /// comillas quitadas y las variables (`%ProgramFiles%`) expandidas. Vacío si el nombre no es un
@@ -397,5 +424,23 @@ mod tests {
             vec![PathBuf::from(format!(r"{root}\System32\curl.exe"))]
         );
         assert!(app_paths("rewall-no-existe-este-programa.exe").is_empty());
+    }
+
+    #[test]
+    fn la_unidad_de_programdata_no_sale_del_entorno() {
+        let at = |folder, root| on_system_drive(folder, root);
+        let windows = Some(r"D:\WINDOWS");
+        let expected = Some(PathBuf::from(r"D:\ProgramData"));
+        assert_eq!(at(r"%SystemDrive%\ProgramData", windows), expected);
+        assert_eq!(at(r"%systemdrive%\ProgramData", windows), expected);
+        assert_eq!(at(r"D:\ProgramData", None), expected);
+        for (folder, root) in [
+            (r"%SystemDrive%\ProgramData", None),
+            (r"%SystemDrive%\ProgramData", Some("D")),
+            (r"%PUBLIC%\ProgramData", windows),
+            ("", windows),
+        ] {
+            assert_eq!(at(folder, root), None, "{folder}");
+        }
     }
 }

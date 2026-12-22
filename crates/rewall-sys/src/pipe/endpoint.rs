@@ -3,7 +3,7 @@
 use windows::core::HSTRING;
 
 use super::error::ConnectError;
-use super::security::is_trusted_owner;
+use crate::security::is_trusted_owner;
 use crate::services;
 
 /// El nombre del pipe y el servicio que lo crea. El de ReWALL es [`Self::rewall`]; los tests usan otros.

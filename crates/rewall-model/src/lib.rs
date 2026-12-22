@@ -12,6 +12,7 @@
 //! - Lo que el diagnóstico pregunta al sistema ([`SystemProbe`]), incluida la identidad de un
 //!   programa ([`ProgramIdentity`]: versión y firma). Lo que no se pudo comprobar son datos
 //!   ([`ProbeError`]), que se redactan al enseñarlos.
+//! - Por qué no se usa la carpeta de datos de ReWALL ([`FolderProblem`]).
 //! - El idioma de los textos ([`Lang`], [`tr!`]).
 //! - La identidad fija de ReWALL en WFP: proveedor, subcapa y su peso ([`identity`]).
 //! - Un contador de trabajo para los tests que vigilan el coste ([`work`]).
@@ -25,6 +26,7 @@ pub mod action;
 pub mod condition;
 pub mod event;
 pub mod flags;
+mod folder_problem;
 mod guid;
 pub mod identity;
 mod key;
@@ -42,6 +44,7 @@ pub use action::{ActionStrength, ActionType, FilterAction};
 pub use condition::{Condition, ConditionValue, MatchType};
 pub use event::{Direction, EventCollectionStatus, NetEvent, NetEventKind, UtcTime};
 pub use flags::Flags;
+pub use folder_problem::FolderProblem;
 pub use guid::{Guid, GuidParseError};
 pub use key::{Key, known_guid, known_name};
 pub use lang::Lang;
