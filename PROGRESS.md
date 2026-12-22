@@ -100,7 +100,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   nada. *Diff review* sin hallazgos en la segunda vuelta y 0 avisos en las dependencias. Informe:
   `tests/reports/2026-12-22-feat-pipe.md`.
 - Prompt 23 borrado (también del historial).
-- **Siguiente**: `prompts/24-servicio-base.md`.
+- **Siguiente**: prompt 24, el servicio de Windows.
 
 ### 2026-12-22 — Prompt 22: el named pipe en `rewall-sys`
 

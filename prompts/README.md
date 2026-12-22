@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`24-servicio-base.md`](24-servicio-base.md).
+**Siguiente**: [`25-servicio-descartes.md`](25-servicio-descartes.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 24 | [`rewall-service`: arrancar, parar, instalar y quitar](24-servicio-base.md) | pendiente |
 | 25 | [Servicio: recibir los descartes y explicarlos](25-servicio-descartes.md) | pendiente |
 | 26 | [Servicio: historial propio](26-servicio-historial.md) | pendiente |
 | 27 | [Servicio: cuándo avisar](27-servicio-politica-avisos.md) | pendiente |
