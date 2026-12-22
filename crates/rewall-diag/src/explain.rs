@@ -20,7 +20,7 @@ use crate::diagnosis::{
     OthersAllowed, OwnerCategory, OwnerName, OwnerStatus, Program, ProviderSummary, RewallPosition,
     SubLayerSummary, Verdict,
 };
-use crate::eval::eval_field;
+use crate::eval::{condition_letter_case, eval_field, filter_letter_case};
 use crate::owner;
 use crate::query::{NULL_SID, Query, Truth};
 use crate::simulate::simulate_layer;
@@ -93,6 +93,15 @@ pub fn explain_event(
         });
     }
 
+    // Una regla que le daría paso y que Windows no aplica. A una app de la Store sin la capacidad
+    // de red no se lo daría ninguna.
+    let query = Query::from_event(event);
+    let letter_case = layer_info
+        .map(|l| &l.key)
+        .or(filter.map(|f| &f.layer_key))
+        .filter(|_| !capability)
+        .and_then(|layer| letter_case_permit(snapshot, layer, &query));
+
     let Some(filter) = filter else {
         if capability {
             diagnosis.strength = Some(BlockStrength::Capability);
@@ -103,6 +112,7 @@ pub fn explain_event(
             diagnosis.actions.push(Action::Retry);
             notes.push(Note::FilterGone { filter_id });
         }
+        notes.extend(letter_case);
         diagnosis.notes = notes;
         return diagnosis;
     };
@@ -117,8 +127,9 @@ pub fn explain_event(
         });
     }
 
+    notes.extend(letter_case);
+
     // Pasos 3 a 8 y 10.
-    let query = Query::from_event(event);
     analyze_block(
         &mut diagnosis,
         &mut notes,
@@ -190,6 +201,7 @@ pub fn explain_program(
 
     match (verdict, filter) {
         (Verdict::Blocked, Some(filter)) => {
+            notes.extend(letter_case_permit(snapshot, &filter.layer_key, query));
             analyze_block(
                 &mut diagnosis,
                 &mut notes,
@@ -325,6 +337,39 @@ fn analyze_block(
     diagnosis.arbitration = arbitration;
 }
 
+/// La regla que permite el programa en esa capa y que Windows no aplica solo por las mayúsculas de
+/// su ruta (D14): la que miraría antes, y cuántas más hay. Es un dato para el usuario: el veredicto
+/// es el mismo, porque la regla no casa.
+fn letter_case_permit(snapshot: &WfpSnapshot, layer: &Key, query: &Query) -> Option<Note> {
+    let mut count = 0usize;
+    let (filter, letter) = snapshot
+        .filters()
+        .iter()
+        .filter(|f| {
+            f.layer_key == *layer
+                && !f.is_disabled()
+                && !f.is_boot_time()
+                && f.action.action_type == ActionType::Permit
+        })
+        .filter_map(|f| filter_letter_case(&f.conditions, query).map(|letter| (f, letter)))
+        .inspect(|_| count += 1)
+        // Las subcapas y, dentro de cada una, los filtros, de más a menos peso.
+        .min_by_key(|(f, _)| {
+            (
+                Reverse(snapshot.sublayer(&f.sublayer_key).map(|s| s.weight)),
+                Reverse(f.effective_weight),
+                f.filter_id,
+            )
+        })?;
+    Some(Note::PermitLetterCase {
+        filter_id: filter.filter_id,
+        filter_name: filter.name.clone(),
+        owner: owner::name_of(snapshot, filter),
+        letter,
+        more: count.saturating_sub(1),
+    })
+}
+
 /// Cuántos ejecutables se citan en "por qué otros sí".
 const MAX_OTHER_PROGRAMS: usize = 5;
 
@@ -356,6 +401,14 @@ fn others_allowed(snapshot: &WfpSnapshot, block: &Filter, query: &Query) -> Opti
             continue;
         }
         match eval_field(apps.iter().copied(), query) {
+            // Es para este programa, aunque Windows no la aplique por las mayúsculas de la ruta.
+            Truth::No
+                if apps
+                    .iter()
+                    .any(|c| condition_letter_case(c, query).is_some()) =>
+            {
+                own += 1;
+            }
             Truth::No => {
                 permits += 1;
                 paths.extend(

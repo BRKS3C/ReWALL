@@ -210,6 +210,42 @@ pub(crate) fn when(lang: Lang, first: UtcTime, last: UtcTime) -> String {
     }
 }
 
+/// Los filtros que ya no existen que junta un grupo. En JSON, tal cual.
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct GoneCount {
+    pub(crate) count: usize,
+    /// Hubo más, que no se contaron.
+    pub(crate) more: bool,
+}
+
+/// "de 3 filtros que ya no existen", siempre de varios.
+fn from_gone_filters(lang: Lang, gone: GoneCount) -> String {
+    let n = gone.count;
+    if gone.more {
+        tr!(
+            lang,
+            "de más de {n} filtros que ya no existen",
+            "from more than {n} filters that no longer exist"
+        )
+    } else {
+        tr!(
+            lang,
+            "de {n} filtros que ya no existen",
+            "from {n} filters that no longer exist"
+        )
+    }
+}
+
+/// La nota de un grupo que junta los `drops` descartes de varios filtros que ya no existen.
+pub(crate) fn gone_filters_note(lang: Lang, drops: u64, gone: GoneCount) -> String {
+    let from = from_gone_filters(lang, gone);
+    tr!(
+        lang,
+        "Estos {drops} descartes son {from}: aquí se explica el último.",
+        "These {drops} drops are {from}: the latest one is explained here."
+    )
+}
+
 /// " de java", detrás de "descartes"; vacío si no se pidió un programa.
 fn of_program(lang: Lang, program: Option<&str>) -> String {
     program.map_or_else(String::new, |p| tr!(lang, " de {p}", " from {p}"))
@@ -418,19 +454,22 @@ pub(crate) fn subscription_closed(lang: Lang) -> &'static str {
     )
 }
 
-/// Un descarte repetido: `count` veces desde `first`; el último, en `last`.
+/// Un descarte repetido: `count` veces desde `first`; el último, en `last`. `gone`: los filtros que
+/// ya no existen que junta el grupo, si son varios.
 pub(crate) fn again(
     lang: Lang,
     now: UtcTime,
     exe: &str,
     count: u64,
+    gone: Option<GoneCount>,
     (first, last): (UtcTime, UtcTime),
 ) -> String {
     let (drops, when) = (drops(lang, count), when(lang, first, last));
+    let gone = gone.map_or_else(String::new, |g| format!(" {}", from_gone_filters(lang, g)));
     tr!(
         lang,
-        "{now} · otra vez {exe} ({drops} en total, {when}).",
-        "{now} · {exe} again ({drops} in total, {when})."
+        "{now} · otra vez {exe} ({drops} en total{gone}, {when}).",
+        "{now} · {exe} again ({drops} in total{gone}, {when})."
     )
 }
 

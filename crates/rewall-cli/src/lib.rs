@@ -139,15 +139,21 @@ pub(crate) fn copy_name(path: &std::path::Path) -> String {
     )
 }
 
+/// Comprueba que se puede leer WFP de este PC; si no, lo dice y devuelve el código de salida.
+pub(crate) fn require_admin(sys: &dyn System, io: &mut Io<'_>) -> Result<(), u8> {
+    if sys.is_elevated() {
+        return Ok(());
+    }
+    io.err(help::needs_admin(io.lang));
+    Err(exit::NEEDS_ADMIN)
+}
+
 /// Comprueba que se puede leer WFP de este PC y lee su estado.
 pub(crate) fn read_live(
     sys: &dyn System,
     io: &mut Io<'_>,
 ) -> Result<rewall_model::WfpSnapshot, u8> {
-    if !sys.is_elevated() {
-        io.err(help::needs_admin(io.lang));
-        return Err(exit::NEEDS_ADMIN);
-    }
+    require_admin(sys, io)?;
     sys.snapshot()
         .map_err(|e| system_error(&e, WfpPart::State, io))
 }

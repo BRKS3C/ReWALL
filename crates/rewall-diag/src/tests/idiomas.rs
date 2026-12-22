@@ -176,6 +176,20 @@ fn all_notes() -> Vec<Note> {
         Note::OwnerUnknown { owner },
         Note::PersistentOrphan,
         Note::CannotCompare,
+        Note::PermitLetterCase {
+            filter_id: 7,
+            filter_name: "Acme".into(),
+            owner: OwnerName::Given("Acme".into()),
+            letter: '\u{d1}',
+            more: 0,
+        },
+        Note::PermitLetterCase {
+            filter_id: 7,
+            filter_name: "Acme".into(),
+            owner: OwnerName::Given("Acme".into()),
+            letter: 'P',
+            more: 3,
+        },
     ]
 }
 

@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use rewall_cli::{SystemError, exit};
 use rewall_model::Lang;
 
-use crate::cli::{FakeSystem, Outcome, STATE, flat, inbound_noise, java_drop, rewall};
+use crate::cli::{FakeSystem, Outcome, STATE, flat, gone_drop, inbound_noise, java_drop, rewall};
 use crate::cli_json;
 use crate::golden::assert_golden;
 
@@ -428,6 +428,47 @@ fn why_last_en_ingles() {
     let r = rewall(&sys, &["why", "--last"]);
     assert!(
         flat(&r.out).contains("WFP log: 1 event. 1 drop that matters and 0 noise drops."),
+        "{}",
+        r.out
+    );
+}
+
+/// Los bloques juntos de filtros que ya no existen (caso G, prompt 20).
+#[test]
+fn los_filtros_que_ya_no_existen_en_ingles() {
+    let sys = FakeSystem {
+        events: vec![gone_drop(999_001, 1), gone_drop(999_002, 2)],
+        ..admin(Lang::En)
+    };
+    let r = rewall(&sys, &["why", "--last"]);
+    assert_only(Lang::En, &r);
+    assert!(
+        flat(&r.out).contains(
+            "These 2 drops are from 2 filters that no longer exist: the latest one is explained \
+             here."
+        ),
+        "{}",
+        r.out
+    );
+    let sys = FakeSystem {
+        events: (0..100).map(|i| gone_drop(999_000 + i, i)).collect(),
+        ..admin(Lang::En)
+    };
+    let r = rewall(&sys, &["why", "--last"]);
+    assert_only(Lang::En, &r);
+    assert!(
+        flat(&r.out).contains("These 100 drops are from more than 64 filters that no longer exist"),
+        "{}",
+        r.out
+    );
+    let sys = admin(Lang::En);
+    sys.watch
+        .replace(vec![gone_drop(999_001, 1), gone_drop(999_002, 2)]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_only(Lang::En, &r);
+    assert!(
+        flat(&r.out)
+            .contains("java.exe again (2 drops in total from 2 filters that no longer exist, from"),
         "{}",
         r.out
     );

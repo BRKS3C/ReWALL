@@ -18,7 +18,7 @@ use std::net::IpAddr;
 
 use rewall_model::{Condition, ConditionValue, Direction, Key, MatchType, wellknown as wk};
 
-use crate::appid::app_id_matches;
+use crate::appid::{app_id_matches, letter_case_mismatch};
 use crate::query::{Query, Truth};
 
 /// `FWP_CONDITION_FLAG_*` de loopback (`fwptypes.h`, SDK 10.0.26100).
@@ -127,14 +127,51 @@ pub fn eval_field<'a>(conditions: impl IntoIterator<Item = &'a Condition>, query
         .fold(Truth::No, |acc, c| acc.or(eval_condition(c, query)))
 }
 
+/// Si una condición pide un programa cuya ruta solo se diferencia de la de la consulta en las
+/// mayúsculas, la primera letra que lo impide ([`letter_case_mismatch`]).
+pub(crate) fn condition_letter_case(condition: &Condition, query: &Query) -> Option<char> {
+    let prefix = match condition.match_type {
+        MatchType::Equal => false,
+        MatchType::Prefix => true,
+        _ => return None,
+    };
+    if field_of(&condition.field) != Field::AppId {
+        return None;
+    }
+    let program = query.app_id.as_deref()?;
+    let path = condition.value.blob_as_utf16()?;
+    letter_case_mismatch(program, &path, prefix)
+}
+
+/// Si un filtro no coincide **solo por las mayúsculas** de la ruta de su programa (D14), la
+/// primera letra que lo impide. `None` si coincide, si puede coincidir o si tampoco lo haría con
+/// la ruta bien escrita (por ejemplo, porque es para otro puerto).
+pub(crate) fn filter_letter_case(conditions: &[Condition], query: &Query) -> Option<char> {
+    let letter = conditions
+        .iter()
+        .find_map(|c| condition_letter_case(c, query))?;
+    let fixed = |c: &Condition| match condition_letter_case(c, query) {
+        Some(_) => Truth::Yes,
+        None => eval_condition(c, query),
+    };
+    let only_case = eval_filter(conditions, query).truth == Truth::No
+        && eval_filter_with(conditions, fixed).truth != Truth::No;
+    only_case.then_some(letter)
+}
+
 /// Evalúa las condiciones de un filtro: O dentro de cada campo e Y entre campos.
 pub fn eval_filter(conditions: &[Condition], query: &Query) -> FilterMatch {
+    eval_filter_with(conditions, |c| eval_condition(c, query))
+}
+
+/// Como [`eval_filter`], con lo que dé `eval` para cada condición.
+fn eval_filter_with(conditions: &[Condition], eval: impl Fn(&Condition) -> Truth) -> FilterMatch {
     // Campos en el orden de su primera condición, con el O de las suyas. El índice evita
     // recorrer la lista por cada condición: un filtro puede traer miles.
     let mut fields: Vec<(&Key, Truth)> = Vec::new();
     let mut index: HashMap<&Key, usize> = HashMap::new();
     for condition in conditions {
-        let truth = eval_condition(condition, query);
+        let truth = eval(condition);
         match index.get(&condition.field) {
             Some(&i) => fields[i].1 = fields[i].1.or(truth),
             None => {

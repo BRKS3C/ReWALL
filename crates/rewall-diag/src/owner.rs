@@ -380,7 +380,39 @@ fn assess_by(
     probe: &dyn SystemProbe,
 ) -> OwnerStatus {
     let identity = identify(snapshot, provider_key, sublayer_key, provider);
-    let name = match identity.category {
+    let name = owner_name(snapshot, &identity, provider_key, sublayer_key, provider);
+    let evidence = match identity.category {
+        OwnerCategory::Rewall => vec![Evidence::OwnProvider],
+        OwnerCategory::RewallTests => vec![Evidence::TestObjects],
+        _ => gather(&identity, snapshot, provider, probe),
+    };
+    OwnerStatus {
+        name,
+        category: identity.category,
+        kind: identity.kind,
+        identified_by: identity.source,
+        state: decide(&evidence),
+        evidence,
+    }
+}
+
+/// Cómo se llama el dueño de un filtro, sin preguntar al sistema si sigue instalado.
+pub(crate) fn name_of(snapshot: &WfpSnapshot, filter: &Filter) -> OwnerName {
+    let provider_key = snapshot.effective_provider(filter);
+    let provider = provider_key.and_then(|k| snapshot.provider(k));
+    let sublayer_key = Some(&filter.sublayer_key);
+    let identity = identify(snapshot, provider_key, sublayer_key, provider);
+    owner_name(snapshot, &identity, provider_key, sublayer_key, provider)
+}
+
+fn owner_name(
+    snapshot: &WfpSnapshot,
+    identity: &Identity,
+    provider_key: Option<&Key>,
+    sublayer_key: Option<&Key>,
+    provider: Option<&Provider>,
+) -> OwnerName {
+    match identity.category {
         OwnerCategory::Rewall => OwnerName::Known(KnownName::Rewall),
         OwnerCategory::RewallTests => OwnerName::Known(KnownName::RewallTests),
         OwnerCategory::WindowsFirewall => OwnerName::Known(KnownName::WindowsFirewall),
@@ -394,19 +426,6 @@ fn assess_by(
                 None => provider_key.map_or_else(String::new, ToString::to_string),
             }),
         },
-    };
-    let evidence = match identity.category {
-        OwnerCategory::Rewall => vec![Evidence::OwnProvider],
-        OwnerCategory::RewallTests => vec![Evidence::TestObjects],
-        _ => gather(&identity, snapshot, provider, probe),
-    };
-    OwnerStatus {
-        name,
-        category: identity.category,
-        kind: identity.kind,
-        identified_by: identity.source,
-        state: decide(&evidence),
-        evidence,
     }
 }
 

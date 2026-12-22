@@ -53,15 +53,33 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Para que lo mire el usuario** (prompts 18 y 19):
-  - los añadidos `(assumed)` de S2 y S4 en `THREAT-MODEL.md`;
+- **Para que lo mire el usuario** (prompts 18 a 20):
+  - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`;
   - el test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»»
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/20-diag-mayusculas-y-grupos.md`.
+- **Siguiente paso**: `prompts/21-ipc-protocolo.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 20: regla que no casa por las letras y bloques repetidos
+
+- **Fusionado en `main`**. Si el programa está bloqueado y hay un permiso cuya ruta solo se diferencia en
+  las mayúsculas (`Ñ`/`ñ`), el diagnóstico dice qué regla es, de quién y que Windows no la aplica porque
+  compara letra a letra (`Note::PermitLetterCase`). El veredicto no cambia.
+- **Bloques repetidos**: los descartes de filtros que ya no existen (caso G) se juntan por programa,
+  destino, capa y dirección, en `why --last` y en `--watch`, y se dice cuántos filtros eran
+  (`DropGroup::gone_filters`, hasta 64 por grupo, dentro del tope de bytes).
+- **Dos fallos de antes, arreglados**: el paso 9 contaba esa regla como de otro programa («por eso esos
+  sí tienen internet»), y `why --last` leía el estado antes que los descartes, así que un filtro recién
+  creado podía salir como desaparecido.
+- **Abierto**: `why --watch` lee el estado como mucho cada 5 s, y de un filtro nuevo puede decir que ya
+  no existe. Está apuntado en el prompt 25, para que el servicio no lo herede.
+- **Tests**: 509 en verde (26 nuevos) y 25 de administrador, sin restos. *Diff review* sin hallazgos.
+  Informe: `tests/reports/2026-12-22-feat-diag-avisos.md`.
+- Prompt 20 borrado (también del historial).
+- **Siguiente**: `prompts/21-ipc-protocolo.md`.
 
 ### 2026-12-22 — Prompt 19: textos de `status`, la CLI y los errores en español e inglés
 

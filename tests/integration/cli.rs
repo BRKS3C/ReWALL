@@ -53,6 +53,8 @@ pub(crate) struct FakeSystem {
     pub(crate) lost: u64,
     pub(crate) interrupted: Rc<Cell<bool>>,
     pub(crate) unsubscribed: Rc<Cell<bool>>,
+    /// Lo que se ha leído de WFP, en orden.
+    pub(crate) reads: RefCell<Vec<&'static str>>,
 }
 
 impl FakeSystem {
@@ -161,6 +163,7 @@ impl System for FakeSystem {
     }
 
     fn snapshot(&self) -> Result<WfpSnapshot, SystemError> {
+        self.reads.borrow_mut().push("estado");
         if let Some(error) = &self.wfp_fails {
             Err(error.clone())
         } else if self.elevated {
@@ -181,6 +184,7 @@ impl System for FakeSystem {
     }
 
     fn net_events(&self) -> Result<Vec<NetEvent>, SystemError> {
+        self.reads.borrow_mut().push("descartes");
         if self.elevated {
             Ok(self.events.clone())
         } else {
@@ -774,4 +778,144 @@ fn un_programa_elegido_por_los_descartes_recientes_se_avisa() {
         "{}",
         r.out
     );
+}
+
+/// Un descarte de `java.exe` por un filtro que no está en la foto (caso G), a los `seconds`
+/// segundos.
+pub(crate) fn gone_drop(filter_id: u64, seconds: u64) -> NetEvent {
+    let mut e = event(
+        filter_id,
+        wellknown::FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+        Direction::Outbound,
+    );
+    e.time.0 += seconds * 10_000_000;
+    e
+}
+
+/// Caso G (prompt 20): los descartes del mismo programa y destino por filtros dinámicos ya
+/// cerrados salían en bloques iguales, uno por filtro. Salen en uno, que suma las veces y dice
+/// cuántos filtros eran; el de un filtro que sigue existiendo, aparte.
+#[test]
+fn why_last_junta_los_bloques_de_filtros_que_ya_no_existen() {
+    let sys = FakeSystem {
+        events: vec![
+            gone_drop(999_001, 1),
+            java_drop(),
+            gone_drop(999_002, 2),
+            gone_drop(999_002, 3),
+            gone_drop(999_003, 4),
+        ],
+        ..FakeSystem::admin()
+    };
+    let r = rewall(&sys, &["why", "--last"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let text = flat(&r.out);
+    assert_eq!(text.matches("no tiene internet").count(), 2, "{}", r.out);
+    assert!(text.contains("5 descartes que importan"), "{}", r.out);
+    assert!(
+        text.contains("── 4 descartes, del 2026-12-18 16:56:55 UTC al 2026-12-18 16:56:58 UTC ──"),
+        "{}",
+        r.out
+    );
+    assert!(
+        text.contains(
+            "Estos 4 descartes son de 3 filtros que ya no existen: aquí se explica el último."
+        ),
+        "{}",
+        r.out
+    );
+    assert!(text.contains("identificador 999003"), "{}", r.out);
+    assert!(text.contains("«amwall default-catch-all»"), "{}", r.out);
+
+    let r = rewall(&sys, &["why", "--last", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&r.out).expect("el JSON se lee");
+    let relevant = json["relevant"].as_array().expect("la lista");
+    assert_eq!(relevant.len(), 2);
+    assert_eq!(relevant[0]["count"], 4);
+    assert_eq!(
+        relevant[0]["gone_filters"],
+        serde_json::json!({ "count": 3, "more": false })
+    );
+    let notes = relevant[0]["diagnosis"]["notes"].to_string();
+    assert!(notes.contains("de 3 filtros que ya no existen"), "{notes}");
+    assert_eq!(relevant[1]["count"], 1);
+    assert_eq!(relevant[1]["gone_filters"], serde_json::Value::Null);
+
+    // Con un solo filtro no hay nada que juntar.
+    let sys = FakeSystem {
+        events: vec![gone_drop(999_001, 1), gone_drop(999_001, 2)],
+        ..FakeSystem::admin()
+    };
+    let r = rewall(&sys, &["why", "--last"]);
+    let text = flat(&r.out);
+    assert!(text.contains("── 2 descartes, del"), "{}", r.out);
+    assert!(!text.contains("aquí se explica el último"), "{}", r.out);
+}
+
+/// Un filtro que no está en la foto ya no existe solo si la foto es posterior al descarte: si se
+/// leyera antes, uno recién creado se daría por desaparecido y se juntaría con otros.
+#[test]
+fn why_last_lee_los_descartes_antes_que_el_estado() {
+    let sys = FakeSystem {
+        events: vec![java_drop()],
+        ..FakeSystem::admin()
+    };
+    assert_eq!(rewall(&sys, &["why", "--last"]).code, exit::OK);
+    assert_eq!(*sys.reads.borrow(), ["descartes", "estado"]);
+}
+
+/// Con más filtros de los que se guardan, no se da un número que no se sabe.
+#[test]
+fn why_last_dice_que_hubo_mas_filtros_de_los_que_se_cuentan() {
+    let sys = FakeSystem {
+        events: (0..100).map(|i| gone_drop(999_000 + i, i)).collect(),
+        ..FakeSystem::admin()
+    };
+    let r = rewall(&sys, &["why", "--last"]);
+    assert!(
+        flat(&r.out).contains("Estos 100 descartes son de más de 64 filtros que ya no existen"),
+        "{}",
+        r.out
+    );
+}
+
+/// `--watch` también los junta, si sabe que ya no existen: si la foto de WFP es anterior al
+/// descarte, el filtro puede ser nuevo, y se explica aparte.
+#[test]
+fn why_watch_junta_los_filtros_que_ya_no_existen() {
+    let sys = FakeSystem::admin();
+    sys.watch
+        .replace(vec![gone_drop(999_001, 1), gone_drop(999_002, 2)]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    let text = flat(&r.out);
+    assert_eq!(text.matches("no tiene internet").count(), 1, "{}", r.out);
+    assert!(
+        text.contains(
+            "otra vez java.exe (2 descartes en total de 2 filtros que ya no existen, del"
+        ),
+        "{}",
+        r.out
+    );
+
+    let sys = FakeSystem::admin();
+    sys.watch
+        .replace(vec![gone_drop(999_001, 1), gone_drop(999_002, 2)]);
+    let r = rewall(&sys, &["why", "--watch", "--json"]);
+    let last: serde_json::Value =
+        serde_json::from_str(r.out.lines().last().expect("hay líneas")).expect("JSON");
+    assert_eq!(last["count"], 2);
+    assert_eq!(last["filter_id"], 999_002);
+    assert_eq!(last["gone_filters"]["count"], 2);
+
+    // Descartes de dentro de cien años: la foto es anterior a ellos.
+    let later = 100 * 365 * 24 * 60 * 60;
+    let sys = FakeSystem::admin();
+    sys.watch.replace(vec![
+        gone_drop(999_001, later),
+        gone_drop(999_002, later + 1),
+    ]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    let text = flat(&r.out);
+    assert_eq!(text.matches("no tiene internet").count(), 2, "{}", r.out);
+    assert!(!text.contains("otra vez java.exe"), "{}", r.out);
 }

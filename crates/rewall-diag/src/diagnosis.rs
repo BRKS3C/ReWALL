@@ -97,6 +97,18 @@ pub enum Note {
     PersistentOrphan,
     /// Sin la subcapa del filtro no se sabe si una regla de ReWALL podría ganarle.
     CannotCompare,
+    /// Hay una regla que permite el programa y Windows no la aplica: su ruta solo se diferencia
+    /// de la del programa en las mayúsculas, y Windows las compara letra a letra (D14).
+    PermitLetterCase {
+        filter_id: u64,
+        filter_name: String,
+        /// De quién es la regla, que puede no ser quien bloquea.
+        owner: OwnerName,
+        /// La primera letra de la regla que lo impide; Windows la escribe en minúscula.
+        letter: char,
+        /// Cuántas reglas más hay en el mismo caso.
+        more: usize,
+    },
 }
 
 /// El programa (R03): qué es, dónde está, quién lo hizo y quién lo firma.
@@ -260,7 +272,8 @@ pub struct OthersAllowed {
     /// Algunos de esos programas (nombre del ejecutable, sin repetir y por orden alfabético).
     pub examples: Vec<String>,
     /// Permisos con más peso para este mismo programa que no coinciden con la conexión (por
-    /// ejemplo, solo para otro puerto).
+    /// ejemplo, solo para otro puerto, o con otras mayúsculas en la ruta:
+    /// [`Note::PermitLetterCase`]).
     pub own: usize,
 }
 
