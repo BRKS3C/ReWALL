@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-20
 - **Rama**: `feat/fase1-aceptacion`
-- **Commit probado**: `ffe76a3`
+- **Commit probado**: `09f10f4` (prompt 14d, 2026-12-22; el primero fue `ffe76a3`)
 - **Qué cambia**: aceptación de la fase 1 (prompt 14). Tests de administrador de CA4 y CA5, y
   un arreglo: el proveedor de Windows de *edge traversal*, que cambia de GUID en cada
   arranque, ya no sale como de otro programa.
@@ -13,10 +13,11 @@
 | --- | --- | --- |
 | `cargo fmt --all -- --check` | ✅ | `scripts/check.ps1` |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ | también con `--features admin-tests` |
-| `cargo test --workspace` | ✅ | 374 pasan, 0 fallan |
-| Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner`. Prompt 14c2 (2026-12-22): 15 pasan (uno nuevo) y los 62 de integración, sin restos. Prompt 14c4 (2026-12-22): 16 pasan (uno nuevo) y los 62 de integración, sin restos. Prompt 14c5 (2026-12-22): 22 pasan (seis nuevos, con certificados de prueba) y los 62 de integración, sin restos en WFP ni certificados de prueba |
+| `cargo test --workspace` | ✅ | 437 pasan, 0 fallan (374 en el prompt 14) |
+| Tests de administrador (`admin/`) | ✅ | 14 pasan, 0 fallan (y los 60 de integración, elevados), con la tarea `\Claude\AdminRunner`. Prompt 14c2 (2026-12-22): 15 pasan (uno nuevo) y los 62 de integración, sin restos. Prompt 14c4 (2026-12-22): 16 pasan (uno nuevo) y los 62 de integración, sin restos. Prompt 14c5 (2026-12-22): 22 pasan (seis nuevos, con certificados de prueba) y los 62 de integración, sin restos en WFP ni certificados de prueba. Prompt 14d (2026-12-22, commit probado): 24 pasan y los 62 de integración, sin restos en WFP ni certificados de prueba |
 | Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | ✅ | 28 crates públicos (OSV, que incluye RustSec), **0 avisos** (2026-12-21, dentro de la auditoría completa). `Cargo.lock` no cambia en esta rama |
-| Revisión de seguridad (`security-audit`, auditoría completa, *unit review*) | ⚠️ **25 hallazgos (4 medios, 21 bajos; ninguno alto ni crítico), todos arreglados** en los prompts 14c1 a 14c5 | sección «Auditoría completa» abajo. Falta el *diff review* de la rama, en el 14d |
+| Revisión de seguridad (`security-audit`, auditoría completa, *unit review*) | ⚠️ **25 hallazgos (4 medios, 21 bajos; ninguno alto ni crítico), todos arreglados** en los prompts 14c1 a 14c5 | sección «Auditoría completa» abajo |
+| Revisión de seguridad (`security-audit`, *diff review* de la rama) | ✅ | `gate` 0 en las dos vueltas. La primera (`15a7a77`) encontró 2 bajos y 2 restos de la auditoría, **los 4 arreglados**; la segunda (`09f10f4`), 0 hallazgos. Sección «*Diff review* de la rama» abajo |
 | Sin restos de los tests en WFP | ✅ | 0 coincidencias (`RESTOS:` de `run-admin-tests.ps1`, y 0 en un `show state` tomado después) |
 | Prueba manual | ✅ | CA4 y CA6 en vivo, como administrador, en `release` (abajo) |
 
@@ -401,11 +402,27 @@ U+2029 (endurecido en el 14c3, `9d3eb79`), 2 son de SIP y catálogo de `wintrust
 cubre el 3; el 14c5 comprobó que el SIP de MSI sí abre el archivo por su nombre), 1 es el tipo de acción desconocido de WFP y 1, los avisos de RustSec: ese se
 resolvió con la comprobación de dependencias (0 avisos).
 
+## *Diff review* de la rama (prompt 14d, 2026-12-22)
+
+Sobre los 40 archivos de código del cambio, con la *baseline* de la auditoría. Ninguno alto ni
+medio. Cada test se escribió antes que su arreglo y se vio fallar.
+
+| Hallazgo | Severidad | Origen | Qué se hace |
+| --- | --- | --- | --- |
+| El recorrido previo del XML daba por cerrado `<!-->` y `roxmltree` no: unas comillas dentro del comentario escondían etiquetas, y los topes de `xmlns` y de atributos no se comprobaban (S1, W5) | bajo | lo introdujo el 14c3 | arreglado (`8f5b8c2`) |
+| `resolve` recalculaba la clave de hasta 32 candidatos por cada ruta de las reglas (S4, W5) | bajo | lo introdujo el 14c2 | arreglado (`c043db5`) |
+| Proveedores con la misma clave en una copia manipulada: `status` recorría todos sus filtros por cada uno (W5) | bajo | quedaba abierto de `F-9fc9003852` | arreglado (`de8a666`) |
+| La ruta del programa del dueño se pasaba a minúsculas Unicode antes de buscarlo: con el signo Kelvin o la `İ` se buscaba otro archivo (I13, W2) | bajo | anterior a la rama, variante de `X-e45e7450ad` | arreglado (`09f10f4`) |
+
+- **Mirado y descartado**: un `?>` dentro de un valor de la declaración XML (`roxmltree` no
+  admite `<` en un valor) y el mismo `<!-->` en `trim.rs` (solo elige mal la raíz, y el
+  documento se rechaza al analizarlo). Los scripts de administrador, leídos, sin hallazgos.
+- El test del último no compara el veredicto sino la ruta por la que se pregunta, porque
+  `FakeProbe` compara plegando Unicode, y NTFS no.
+- `Cargo.lock` no cambia. `app_id_key` cuenta su trabajo solo con la *feature* de los tests.
+
 ## Veredicto
 
-**No se fusiona todavía**: los 25 hallazgos de la auditoría están arreglados (el 14c1, 4; el
-14c2, 3; el 14c3, 7, más uno nuevo; el 14c4, 7, y el 14c5, 4), cada uno con su test, y ninguno
-se ha aceptado sin arreglar. El 14c6 cerró la decisión del hallazgo 11 (WFP compara el
-`ALE_APP_ID` byte a byte). En el 14c7, el usuario aceptó las decisiones del
-14c5 (D15 a D17) y aprobó los cambios pendientes de `THREAT-MODEL.md`. Falta el 14d, que repasa
-la rama con un *diff review* y la fusiona.
+**Se fusiona** (2026-12-22). Los 25 hallazgos de la auditoría, el nuevo del 14c3 y los 4 del
+*diff review* están arreglados, cada uno con su test, y ninguno se ha aceptado sin arreglar. El
+usuario aceptó las decisiones D15 a D17 y aprobó los cambios de `THREAT-MODEL.md`.
