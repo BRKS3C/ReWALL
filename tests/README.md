@@ -72,7 +72,8 @@ UAC") mediante `tests/admin/run-admin-tests.ps1` (solo ASCII). Ese script compil
 proceso aparte), ejecuta
 `cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture` con la
 salida en `target\admin-tests.log` y después hace la comprobación de restos (ver "Los tests
-que crean filtros usan sesiones WFP dinámicas"), cuyo resultado añade al final del log
+que crean filtros usan sesiones WFP dinámicas") y la de certificados de prueba
+(`certificados-de-prueba.ps1 -Action Comprobar`, abajo), cuyos resultados añade al final del log
 (`RESTOS: …`). Sale con el código de cargo si algún test falla, con 1 si quedan restos o no se
 pudieron comprobar y con 0 si todo va bien.
 
@@ -104,6 +105,16 @@ en WFP, y lo hace con `rewall_sys::wfp::test_support` (feature `test-support`, q
 bloqueo de TCP a `192.0.2.1:9` en `ALE_AUTH_CONNECT_V4`. Un test nuevo que necesite un
 filtro de prueba lo saca de ahí, sin crear otros a mano. La receta, con lo que hay que saber, está
 en `SKILLS.md`, "Tests de administrador de Rust (`tests/admin/`)".
+
+Desde el prompt 14c5, `admin/firma.rs` prueba la firma digital con **certificados de prueba**
+que crea y quita `admin/certificados-de-prueba.ps1` (lo lanza el propio test, ya elevado): dos
+raíces, dos CA intermedias y varios firmantes, creados con `New-SelfSignedCertificate`. Firma
+copias de `cmd.exe` y de su `.mui` en la carpeta de `%TEMP%` del test, **borra las claves** y
+solo entonces confía en las raíces: dos en el almacén `Root` de la máquina y una solo en el del
+usuario (en el registro), mientras dura el test. Al soltar la prueba se quita todo, y
+`run-admin-tests.ps1` comprueba que no queda ningún certificado con «ReWALL prueba» en los
+almacenes ni en el registro. Ningún certificado ni clave va al repositorio. Receta en
+`SKILLS.md`, "Certificados de prueba para los tests de firma".
 
 ## Los tests que crean filtros usan sesiones WFP dinámicas
 

@@ -531,6 +531,15 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     configuración MUI (recurso de tipo con nombre `MUI`, número 1: firma `0xFECDFECD`, tipo en
     el byte 16 —`0x11` programa, `0x12` `.mui`— y la suma en los bytes 44 a 59). La suma sola
     no basta: cualquiera la lee del programa y la copia en un `.mui` falso.
+  - **Solo un PE** (prompt 14c5): antes de `WinVerifyTrust`, `pe::is_image` (cabecera `MZ`,
+    `PE\0\0` en `e_lfanew` y cabecera opcional PE32 o PE32+). Windows elige el SIP por el
+    contenido del handle; el de PE lee la firma del handle, pero **el de MSI la lee abriendo el
+    archivo por su nombre** (con el handle de `hosts` y el nombre de un `.msi` firmado da
+    `TRUST_E_BAD_DIGEST`: la firma salió del nombre y el resumen, del handle), y un `.msi` con
+    nombre `.exe` lo verifica igual. Con contenido PE, el SIP de PE gana aunque el nombre acabe
+    en `.msi`, `.ps1`, `.cat` o `.appx`. Sin esta comprobación, una copia de `system.ini` con
+    nombre `.exe` salía «firma válida de Microsoft Windows (catálogo)» y un `.cat`, «firmado por
+    Microsoft Windows».
   - **Firma**: `WinVerifyTrust` con `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, la
     ventana `INVALID_HANDLE_VALUE`, `WTD_REVOKE_NONE` y `WTD_REVOCATION_CHECK_NONE |
     WTD_CACHE_ONLY_URL_RETRIEVAL` (sin red), `WTD_STATEACTION_VERIFY` y después, siempre,
@@ -538,6 +547,23 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     un test le da una ruta que no existe y el handle bueno. El firmante sale del estado:
     `WTHelperProvDataFromStateData`, `WTHelperGetProvSignerFromChain(0)`, el primer
     certificado de la cadena y `CertGetNameStringW(CERT_NAME_SIMPLE_DISPLAY_TYPE)`.
+  - **Raíz del equipo** (prompt 14c5): `WinVerifyTrust` acepta cadenas que acaban en una raíz
+    de `CurrentUser\Root`. Si sale bien, cada cadena simple de `CRYPT_PROVIDER_SGNR.pChainContext`
+    (arrays de punteros: sin depender del tamaño de las estructuras) tiene que acabar en un
+    certificado de `CertOpenStore(CERT_STORE_PROV_SYSTEM_W, LOCAL_MACHINE, "Root")`
+    (`CertFindCertificateInStore` con `CERT_FIND_EXISTING`); si no, «no válida». Ese almacén
+    trae también las raíces de terceros de `AuthRoot` (en este PC, las 26 de `AuthRoot` salen en
+    `LocalMachine\Root`). Para probarlo sin tocar almacenes, `Roots::empty()` (en memoria) hace
+    de máquina que no confía en nada.
+  - **Mismo firmante** (`SignerId`, prompt 14c5): el DN completo (DER) del certificado que
+    firma y la clave pública de la raíz. Ni la huella ni la clave del certificado ni la CA
+    intermedia: en este PC, programa y `.mui` de Microsoft tienen certificados y claves
+    distintos siempre, CA intermedia distinta en 67 de 224 pares (PCA 2011 y PCA 2026) y el
+    mismo DN y la misma raíz en 363 de 363.
+  - **¿Abre Windows el nombre?** Se le pasa como nombre un archivo con un oplock RWH
+    (`test_support::Oplock`) y se mira si se rompe: detecta cualquier apertura para leer, en
+    local y al instante. El tiempo no sirve: en este PC, abrir `\\192.0.2.1\recurso` falla en
+    2 ms. No detecta una apertura solo de atributos.
   - **Códigos**: `TRUST_E_NOSIGNATURE`, `TRUST_E_SUBJECT_FORM_UNKNOWN` y
     `TRUST_E_PROVIDER_UNKNOWN` son "sin firma". Un `0x8007…` (error de Win32) es "no se pudo
     comprobar". Los demás son "firmado, pero no válido".
@@ -563,7 +589,8 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   - Ninguna de estas consultas necesita administrador.
 - **Comprobado**: 2026-12-19 (prompt 10) y 2026-12-20 (prompt 10b), en este PC (Windows 11),
   con `tests/integration/live_probe.rs`, los tests de `identity.rs` (`.mui` bueno, de otro
-  programa y cambiado) y el ejemplo `identity`. Tiempos: ~19 ms `cmd.exe` (catálogo y `.mui`) y
+  programa y cambiado) y el ejemplo `identity`. 2026-12-22 (prompt 14c5): solo PE, raíz del
+  equipo y `SignerId`, con los tests de `signature.rs` y `tests/admin/firma.rs`. Tiempos: ~19 ms `cmd.exe` (catálogo y `.mui`) y
   ~5 ms una firma incrustada.
 
 ### Qué habría bastado para explicar el caso amwall
@@ -982,6 +1009,43 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     carpetas por encima de `current_exe()`. `run-admin-tests.ps1` lo compila antes.
 - **Comprobado**: 2026-12-20 (prompt 13), dos ejecuciones con la tarea de administrador: sale
   con 0, explica el descarte provocado y 0 restos.
+
+### Certificados de prueba para los tests de firma
+- **Cuándo**: probar la verificación de firmas con firmantes y raíces propias
+  (`tests/admin/firma.rs`). Necesita administrador (raíces en el almacén de la máquina).
+- **Cómo** (`tests/admin/certificados-de-prueba.ps1`, que lanza el propio test elevado):
+  - `New-SelfSignedCertificate` en `Cert:\CurrentUser\My`: raíces y CA con `-Type Custom`,
+    `-KeyUsage CertSign, CRLSign, DigitalSignature` y `-TextExtension` con
+    `2.5.29.19={critical}{text}ca=1&pathlength=N` **y** `2.5.29.37={text}1.3.6.1.5.5.7.3.3`;
+    firmantes con `-Type CodeSigningCert -Signer <CA>`.
+  - `Set-AuthenticodeSignature -HashAlgorithm SHA256 -IncludeChain NotRoot`, sin sello de
+    tiempo (sin red). Después, `Remove-Item Cert:\CurrentUser\My\<huella> -DeleteKey` de todos:
+    **sin claves antes de confiar** en las raíces.
+  - Raíz de la máquina: `X509Store('Root','LocalMachine')` con `Add` (sin aviso, elevado).
+    Raíz «del usuario»: el valor `Blob` en
+    `HKCU\Software\Microsoft\SystemCertificates\Root\Certificates\<huella>` (propiedad 32,
+    flags 1, longitud y el DER, como los escribe Windows).
+  - Quitar: por huella (`raices.txt`) y cualquier resto con «ReWALL prueba»; `-Action
+    Comprobar` cuenta los que quedan (lo usa `run-admin-tests.ps1`).
+- **Ojo**:
+  - Sin el EKU de firma de código en las CA, `New-SelfSignedCertificate` les pone el de
+    servidor y cliente y Windows rechaza la cadena: `CERT_E_WRONG_USAGE` (`0x800B0110`).
+  - PowerShell 5.1 da el estado de la firma **de catálogo** de una copia de un archivo de
+    Windows (el resumen Authenticode no cambia al firmarla): no sirve para comprobar la firma
+    nueva. El script comprueba que el archivo crece; el resultado, con ReWALL.
+  - **Una raíz del usuario sin el aviso de Windows no vale**: `CurrentUser\Root` solo da por
+    buenas las raíces de `ProtectedRoots`, que solo escribe CryptSvc (tras el aviso que pulsa el
+    usuario). Escrita a mano en el registro no sale en `Cert:\CurrentUser\Root` ni la acepta
+    `WinVerifyTrust`. Tampoco la de directiva del usuario (`certutil -user -grouppolicy
+    -addstore Root`, que además falla con `0x80070002` si no existe la clave `Root`). Por eso
+    el fallo de las raíces del usuario se reproduce con un almacén de máquina vacío, no con
+    certificados.
+  - **No borrar claves del registro que ya existían**: `HKCU\Software\Policies\Microsoft\
+    SystemCertificates` existe en Windows con subclaves vacías (`CA`, `Disallowed`, `trust`,
+    `TrustedPeople`, `TrustedPublisher`, cada una con `Certificates`, `CRLs` y `CTLs`). En
+    una prueba a mano del 14c5 se borró entera y hubo que recrearla (con los permisos
+    heredados). Quitar solo lo que se creó.
+- **Comprobado**: 2026-12-22 (prompt 14c5): seis tests de administrador, sin restos.
 
 ### Revisión de seguridad con la skill `security-audit`
 - **Cuándo**: toda búsqueda de vulnerabilidades o auditoría (`CLAUDE.md`, "Revisión de

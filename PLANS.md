@@ -538,4 +538,14 @@ tests en verde y su informe en `tests/reports/`.
   crear una carpeta junto al programa. Desde el prompt 10b solo se usan si el programa y el
   `.mui` tienen firma válida del mismo firmante y la misma suma MUI; si no, salen los textos del
   propio programa (en inglés en los de Windows). Los programas sin firma no salen traducidos.
+  Desde el prompt 14c5, "el mismo firmante" es el mismo nombre completo (DN) del certificado que
+  firma y la misma raíz, no solo el mismo nombre simple; no puede ser el mismo certificado ni la
+  misma CA intermedia, porque Microsoft firma cada programa y su `.mui` con certificados
+  distintos (a veces de la PCA 2011 y de la PCA 2026).
+- **Firma digital** (prompt 14c5): solo se verifica la de un ejecutable (PE). Con otro contenido,
+  Windows elige otro SIP, y el de MSI lee la firma abriendo el archivo por su nombre (que puede
+  ser ya un enlace a la red): "no se sabe". Y una firma solo es válida si su raíz está en el
+  almacén de la máquina (`LocalMachine\Root`): `WinVerifyTrust` también acepta las raíces que el
+  usuario añade a `CurrentUser\Root` (tras un aviso de Windows que un programa de la cuenta
+  puede pulsar).
 - **Malware con la cuenta del usuario** podría manejar la interfaz (D11).
