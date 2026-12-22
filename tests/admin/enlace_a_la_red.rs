@@ -18,7 +18,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use rewall_cli::{LiveSystem, exit, run};
-use rewall_model::{ProbeError, SystemProbe};
+use rewall_model::{Lang, ProbeError, SystemProbe};
 use rewall_sys::LiveProbe;
 
 use crate::{TempDir, require_admin};
@@ -148,7 +148,7 @@ fn status_with_copy(path: PathBuf) -> (u8, String) {
         let mut out = Vec::new();
         let mut err = Vec::new();
         let args = [OsString::from("status"), "--state".into(), path.into()];
-        let code = run(args, &mut out, &mut err, &LiveSystem::new());
+        let code = run(args, &mut out, &mut err, &LiveSystem::with_lang(Lang::Es));
         let _ = sender.send((code, String::from_utf8_lossy(&err).into_owned()));
     });
     let result = receiver.recv_timeout(LIMIT);
