@@ -1,5 +1,5 @@
-//! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%` y su servicio, y la recogida de
-//! eventos de WFP como estaba. Exige administrador.
+//! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%`, su servicio y el historial que
+//! guarda en `%ProgramData%`, y la recogida de eventos de WFP como estaba. Exige administrador.
 //!
 //! Son para el desarrollo (`rewall service install` y `uninstall`); el instalador llega en la fase 5.
 //!
@@ -19,11 +19,13 @@ use rewall_model::{
     KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _, WfpReason,
 };
 use rewall_sys::service::{NewService, Service, ServiceError, State, quoted, wait_gone};
-use rewall_sys::{LiveProbe, read_local_file};
+use rewall_sys::{LiveProbe, SystemOwned, read_local_file, system_owned};
 
 pub use error::{Failure, Leftover, SetupError};
 
-use crate::{NAME, SERVICE_PROGRAM, collection};
+use crate::history::disk_reason;
+
+use crate::{NAME, SERVICE_PROGRAM, collection, history};
 
 /// La línea de órdenes, que se instala con el servicio.
 pub const CLI_PROGRAM: &str = "rewall.exe";
@@ -113,6 +115,7 @@ pub fn install(setup: &Setup, lang: Lang) -> Result<(), Failure> {
         setup,
         folder: false,
         service: None,
+        had_history: !matches!(history_folder(&setup.name), Ok(None)),
     };
     build(&mut made, lang).map_err(|why| Failure {
         why,
@@ -125,6 +128,8 @@ struct Made<'a> {
     setup: &'a Setup,
     folder: bool,
     service: Option<Service>,
+    /// Ya había un historial, de una instalación anterior, o no se sabe: no lo ha creado esta.
+    had_history: bool,
 }
 
 fn build(made: &mut Made<'_>, lang: Lang) -> Result<(), SetupError> {
@@ -201,6 +206,13 @@ impl Made<'_> {
             if !(deleted && wait_gone(&self.setup.name, FILE_LIMIT).unwrap_or(false)) {
                 left.push(Leftover::Service(self.setup.name.clone()));
             }
+            // Puede haber llegado a arrancar.
+            if !self.had_history
+                && let Ok(Some(folder)) = history_folder(&self.setup.name)
+                && remove_history(&folder).is_err()
+            {
+                left.push(Leftover::Folder(folder));
+            }
         }
         if self.folder && remove_folder(&self.setup.folder).is_err() {
             left.push(Leftover::Folder(self.setup.folder.clone()));
@@ -209,7 +221,7 @@ impl Made<'_> {
     }
 }
 
-/// Para y borra el servicio y su carpeta. `false` si no había nada instalado.
+/// Para y borra el servicio, su carpeta y su historial. `false` si no había nada instalado.
 ///
 /// Si ReWALL se cortó a la mitad de instalarse o de quitarse, también quita lo que quede. Por eso, si algún
 /// archivo está en uso, basta con repetirlo.
@@ -231,7 +243,7 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
         }
     }
     let has_folder = has_folder(&setup.folder, service.is_some())?;
-    let found = service.is_some() || has_folder;
+    let mut found = service.is_some() || has_folder;
 
     let mut problem = None;
     let mut left = Vec::new();
@@ -254,6 +266,20 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
     if has_folder && let Err(error) = remove_folder(&setup.folder) {
         problem.get_or_insert(SetupError::Remove(error));
         left.push(Leftover::Folder(setup.folder.clone()));
+    }
+    // Lo tenía abierto el servicio, que ya no está.
+    match history_folder(&setup.name) {
+        Ok(None) => {}
+        Ok(Some(folder)) => {
+            found = true;
+            if let Err(error) = remove_history(&folder) {
+                problem.get_or_insert(SetupError::History(disk_reason(&error)));
+                left.push(Leftover::Folder(folder));
+            }
+        }
+        Err(reason) => {
+            problem.get_or_insert(SetupError::History(reason));
+        }
     }
     match problem {
         Some(why) => Err(Failure { why, left }),
@@ -299,6 +325,26 @@ fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> 
     } else {
         Err(foreign())
     }
+}
+
+/// La carpeta con el historial de un servicio, si la hay y es suya. En `%ProgramData%` cualquiera puede crear
+/// una con ese nombre, o un enlace: si no es de SYSTEM ni de Administradores no la creó ReWALL, que tampoco la
+/// ha usado. No se toca, y no impide quitar lo demás.
+fn history_folder(service: &str) -> Result<Option<PathBuf>, ProbeReason> {
+    let folder = history::folder_of(service)?;
+    Ok(match system_owned(&folder)? {
+        SystemOwned::Yes => Some(folder),
+        SystemOwned::Missing | SystemOwned::No => None,
+    })
+}
+
+/// La borra con lo que tenga. `remove_dir_all` la abre una vez y no sigue enlaces: aunque alguien pudiera
+/// cambiarla por uno en ese momento, no se borraría nada de otro sitio.
+fn remove_history(folder: &Path) -> io::Result<()> {
+    insist(FILE_LIMIT, || match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    })
 }
 
 /// Para el servicio y lo borra. Si no se puede borrar, lo deja como estaba.

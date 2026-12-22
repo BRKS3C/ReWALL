@@ -11,6 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{Case, Diagnosis, DropGroup};
+use rewall_ipc::BlockId;
+use rewall_model::UtcTime;
 use rewall_model::identity::TEST_PROVIDER;
 use rewall_service::watch::{Health, Listener, LiveSystem, watch};
 use rewall_sys::service::{self, Host, parameter};
@@ -38,7 +40,7 @@ fn watch_and_tell(host: &Host) -> Result<(), u32> {
 }
 
 impl Listener for Report {
-    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) {
+    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) -> Option<BlockId> {
         let filter = group.latest.filter_id().unwrap_or(0);
         let provider = diagnosis.provider.map(|provider| provider.key.to_string());
         let gone = diagnosis.case == Some(Case::FilterGone);
@@ -47,6 +49,11 @@ impl Listener for Report {
             "explicado: {filter} {} {gone} {app}",
             provider.unwrap_or_default()
         ));
+        None
+    }
+
+    fn repeated(&mut self, _: BlockId, _: UtcTime) -> bool {
+        true
     }
 
     fn health(&mut self, health: &Health) {
@@ -54,7 +61,7 @@ impl Listener for Report {
     }
 }
 
-fn connect_blocked() {
+pub(crate) fn connect_blocked() {
     let target = SocketAddr::new(IpAddr::V4(TEST_BLOCK_ADDR), TEST_BLOCK_PORT);
     let blocked = TcpStream::connect_timeout(&target, Duration::from_secs(1));
     assert!(blocked.is_err(), "192.0.2.1 está bloqueada");

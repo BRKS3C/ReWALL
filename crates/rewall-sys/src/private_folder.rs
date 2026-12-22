@@ -172,9 +172,9 @@ pub fn system_owned(path: &Path) -> Result<SystemOwned, ProbeReason> {
     match result {
         Ok(owner) if is_trusted_owner(&owner) => Ok(SystemOwned::Yes),
         Ok(_) | Err(FolderProblem::NotAFolder) => Ok(SystemOwned::No),
-        Err(FolderProblem::Unavailable { reason }) if reason == ProbeReason::NotFound => {
-            Ok(SystemOwned::Missing)
-        }
+        Err(FolderProblem::Unavailable {
+            reason: ProbeReason::NotFound,
+        }) => Ok(SystemOwned::Missing),
         // La de ReWALL siempre deja entrar a los administradores.
         Err(FolderProblem::Unavailable { reason })
             if reason == ProbeReason::Windows(win32_error(ERROR_ACCESS_DENIED)) =>

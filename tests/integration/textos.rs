@@ -27,6 +27,7 @@ const USER_FACING: &[&str] = &[
     "rewall-diag/src/status.rs",
     "rewall-diag/src/texts",
     "rewall-ipc/src/",
+    "rewall-model/src/folder_problem.rs",
     "rewall-model/src/lang.rs",
     "rewall-model/src/probe_error.rs",
     "rewall-model/src/wfp_reason.rs",

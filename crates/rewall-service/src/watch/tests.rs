@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rewall_diag::Case;
+use rewall_ipc::BlockId;
 use rewall_model::{
     ActionType, Direction, Filter, FilterAction, Flags, Guid, Key, KnownFolder, LayerInfo,
     NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider, RequestedWeight, ServiceState,
@@ -123,14 +124,26 @@ impl Pc {
     }
 
     fn run(&self) -> Seen<'_> {
+        self.run_with(true, [])
+    }
+
+    fn run_with(&self, saves: bool, forgotten: impl IntoIterator<Item = u64>) -> Seen<'_> {
         let mut seen = Seen {
             pc: self,
             blocks: Vec::new(),
             health: Vec::new(),
+            saves,
+            forgotten: forgotten.into_iter().collect(),
+            repeats: Vec::new(),
+            ticks: Vec::new(),
         };
-        watch(self, &mut seen);
-        assert_eq!(self.subscriptions.get(), 0, "la suscripción se cancela");
+        self.listen(&mut seen);
         seen
+    }
+
+    fn listen(&self, listener: &mut dyn Listener) {
+        watch(self, listener);
+        assert_eq!(self.subscriptions.get(), 0, "la suscripción se cancela");
     }
 }
 
@@ -328,6 +341,12 @@ struct Seen<'a> {
     pc: &'a Pc,
     blocks: Vec<Block>,
     health: Vec<Health>,
+    /// Si guarda los bloqueos, con su posición en `blocks`, desde 1.
+    saves: bool,
+    /// Los que ya no tiene la próxima vez que se repitan.
+    forgotten: HashSet<u64>,
+    repeats: Vec<(u64, UtcTime)>,
+    ticks: Vec<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -341,7 +360,7 @@ struct Block {
 }
 
 impl Listener for Seen<'_> {
-    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) {
+    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) -> Option<BlockId> {
         self.pc.call("explicar");
         self.pc.advance(self.pc.explain_takes);
         self.blocks.push(Block {
@@ -352,6 +371,17 @@ impl Listener for Seen<'_> {
             case: diagnosis.case,
             count: group.count,
         });
+        let id = BlockId(self.blocks.len() as u64);
+        self.saves.then_some(id)
+    }
+
+    fn repeated(&mut self, id: BlockId, time: UtcTime) -> bool {
+        self.repeats.push((id.0, time));
+        !self.forgotten.remove(&id.0)
+    }
+
+    fn tick(&mut self) {
+        self.ticks.push(self.pc.clock.get());
     }
 
     fn health(&mut self, health: &Health) {
@@ -863,4 +893,98 @@ fn si_no_se_puede_anotar_no_se_enciende_y_se_dice() {
     assert!(!pc.collecting.get());
     assert!(pc.times("encender").is_empty());
     assert_eq!(seen.last_health().collecting, Some(false));
+}
+
+// --- Lo que se repite, para el historial (R13) ---
+
+/// Cada descarte cuenta una vez: los de antes de explicarlo, con la explicación, y los demás, uno a uno.
+#[test]
+fn cada_repeticion_se_dice_con_su_hora() {
+    let at = |seconds: i64, event: NetEvent| NetEvent {
+        time: UtcTime::from_unix_seconds(1_797_613_014 + seconds),
+        ..event
+    };
+    let drops = [
+        (secs(5), at(0, event(OLD_FILTER, JAVA, 1))),
+        (secs(5), at(1, event(OLD_FILTER, JAVA, 1))),
+        (secs(6), at(2, event(OLD_FILTER, FLOOD, 1))),
+        (secs(7), at(3, event(OLD_FILTER, JAVA, 1))),
+        // El reloj ha ido hacia atrás.
+        (secs(8), at(-9, event(OLD_FILTER, JAVA, 1))),
+        (secs(9), at(5, event(OLD_FILTER, FLOOD, 1))),
+    ];
+    let pc = Pc::new(secs(20)).with_drops(drops);
+    let seen = pc.run();
+    let counts: Vec<_> = seen.blocks.iter().map(|b| b.count).collect();
+    assert_eq!(counts, [2, 1]);
+    let hour = |seconds: i64| UtcTime::from_unix_seconds(1_797_613_014 + seconds);
+    assert_eq!(seen.repeats, [(1, hour(3)), (1, hour(-9)), (2, hour(5))]);
+}
+
+#[test]
+fn lo_que_no_se_guarda_no_se_dice_que_se_repite() {
+    let drops = (5..10).map(|at| (secs(at), event(OLD_FILTER, JAVA, 1)));
+    let pc = Pc::new(secs(20)).with_drops(drops);
+    let seen = pc.run_with(false, []);
+    assert_eq!((seen.blocks.len(), seen.repeats.len()), (1, 0));
+}
+
+/// Si el historial ya no lo tiene, se vuelve a explicar.
+#[test]
+fn lo_que_ya_no_esta_en_el_historial_se_vuelve_a_explicar() {
+    let drops = (5..10).map(|at| (secs(at), event(OLD_FILTER, JAVA, 1)));
+    let pc = Pc::new(secs(20)).with_drops(drops);
+    let seen = pc.run_with(true, [1]);
+    assert_eq!(seen.blocks.len(), 2);
+    let ids: Vec<_> = seen.repeats.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [1, 2, 2]);
+}
+
+/// Los números de un corte no se confunden con los de después: la tabla de grupos empieza de cero.
+#[test]
+fn despues_de_un_corte_las_repeticiones_son_de_su_bloqueo() {
+    let mut pc = Pc::new(HOUR).with_drops([
+        (secs(5), event(OLD_FILTER, JAVA, 1)),
+        (secs(6), event(OLD_FILTER, JAVA, 1)),
+        (secs(200), event(OLD_FILTER, FLOOD, 1)),
+        (secs(201), event(OLD_FILTER, JAVA, 1)),
+        (secs(202), event(OLD_FILTER, FLOOD, 1)),
+    ]);
+    pc.down = vec![(secs(100), secs(110))];
+    let seen = pc.run();
+    let apps: Vec<_> = seen.blocks.iter().map(|b| b.app.as_str()).collect();
+    assert_eq!(apps, [JAVA, FLOOD, JAVA]);
+    let ids: Vec<_> = seen.repeats.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [1, 2]);
+}
+
+/// Lo que se escribe por tandas no espera a que haya otro bloqueo, tampoco sin WFP.
+#[test]
+fn avisa_a_menudo_aunque_no_pase_nada() {
+    let mut pc = Pc::new(HOUR);
+    pc.down = vec![(HOUR / 2, Duration::MAX)];
+    let seen = pc.run();
+    let gaps = seen.ticks.windows(2).map(|t| t[1] - t[0]);
+    assert!(gaps.max().expect("varios") <= secs(60));
+    assert!(seen.ticks.last().expect("hay") >= &(HOUR - secs(60)));
+}
+
+/// CA7 y CA8 con el historial de verdad: mil intentos, hacia varios sitios, son una entrada.
+#[test]
+fn mil_intentos_son_una_entrada_del_historial() {
+    use crate::history::{History, Viewer};
+    use rewall_ipc::PageLimit;
+    use rewall_model::FolderProblem;
+
+    let drops = (0..1000u16).map(|i| {
+        let time = secs(5) + millis(100) * u32::from(i);
+        (time, event(OLD_FILTER, JAVA, 1 + i % 3))
+    });
+    let pc = Pc::new(HOUR).with_drops(drops);
+    let clock = || UtcTime::from_unix_seconds(1_797_613_014);
+    let mut history = History::open(Err(FolderProblem::ForeignOwner), Box::new(clock));
+    pc.listen(&mut history);
+    let page = history.page(&Viewer::Administrator, None, PageLimit::MAX);
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].count, 1000);
 }

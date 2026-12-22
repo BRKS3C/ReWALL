@@ -17,7 +17,8 @@
 # 4. Named pipe (tests/admin/named_pipe.rs): que no quede ningun proceso, pipe, carpeta de
 #    %ProgramFiles%, archivo de %TEMP% ni tarea programada de los tests. Tiene que haber cero.
 # 5. Servicio (tests/admin/servicio.rs): ningun servicio ReWALL-test* ni su clave del registro, y su
-#    carpeta y su proceso, con los del punto 4. Tiene que haber cero.
+#    carpeta, la de su historial en %ProgramData% (tests/admin/historial.rs) y su proceso, con los del
+#    punto 4. Tiene que haber cero.
 # 6. Recogida de eventos de WFP (tests/admin/servicio_descartes.rs): igual que antes de los tests, con sus
 #    palabras clave. Si no, se deja como estaba y es un fallo: la tenia que dejar asi el test.
 # 7. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
@@ -106,12 +107,14 @@ try {
         $_.CommandLine -like '*ReWALL-test-*' -or $_.ExecutablePath -like "$env:ProgramFiles\ReWALL-test-*" })
     $pipes = @([System.IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -like '*\ReWALL-test*' })
     $folders = @(Get-ChildItem -LiteralPath $env:ProgramFiles -Filter 'ReWALL-test*' -Force -ErrorAction Stop)
+    $data = @(Get-ChildItem -LiteralPath $env:ProgramData -Filter 'ReWALL-test*' -Force -ErrorAction Stop)
     $files = @(Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction Stop |
         Where-Object { $_.Name -like 'ReWALL-test-*' -or $_.Name -like 'ReWALL-admin-pipe-*' })
     $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -like 'ReWALL-test*' })
     if ($processes.Count) { $pipeLeft += "$($processes.Count) procesos" }
     if ($pipes.Count) { $pipeLeft += "$($pipes.Count) pipes" }
     if ($folders.Count) { $pipeLeft += "$($folders.Count) carpetas en ProgramFiles" }
+    if ($data.Count) { $pipeLeft += "$($data.Count) carpetas en ProgramData" }
     if ($files.Count) { $pipeLeft += "$($files.Count) archivos en TEMP" }
     if ($tasks.Count) { $pipeLeft += "$($tasks.Count) tareas programadas" }
 }
