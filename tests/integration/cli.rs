@@ -990,12 +990,12 @@ fn service_dice_por_que_ha_fallado() {
         ("install", "rewall: no se ha instalado ReWALL: "),
         ("uninstall", "rewall: no se ha quitado ReWALL: "),
     ] {
-        sys.service_fails.replace(Some(SetupError::InUse {
+        sys.service_fails.replace(Some(SetupError::OwnProgram {
             program: "rewall.exe".to_owned(),
         }));
         let r = rewall(&sys, &["service", action]);
         assert_eq!((r.code, r.out.as_str()), (exit::ERROR, ""));
         assert!(r.err.starts_with(starts), "{}", r.err);
-        assert!(r.err.contains("rewall.exe está en marcha"), "{}", r.err);
+        assert!(r.err.contains("de otra carpeta"), "{}", r.err);
     }
 }

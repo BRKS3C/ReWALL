@@ -8,6 +8,7 @@
 //! antes.
 
 use std::fmt::Write as _;
+use std::io::{BufRead as _, BufReader, PipeReader};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use rewall_model::{Lang, NetEventKind};
 use rewall_service::SERVICE_PROGRAM;
-use rewall_service::setup::{self, CLI_PROGRAM, Failure, Setup, SetupError};
-use rewall_sys::service::{self, Host, Service, State};
+use rewall_service::setup::{self, CLI_PROGRAM, Failure, Leftover, Setup, SetupError};
+use rewall_sys::service::{self, Host, Service, ServiceError, State};
 use rewall_sys::test_support::unelevated::Unelevated;
 use rewall_sys::wfp::test_support::{TEST_BLOCK_ADDR, TEST_BLOCK_PORT, TestBlockSession};
 use rewall_sys::wfp::{self, Engine};
@@ -467,34 +468,105 @@ fn own_sid(name: &str) -> String {
         .to_owned()
 }
 
+/// Un programa de Windows lanzado sin administrador.
+fn unelevated(program: &str, args: &[&str]) -> (Unelevated, BufReader<PipeReader>) {
+    let system =
+        PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot")).join("System32");
+    let (process, output) =
+        Unelevated::spawn(&system.join(program), args).expect("se lanza sin administrador");
+    (process, BufReader::new(output))
+}
+
+const POWERSHELL: &str = r"WindowsPowerShell\v1.0\powershell.exe";
+
+/// ¿Puede hacer esto en PowerShell un usuario sin administrador?
+fn user_can(script: &str) -> bool {
+    let script = format!("$ErrorActionPreference = 'Stop'; {script}");
+    let (process, _output) = unelevated(POWERSHELL, &["-NoProfile", "-Command", &script]);
+    process.wait(PLENTY).expect("termina") == 0
+}
+
 /// Quien pudiera cambiar el programa o la configuración sería SYSTEM.
 #[test]
 fn un_usuario_sin_administrador_no_puede_tocarlo() {
     require_admin();
     let trial = Trial::installed();
-    let system =
-        PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot")).join("System32");
-    let denied = |program: &str, args: &[&str]| {
-        let (process, _out) =
-            Unelevated::spawn(&system.join(program), args).expect("se lanza sin administrador");
-        let code = process.wait(PLENTY).expect("termina");
-        assert_ne!(code, 0, "{program} {args:?} no puede salir bien");
+    let write = |folder: &Path, name: &str| {
+        let path = folder.join(name).display().to_string();
+        user_can(&format!("[IO.File]::WriteAllText('{path}', 'x')"))
     };
-    let new = trial.folder.join("version.dll").display().to_string();
-    let program = trial.program().display().to_string();
-    denied("cmd.exe", &["/d", "/c", "copy", "/y", "nul", &new]);
-    denied("cmd.exe", &["/d", "/c", "copy", "/y", "nul", &program]);
-    denied("cmd.exe", &["/d", "/c", "ren", &program, "otro.exe"]);
-    denied("sc.exe", &["stop", &trial.name]);
-    denied("sc.exe", &["config", &trial.name, "start=", "disabled"]);
-    denied("sc.exe", &["delete", &trial.name]);
-    assert!(!Path::new(&new).exists());
-    assert_eq!(trial.state(), State::Running);
+    let rename = |folder: &Path| {
+        let (from, to) = (folder.join(CLI_PROGRAM), folder.join("otro.exe"));
+        let (from, to) = (from.display(), to.display());
+        user_can(&format!("[IO.File]::Move('{from}', '{to}')"))
+    };
+    // En una carpeta suya sí puede: lo que falla en la otra son los permisos.
+    assert!(write(trial.from.path(), "version.dll") && rename(trial.from.path()));
+    for name in ["version.dll", SERVICE_PROGRAM, CLI_PROGRAM] {
+        assert!(!write(&trial.folder, name), "escribe {name}");
+    }
+    assert!(!rename(&trial.folder));
 
+    let sc = |args: &[&str]| unelevated("sc.exe", args).0.wait(PLENTY).expect("termina");
     // Consultarlo, sí: el cliente del pipe comprueba así quién le contesta.
-    let (process, _out) = Unelevated::spawn(&system.join("sc.exe"), &["queryex", &trial.name])
-        .expect("se lanza sin administrador");
-    assert_eq!(process.wait(PLENTY), Some(0), "se puede consultar");
+    assert_eq!(sc(&["queryex", &trial.name]), 0, "se puede consultar");
+    let access_denied = 5;
+    for args in [
+        &["stop", trial.name.as_str()][..],
+        &["config", &trial.name, "start=", "disabled"],
+        &["delete", &trial.name],
+    ] {
+        assert_eq!(sc(args), access_denied, "{args:?}");
+    }
+    assert_eq!(trial.state(), State::Running);
+}
+
+/// Un usuario sin administrador que intenta quedarse con un archivo: lo abre sin compartirlo. Al soltarlo
+/// se termina.
+struct Holder {
+    _process: Unelevated,
+    got_it: bool,
+}
+
+impl Holder {
+    fn of(file: &Path) -> Self {
+        let script = format!(
+            "try {{ $f = [IO.File]::Open('{}', 'Open', 'Read', 'None'); 'abierto' }} \
+             catch {{ 'denegado' }}; Start-Sleep 90",
+            file.display()
+        );
+        let (process, mut output) = unelevated(POWERSHELL, &["-NoProfile", "-Command", &script]);
+        let mut answer = String::new();
+        output.read_line(&mut answer).expect("contesta");
+        Self {
+            _process: process,
+            got_it: match answer.trim() {
+                "abierto" => true,
+                "denegado" => false,
+                other => panic!("no se sabe si lo abre: {other}"),
+            },
+        }
+    }
+}
+
+/// Windows no puede arrancar un programa que otro tiene abierto sin compartir, y no lo vuelve a intentar. A un
+/// usuario que no lo puede escribir no le hace caso: comprobado en Windows 11 (26300).
+#[test]
+fn nadie_sin_administrador_impide_que_se_reinicie() {
+    require_admin();
+    let trial = Trial::installed();
+    let own = trial.from.path().join(SERVICE_PROGRAM);
+    let holder = Holder::of(&own);
+    assert!(
+        holder.got_it && std::fs::File::open(&own).is_err(),
+        "con un archivo suyo sí lo impide"
+    );
+    let _holder = Holder::of(&trial.program());
+    let before = trial.pid();
+    assert_eq!(status("taskkill", &["/f", "/pid", &before.to_string()]), 0);
+    wait_until("que Windows lo reinicie", || {
+        trial.state() == State::Running && trial.pid() != before
+    });
 }
 
 // --- Si algo falla a medias, se deshace ---
@@ -533,9 +605,10 @@ fn instalar_dos_veces_no_rompe_lo_instalado() {
     assert!(trial.program().is_file());
 }
 
-/// Un programa de ReWALL en marcha desde la carpeta no se puede borrar: se dice antes de tocar nada.
+/// Cualquier usuario puede ejecutar o abrir lo que hay en la carpeta. Eso no impide quitar el servicio: solo
+/// queda lo que esté en uso, se dice, y repetir la orden termina.
 #[test]
-fn con_un_programa_suyo_en_marcha_no_se_quita_a_medias() {
+fn regresion_un_programa_en_marcha_no_impide_quitar_el_servicio() {
     struct Running(Child);
     impl Drop for Running {
         fn drop(&mut self) {
@@ -545,7 +618,6 @@ fn con_un_programa_suyo_en_marcha_no_se_quita_a_medias() {
     }
     require_admin();
     let trial = Trial::installed();
-    let before = trial.pid();
     let watching = Command::new(trial.folder.join(CLI_PROGRAM))
         .args(["why", "--watch"])
         .stdin(Stdio::null())
@@ -554,14 +626,53 @@ fn con_un_programa_suyo_en_marcha_no_se_quita_a_medias() {
         .spawn()
         .map(Running)
         .expect("se lanza");
-    let error = why(trial.uninstall());
-    assert!(
-        matches!(&error, SetupError::InUse { program } if program == CLI_PROGRAM),
-        "{error:?}"
-    );
-    assert_eq!((trial.state(), trial.pid()), (State::Running, before));
+    let failure = trial.uninstall().expect_err("queda la carpeta");
+    assert!(matches!(failure.why, SetupError::Remove(_)), "{failure}");
+    assert_eq!(failure.left, [Leftover::Folder(trial.folder.clone())]);
+    assert_eq!(sc(&["query", &trial.name]), NO_SUCH_SERVICE);
+    let left: Vec<_> = std::fs::read_dir(&trial.folder)
+        .expect("se lee")
+        .map(|entry| entry.expect("se lee").file_name())
+        .collect();
+    assert_eq!(left, [CLI_PROGRAM], "solo queda lo que está en uso");
     drop(watching);
     assert!(trial.uninstall().expect("ahora sí"));
+    trial.assert_nothing_left();
+}
+
+#[test]
+fn un_usuario_con_un_archivo_abierto_no_impide_quitarlo() {
+    require_admin();
+    let trial = Trial::installed();
+    let holder = Holder::of(&trial.folder.join(CLI_PROGRAM));
+    assert!(holder.got_it, "un usuario puede leer {CLI_PROGRAM}");
+    let result = trial.uninstall();
+    assert_eq!(sc(&["query", &trial.name]), NO_SUCH_SERVICE);
+    if let Err(failure) = result {
+        // Si Windows le hiciera caso, se dice y se puede terminar después.
+        assert_eq!(failure.left, [Leftover::Folder(trial.folder.clone())]);
+        drop(holder);
+        assert!(trial.uninstall().expect("ahora sí"));
+    }
+    trial.assert_nothing_left();
+}
+
+/// Con la ventana de Servicios abierta, Windows no termina de borrarlo hasta que se cierra. Se dice, y lo demás
+/// se quita igual.
+#[test]
+fn con_el_servicio_abierto_por_otro_se_dice_y_termina_al_cerrarlo() {
+    require_admin();
+    let trial = Trial::installed();
+    let open = trial.service();
+    let failure = trial.uninstall().expect_err("sigue ahí");
+    assert!(
+        matches!(failure.why, SetupError::Service(ServiceError::BeingDeleted)),
+        "{failure}"
+    );
+    assert_eq!(failure.left, [Leftover::Service(trial.name.clone())]);
+    assert!(!trial.folder.exists());
+    assert_eq!(open.status().expect("se consulta").state, State::Stopped);
+    drop(open);
     trial.assert_nothing_left();
 }
 

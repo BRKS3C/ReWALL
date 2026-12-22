@@ -4,7 +4,8 @@
 //! Son para el desarrollo (`rewall service install` y `uninstall`); el instalador llega en la fase 5.
 //!
 //! Instalar lo hace todo o nada: si algo falla, se borra lo que se hubiera creado, y solo eso. Quitar
-//! comprueba antes de tocar nada que lo que va a borrar es de ReWALL y que se puede borrar.
+//! comprueba antes de tocar nada que lo que va a borrar es de ReWALL, y borra todo lo que puede: cualquier
+//! usuario puede tener en marcha un programa de la carpeta, y eso no debe impedir que se quite el servicio.
 
 mod error;
 
@@ -50,10 +51,7 @@ const SERVICE_LIMIT: Duration = Duration::from_secs(30);
 
 /// Lo que se insiste con un archivo ocupado: Windows tarda un poco en soltar el programa de un proceso
 /// que acaba de terminar, y un antivirus, en mirar uno nuevo.
-const FILE_LIMIT: Duration = Duration::from_secs(10);
-
-/// Lo mismo con un programa que probablemente está en marcha.
-const IN_USE_LIMIT: Duration = Duration::from_secs(1);
+const FILE_LIMIT: Duration = Duration::from_secs(5);
 
 /// Un programa de ReWALL no se acerca a esto ni compilado sin optimizar.
 const MAX_PROGRAM_BYTES: u64 = 512 * 1024 * 1024;
@@ -208,9 +206,17 @@ impl Made<'_> {
 
 /// Para y borra el servicio y su carpeta. `false` si no había nada instalado.
 ///
-/// Si ReWALL se cortó a la mitad de instalarse o de quitarse, también quita lo que quede.
+/// Si ReWALL se cortó a la mitad de instalarse o de quitarse, también quita lo que quede. Por eso, si algún
+/// archivo está en uso, basta con repetirlo.
 pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
-    // Primero, sin tocar nada: que sea todo de ReWALL y que se pueda borrar.
+    // Primero, sin tocar nada: que sea todo de ReWALL. Y que no lo pida un programa de la propia carpeta, que
+    // no se puede borrar a sí mismo.
+    if let Some(program) = std::env::current_exe()
+        .ok()
+        .and_then(|own| program_inside(&setup.folder, &own))
+    {
+        return Err(SetupError::OwnProgram { program }.into());
+    }
     let service = Service::open(&setup.name)?;
     if let Some(service) = &service {
         let command = service.command()?;
@@ -220,9 +226,6 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
         }
     }
     let has_folder = has_folder(&setup.folder, service.is_some())?;
-    if has_folder {
-        check_not_in_use(&setup.folder)?;
-    }
     let found = service.is_some() || has_folder;
 
     let mut problem = None;
@@ -260,8 +263,16 @@ fn runs(command: &str, ours: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
-/// ¿Está la carpeta de ReWALL? Es suya si la usa su servicio y, si no lo hay, si tiene su programa o está
-/// vacía, que es lo que deja una instalación cortada. Un enlace no lo es: lo de ReWALL es una carpeta.
+/// El nombre de `program`, si está dentro de `folder`.
+fn program_inside(folder: &Path, program: &Path) -> Option<String> {
+    let inside = program.parent()?.as_os_str().eq_ignore_ascii_case(folder);
+    let name = program.file_name()?.to_string_lossy();
+    inside.then(|| name.into_owned())
+}
+
+/// ¿Está la carpeta de ReWALL? Es suya si la usa su servicio y, si no lo hay, si tiene alguno de sus programas
+/// o está vacía, que es lo que deja una instalación o una desinstalación cortada. Un enlace no lo es: lo de
+/// ReWALL es una carpeta.
 fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> {
     let foreign = || SetupError::ForeignFolder(folder.to_owned());
     let kind = match fs::symlink_metadata(folder) {
@@ -273,38 +284,12 @@ fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> 
         return Err(foreign());
     }
     let empty = || fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none());
-    if used_by_service || folder.join(SERVICE_PROGRAM).is_file() || empty() {
+    let has_program = || PROGRAMS.iter().any(|name| folder.join(name).is_file());
+    if used_by_service || has_program() || empty() {
         Ok(true)
     } else {
         Err(foreign())
     }
-}
-
-/// Comprueba que se podrá borrar cada archivo de la carpeta. El programa del servicio está en marcha: se
-/// suelta al pararlo.
-fn check_not_in_use(folder: &Path) -> Result<(), SetupError> {
-    /// `ERROR_SHARING_VIOLATION`: lo que da Windows al abrir para escribir un programa en marcha.
-    const SHARING_VIOLATION: i32 = 32;
-    for entry in fs::read_dir(folder).map_err(SetupError::Remove)? {
-        let entry = entry.map_err(SetupError::Remove)?;
-        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
-        if !is_file || entry.file_name().eq_ignore_ascii_case(SERVICE_PROGRAM) {
-            continue;
-        }
-        // Se abre sin tocarlo. Otro error no dice que esté en uso.
-        let opened = insist(IN_USE_LIMIT, || {
-            match OpenOptions::new().write(true).open(entry.path()) {
-                Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) => Err(error),
-                _ => Ok(()),
-            }
-        });
-        if opened.is_err() {
-            return Err(SetupError::InUse {
-                program: entry.file_name().to_string_lossy().into_owned(),
-            });
-        }
-    }
-    Ok(())
 }
 
 /// Para el servicio y lo borra. Si no se puede borrar, lo deja como estaba.
@@ -319,11 +304,25 @@ fn remove_service(service: &Service) -> Result<(), SetupError> {
     })
 }
 
-/// Borra la carpeta con lo que tenga, sin seguir enlaces.
+/// Borra la carpeta con lo que tenga, sin seguir enlaces. Si algo no se deja, borra todo lo demás.
 fn remove_folder(folder: &Path) -> io::Result<()> {
-    insist(FILE_LIMIT, || match fs::remove_dir_all(folder) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
+    insist(FILE_LIMIT, || {
+        let mut failed = None;
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let removed = if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())
+            } else {
+                fs::remove_file(entry.path())
+            };
+            if let Err(error) = removed {
+                failed = Some(error);
+            }
+        }
+        match failed {
+            Some(error) => Err(error),
+            None => fs::remove_dir(folder),
+        }
     })
 }
 
@@ -362,6 +361,18 @@ mod tests {
         ] {
             assert!(!runs(no, &ours), "{no}");
         }
+    }
+
+    #[test]
+    fn un_programa_de_la_carpeta_no_la_puede_quitar() {
+        let folder = Path::new(r"C:\Program Files\ReWALL");
+        let name = |path: &str| program_inside(folder, Path::new(path));
+        assert_eq!(
+            name(r"c:\program files\rewall\rewall.exe").as_deref(),
+            Some("rewall.exe")
+        );
+        assert_eq!(name(r"C:\Program Files\ReWALL-otro\rewall.exe"), None);
+        assert_eq!(name(r"C:\ReWALL\target\debug\rewall.exe"), None);
     }
 
     #[test]

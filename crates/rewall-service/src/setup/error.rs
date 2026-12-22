@@ -45,11 +45,11 @@ pub enum SetupError {
     },
     /// La carpeta con el nombre de ReWALL no es la suya.
     ForeignFolder(PathBuf),
-    /// Un programa de ReWALL está en marcha, y Windows no deja borrarlo.
-    InUse {
+    /// La orden la da un programa de la carpeta que hay que borrar.
+    OwnProgram {
         program: String,
     },
-    /// No se pudo borrar la carpeta.
+    /// No se pudo borrar la carpeta, o no entera.
     Remove(io::Error),
 }
 
@@ -107,17 +107,19 @@ impl SetupError {
                     "{path} is not a ReWALL folder, so it is left alone"
                 )
             }
-            Self::InUse { program } => tr!(
+            Self::OwnProgram { program } => tr!(
                 lang,
-                "{program} está en marcha desde la carpeta de ReWALL: ciérralo y repite la orden con un \
-                 rewall de otra carpeta",
-                "{program} is running from the ReWALL folder: close it and repeat the command with a \
-                 rewall from another folder"
+                "este {program} está en la carpeta que hay que borrar: repite la orden con un {program} \
+                 de otra carpeta",
+                "this {program} is in the folder that has to be deleted: repeat the command with a \
+                 {program} from another folder"
             ),
             Self::Remove(error) => tr!(
                 lang,
-                "no se pudo borrar la carpeta de ReWALL: {error}",
-                "could not delete the ReWALL folder: {error}"
+                "no se pudo borrar toda la carpeta de ReWALL: {error}. Cierra los programas que se \
+                 ejecuten desde ella y repite la orden",
+                "could not delete the whole ReWALL folder: {error}. Close the programs that run from \
+                 it and repeat the command"
             ),
         }
     }
