@@ -28,7 +28,11 @@
 //!    puede cambiarlo mientras ReWALL lo lee (la firma y la versión salen del mismo contenido),
 //!    y si alguien ya lo tiene abierto para escribir, la respuesta es "no se sabe"
 //!    ([`OpenError::InUse`]).
-//! 6. Con `FILE_COMPLETE_IF_OPLOCKED`: si otro programa tiene un *oplock* sobre el elemento y
+//! 6. Ninguna carpeta del camino puede distinguir mayúsculas (`FILE_CASE_SENSITIVE_INFO`, que
+//!    una cuenta sin administrador puede activar en las suyas): WFP da las rutas en minúsculas,
+//!    y en una carpeta así `app.exe` y `App.exe` son dos archivos. La ruta no dice cuál es y la
+//!    respuesta es "no se sabe" ([`OpenError::CaseSensitive`]).
+//! 7. Con `FILE_COMPLETE_IF_OPLOCKED`: si otro programa tiene un *oplock* sobre el elemento y
 //!    abrirlo lo rompe, Windows no espera a que su dueño confirme la ruptura (podría no hacerlo
 //!    nunca y colgar a ReWALL); se cierra y la respuesta es "no se sabe" ([`OpenError::Oplock`]).
 //!
@@ -45,20 +49,21 @@ use windows::Wdk::Storage::FileSystem::{
     FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
-    STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND,
-    STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_SHARING_VIOLATION,
-    UNICODE_STRING, WIN32_ERROR,
+    CloseHandle, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
+    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_FILE_IS_A_DIRECTORY,
+    STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND,
+    STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, GETFINALPATHNAMEBYHANDLE_FLAGS,
-    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
-    SYNCHRONIZE, VOLUME_NAME_DOS,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_CASE_SENSITIVE_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+    FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
+    FileCaseSensitiveInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING, SYNCHRONIZE,
+    VOLUME_NAME_DOS,
 };
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
@@ -85,6 +90,10 @@ const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
 /// `0x9000_001A` con cualquier valor en los bits 12 a 15.
 const REPARSE_TAG_CLOUD_MASK: u32 = 0xFFFF_0FFF;
 const REPARSE_TAG_CLOUD: u32 = 0x9000_001A;
+
+/// La carpeta distingue mayúsculas (`FILE_CS_FLAG_CASE_SENSITIVE_DIR`, `WinNT.h`). Está en
+/// `Win32_System_SystemServices` del crate `windows`, que no se activa solo por esto.
+const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 0x1;
 
 /// La raíz (`C:\` y un cero) de una ruta `X:\…` o `X:/…`; `None` si no es de una letra de
 /// unidad.
@@ -120,6 +129,9 @@ pub(crate) enum OpenError {
     /// Se iba a leer el contenido, pero otro programa tiene el archivo abierto para escribirlo
     /// (o sin dejar leerlo): podría cambiar mientras se lee.
     InUse,
+    /// Una carpeta del camino distingue mayúsculas: la ruta (WFP la da en minúsculas) puede ser
+    /// la de otro archivo que se llama igual con otras mayúsculas.
+    CaseSensitive,
     /// El último elemento es una carpeta y se pedía un archivo.
     IsDirectory,
     /// Un elemento no es un nombre que se pueda abrir tal cual: `.`, `..` o con `:`.
@@ -148,6 +160,10 @@ impl OpenError {
             Self::InUse => "otro programa tiene el archivo abierto para escribir en él (o sin \
                             dejar leerlo), y ReWALL no lee un archivo que puede cambiar mientras lo \
                             lee"
+                .into(),
+            Self::CaseSensitive => "la ruta pasa por una carpeta que distingue mayúsculas y \
+                                    minúsculas, y en ella la ruta (WFP la da en minúsculas) puede \
+                                    ser la de otro archivo"
                 .into(),
             Self::IsDirectory => "es una carpeta, no un programa".into(),
             Self::BadName => {
@@ -352,6 +368,8 @@ pub(crate) fn open_in(
         return Err(OpenError::BadName);
     };
     let mut dirs: Vec<OwnedHandle> = Vec::with_capacity(middle.len());
+    // Cada carpeta en la que se busca un nombre, antes de buscarlo.
+    check_case_insensitive(folder)?;
     for name in middle {
         let parent = dirs.last().unwrap_or(folder);
         let dir = open_child(parent, name, FILE_READ_ATTRIBUTES, SHARE_ALL)?;
@@ -359,6 +377,7 @@ pub(crate) fn open_in(
         if check_attributes(&dir)? & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
             return Err(OpenError::NotFound);
         }
+        check_case_insensitive(&dir)?;
         dirs.push(dir);
     }
     let parent = dirs.last().unwrap_or(folder);
@@ -470,6 +489,38 @@ fn check_attributes(handle: &OwnedHandle) -> Result<u32, OpenError> {
     .map_err(|e| OpenError::Win32(WIN32_ERROR::from_error(&e).unwrap_or(WIN32_ERROR(0))))?;
     reparse_policy(info.FileAttributes, info.ReparseTag)?;
     Ok(info.FileAttributes)
+}
+
+/// Falla si la carpeta distingue mayúsculas ([`case_policy`]). Un sistema de archivos que no tiene
+/// carpetas así (FAT, exFAT, CDFS…) no sabe responder: entonces no la distingue, y cualquier otro
+/// error es "no se sabe".
+fn check_case_insensitive(folder: &OwnedHandle) -> Result<(), OpenError> {
+    let mut info = FILE_CASE_SENSITIVE_INFO::default();
+    // SAFETY: el handle es válido mientras viva `folder`; `info` es nuestra y se pasa su tamaño.
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            folder.raw(),
+            FileCaseSensitiveInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            u32::try_from(std::mem::size_of::<FILE_CASE_SENSITIVE_INFO>()).unwrap_or(0),
+        )
+    };
+    match result {
+        Ok(()) => case_policy(info.Flags),
+        Err(e) => match WIN32_ERROR::from_error(&e) {
+            Some(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION) => Ok(()),
+            code => Err(OpenError::Win32(code.unwrap_or(WIN32_ERROR(0)))),
+        },
+    }
+}
+
+/// Se busca un nombre en una carpeta solo si no distingue mayúsculas.
+fn case_policy(flags: u32) -> Result<(), OpenError> {
+    if flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0 {
+        Err(OpenError::CaseSensitive)
+    } else {
+        Ok(())
+    }
 }
 
 /// Se sigue con un elemento solo si no es un punto de reanálisis y está entero en el disco.
@@ -862,5 +913,109 @@ pub(crate) mod tests {
             String::from_utf16_lossy(&name),
             "C:\\Carpeta\\es-ES\\Programa.EXE.mui\0"
         );
+    }
+
+    // --- Carpetas que distinguen mayúsculas (hallazgos F-cf1309bf8d y F-a7cbc9f7f9) -------
+    //
+    // WFP da las rutas en minúsculas. En una carpeta que distingue mayúsculas (una cuenta sin
+    // administrador puede activarlo en las suyas), `App.exe` y `app.exe` son dos archivos, y la
+    // ruta de WFP no dice cuál generó el tráfico: se abriría el que se llama justo así, que puede
+    // ser una copia de un programa firmado.
+
+    /// Una carpeta temporal con `Sensible`, que distingue mayúsculas y tiene `App.exe` y
+    /// `app.exe` (distintos), y `Sensible\Sub\Programa.EXE`, con `Sub` sin distinguirlas. Se
+    /// borra al soltarla.
+    struct CaseTree {
+        root: PathBuf,
+        dir: PathBuf,
+    }
+
+    impl CaseTree {
+        fn new(tag: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("ReWALL-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let dir = root.join("Sensible");
+            std::fs::create_dir_all(&dir).expect("se crea la carpeta temporal");
+            // Se activa con la carpeta vacía (si no, fsutil no la activa aunque salga con 0), y
+            // `Sub`, que la hereda al crearse, se deja sin ella.
+            set_case_sensitive(&dir, true);
+            let sub = dir.join("Sub");
+            std::fs::create_dir(&sub).expect("se crea Sub");
+            set_case_sensitive(&sub, false);
+            std::fs::write(sub.join("Programa.EXE"), b"MZ").expect("se crea el archivo");
+            std::fs::write(dir.join("App.exe"), b"MZ el del atacante").expect("se crea App.exe");
+            std::fs::write(dir.join("app.exe"), b"MZ la copia firmada").expect("se crea app.exe");
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .expect("se lee la carpeta")
+                .map(|entry| {
+                    entry
+                        .expect("entrada")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            names.sort();
+            assert_eq!(
+                names,
+                ["App.exe", "Sub", "app.exe"],
+                "la carpeta distingue mayúsculas: App.exe y app.exe son dos archivos"
+            );
+            Self { root, dir }
+        }
+
+        /// La ruta de algo de la carpeta, en minúsculas, como la da WFP.
+        fn lower(&self, relative: &str) -> PathBuf {
+            PathBuf::from(self.dir.join(relative).to_string_lossy().to_lowercase())
+        }
+    }
+
+    /// Activa o desactiva la distinción de mayúsculas de una carpeta propia con `fsutil`, que no
+    /// pide administrador.
+    fn set_case_sensitive(dir: &Path, on: bool) {
+        let output = std::process::Command::new("fsutil")
+            .args(["file", "setCaseSensitiveInfo"])
+            .arg(dir)
+            .arg(if on { "enable" } else { "disable" })
+            .output()
+            .expect("se ejecuta fsutil");
+        assert!(
+            output.status.success(),
+            "fsutil cambia la distinción de mayúsculas de una carpeta propia: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    impl Drop for CaseTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn en_una_carpeta_que_distingue_mayusculas_la_ruta_de_wfp_no_se_abre() {
+        let tree = CaseTree::new("mayusculas-sensible");
+        // `App.exe` en minúsculas es `app.exe`, otro archivo: no se sabe cuál es.
+        let path = tree.lower("App.exe");
+        assert_eq!(real_case(&path), None, "{}", path.display());
+        let error = file_exists(&path).expect_err("la ruta es ambigua: no se sabe");
+        assert!(error.reason.contains("mayúsculas"), "{error}");
+        let error =
+            crate::identity::program_identity(&path).expect_err("la ruta es ambigua: no se sabe");
+        assert!(error.reason.contains("mayúsculas"), "{error}");
+        // También si la carpeta está en medio de la ruta.
+        let inside = tree.lower(r"Sub\Programa.EXE");
+        let error = file_exists(&inside).expect_err("la ruta es ambigua: no se sabe");
+        assert!(error.reason.contains("mayúsculas"), "{error}");
+    }
+
+    #[test]
+    fn una_carpeta_que_distingue_mayusculas_no_se_atraviesa() {
+        assert_eq!(case_policy(0), Ok(()));
+        assert_eq!(
+            case_policy(FILE_CS_FLAG_CASE_SENSITIVE_DIR),
+            Err(OpenError::CaseSensitive)
+        );
+        assert!(OpenError::CaseSensitive.reason().contains("mayúsculas"));
     }
 }
