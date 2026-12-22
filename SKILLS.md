@@ -960,7 +960,7 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Cómo**:
   - La lógica está en la biblioteca: `rewall_cli::run(args, &mut out, &mut err, &sistema)`
     devuelve el código de salida (`rewall_cli::exit`). El sistema es el *trait* `System`
-    (idioma, WFP, eventos, `PATH`, App Paths, rutas NT, Ctrl+C); `LiveSystem` es el de verdad.
+    (idioma, WFP, eventos, `PATH`, App Paths, rutas NT, instalar el servicio, Ctrl+C); `LiveSystem` es el de verdad.
   - Tests de integración: `tests/integration/cli.rs`, con un `FakeSystem` que reutiliza el PC
     falso de `diag_amwall` (`AfterUninstall`, `pub(crate)`) y el fixture con la ruta
     **relativa** `fixtures/wfp/2026-12-18-amwall/state.xml` (`cargo test` ejecuta en `tests/`):
@@ -1070,6 +1070,30 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   de la carpeta mientras `install.ps1` la crea, vio la carpeta heredando permisos en 3 de 3
   ejecuciones con `New-Item`; con `CreateDirectoryW`, en 3 de 3 solo vio el descriptor
   protegido (más de 3000 lecturas cada vez), y A, B y C siguen en verde.
+
+### El servicio de Windows (`rewall_sys::service`, `rewall-service`): usarlo y probarlo
+- **Cuándo**: cambiar lo que hace el servicio, su configuración o su instalación, o probarlo a mano.
+- **Cómo**:
+  - Lo que hace es una función `fn(&Host) -> Result<(), u32>`: avisa con `host.ready()` cuando ya funciona
+    y vuelve cuando `host.wait_stop(tiempo)` da `true`. Un error es un fallo para Windows, que lo reinicia.
+  - Un privilegio, una espera o un programa nuevo que instalar se añaden en las constantes de
+    `crates/rewall-service/src/setup/mod.rs`.
+  - A mano, como administrador (un trabajo de `jobs\`): `target\debug\rewall.exe service install` y
+    `service uninstall`. Copia lo que haya al lado de `rewall.exe`: antes,
+    `cargo build -p rewall-cli -p rewall-service`. **Quitarlo al acabar.**
+  - Qué hizo Windows con él: `Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control
+    Manager'}` (7045, creado; 7031, se cayó y qué hará; 7024, terminó con un error).
+- **Ojo**:
+  - Un ejecutable de test puede hacer de servicio: `sc config <nombre> binPath= "\"<exe>\" --exact <test>
+    --nocapture \"informe=<archivo>\""`. El prefijo de lo que se le pasa no puede ser el principio del nombre
+    de un test. Y nunca se escribe una ruta relativa: la carpeta actual de un servicio es `System32`.
+  - Un servicio no tiene consola: lo que cuente, a un archivo que el test lea entero (se escribe aparte y se
+    renombra).
+  - Un usuario que abre sin compartir (`FileShare.None`) un archivo **que no puede escribir** no bloquea a nadie:
+    Windows 11 (26300) no le hace caso. Con uno suyo, sí. Un administrador, también. Falta verlo en Windows 10.
+  - Un programa en marcha no se puede borrar, y cualquier usuario puede ejecutar los de `%ProgramFiles%`: nada
+    que deba hacerse siempre puede depender de borrarlos.
+- **Comprobado**: 2026-12-22 (prompt 24), con 18 tests de administrador y con las órdenes reales en este PC.
 
 ### Tests de administrador de Rust (`tests/admin/`)
 - **Cuándo**: lo que lee o escribe la WFP real, crea enlaces simbólicos o necesita
@@ -1716,7 +1740,10 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   usa nadie (por ahora `windows`) no avisan gracias a
   `[workspace.lints.cargo] unused_workspace_dependencies = "allow"` en el `Cargo.toml` raíz.
   Los crates propios se añaden a `[workspace.dependencies]` cuando otro crate los usa.
-- **Ojo**: esos avisos son de cargo, no de rustc: `-D warnings` de clippy no los convierte en
+  `[workspace.lints.clippy]` prohíbe `unwrap()` y `expect()` fuera de los tests (`clippy.toml` los permite en
+  `#[test]` y `#[cfg(test)]`). Lo que solo usan los tests pero no está ahí (una función con `test-support`)
+  lleva `#[allow(clippy::expect_used, reason = "…")]`.
+- **Ojo**: esos avisos de dependencias son de cargo, no de rustc: `-D warnings` de clippy no los convierte en
   error, pero ensucian la salida.
 - **Comprobado**: 2026-12-18 con cargo 1.100.1.
 
