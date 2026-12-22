@@ -1333,8 +1333,11 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   set*, 95 MB privados, CPU 0 en 60 s y 11,8 MB de `.exe`.
 - **Comprobado**: 2026-12-22 (prompts 16 y 17).
 
-### Fondos animados en Slint: dibujo, consumo y contraste
-- **Cuándo**: los fondos de la ventana (D25; prompt 32b).
+### Fondos en Slint: dibujo, consumo y contraste
+- **Cuándo**: los fondos de la ventana (D25; prompt 32b). **Van quietos** (decisión del usuario,
+  2026-12-22): se dibuja una vez la geometría de un instante (el de las capturas es el segundo 8,
+  `instante` en `main.rs`) en una capa con `cache-rendering-hint: true`, y otra vez solo si cambia el
+  tamaño. Lo del `Timer`, cuándo se mueve, los GIF y el consumo en marcha vale para otra animación.
 - **Cómo** (`prototypes/ui/slint/` de `proto/ui`):
   - La geometría de cada instante se calcula en Rust, sin Slint (`src/fondos.rs`): depende solo del
     tiempo y del tamaño, así que se puede testear, capturar y repetir. `ui/fondos.slint` la dibuja con

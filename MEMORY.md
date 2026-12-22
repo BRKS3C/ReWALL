@@ -43,9 +43,10 @@ se borra.
 - **La interfaz de ReWALL tiene que verse lo más moderna posible**, que no quede fea.
   Requisito R39 en `PLANS.md`. (2026-12-18)
 - **La ventana, con Slint** (D1): eligió el diseño por encima de la ligereza. Quiere un estilo
-  **hacker, futurista y oscuro**, un logo verde con un símbolo de emergencia en medio y fondos para
-  elegir. R43 y R44 en `PLANS.md`. **Encargó a Claude elegirlos** (sirena y `muro`: D24 y D25);
-  puede cambiarlos. (2026-12-22)
+  **hacker, futurista y oscuro**, un logo verde y fondos para elegir. R43 y R44 en `PLANS.md`.
+  (2026-12-22)
+- **El logo es el que eligió el usuario** (escudo con un pulso, D24), y **los fondos no son
+  animados** (D25): no volver a proponer ni una cosa ni la otra. (2026-12-22)
 - **Quiere un botón de actualizar** que instale solo lo que se publique en GitHub. R45 y D22 en
   `PLANS.md`; fase 5. (2026-12-22)
 - **ReWALL se publicará como `.exe` para que lo use quien quiera**, no solo el usuario: todo
