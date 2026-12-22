@@ -598,6 +598,22 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     calcularla solo al construir un error, nunca por cada filtro.
   - Rechazar DTD (`allow_dtd: false`, y el recorte también las rechaza) y archivos de más de
     256 MiB (`MAX_STATE_BYTES`).
+  - **El tope en bytes no acota lo que cuesta `roxmltree`** (prompt 14c3): con elementos
+    mínimos crea un nodo cada 2,5 bytes (una copia real, uno cada 16,3–16,5), compara cada
+    atributo y cada `xmlns` con los anteriores de su etiqueta (cuadrático) y, antes de
+    analizar, reserva un nodo por cada `<` y un atributo por cada `=` de **todo** el texto. Por
+    eso `scan::check` recorre el texto antes, sin construir nada, con topes medidos sobre
+    copias reales (nodos, `xmlns`, atributos por etiqueta, `=`). Los errores de `roxmltree`
+    traen nombres enteros: pasarlos siempre por `xml_message`.
+  - Medidas de una copia real (2026-12-22; fixture de amwall y Windows 11 26300, 2,3 MB, 622
+    filtros): 139 000–178 000 nodos, como mucho un atributo por etiqueta (`numItems`), ningún
+    `xmlns`, ningún `&` y 1452–2348 signos `=`. Para medir otra:
+    `cargo run -p rewall-netsh --release --example read_state -- <state.xml>`, o un programa
+    aparte en el *scratchpad* con `roxmltree` y `doc.descendants().count()`.
+  - Para medir la memoria que se **reserva** (y se suelta antes de acabar, como hace
+    `roxmltree` con `shrink_to_fit`), no sirve la memoria privada del final: mirar el pico,
+    `PeakPagedMemorySize64` de `Get-Process` (el pico de memoria comprometida), con el proceso
+    aún vivo.
   - Los `ConditionValue::Unknown` en una copia real indican un formato que el lector no
     entiende: el test de integración comprueba que el fixture no tiene ninguno.
   - **Una copia se puede falsificar** (por ejemplo, poner el GUID del proveedor de ReWALL en

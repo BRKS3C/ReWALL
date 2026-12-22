@@ -134,13 +134,14 @@ usuario no estaba en el PC y aceptar un hallazgo solo vale con su aprobación ex
 | 21 | `F-c99d4aa839` | bajo | Mismo defecto que el 19 | arreglar: 14c4 (con el 19) |
 | 20 | `F-cf1309bf8d` | bajo | Carpetas sensibles a mayúsculas: la ruta en minúsculas de WFP abre otro archivo | arreglar: 14c4 |
 | 25 | `F-a7cbc9f7f9` | bajo (condicional) | Mismo defecto que el 20 | arreglar: 14c4 (con el 20) |
-| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglar: 14c3 |
-| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglar: 14c3 |
-| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglar: 14c3 (con el 13) |
-| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglar: 14c3 |
-| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglar: 14c3 (con el 15) |
-| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglar: 14c3 |
-| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglar: 14c3 (con el 17) |
+| 5 | `F-c2aef2c916` | bajo | `display_text_lines` conserva saltos de línea de rutas ajenas | arreglado (`5fd262b`); endurecimiento U+2028/U+2029 (`1a43f61`) |
+| 13 | `F-6244f84f28` | bajo | Los errores de `roxmltree` copian nombres del XML sin recortar | arreglado (`d858887`) |
+| 14 | `F-4c98b15fdb` | bajo | Mismo defecto que el 13 | arreglado (`d858887`, con el 13) |
+| 15 | `F-4b4e80e053` | bajo | El XML se analiza sin tope de nodos | arreglado (`d9136a9`): `MAX_NODES` 2²⁴; real, un nodo cada 16,3–16,5 bytes |
+| 16 | `F-3374329d17` | bajo | Mismo defecto que el 15 | arreglado (`d9136a9`, con el 15) |
+| 17 | `X-1bca15e907` | bajo | Coste cuadrático con declaraciones `xmlns` repetidas (incluye `X-05877420ca`) | arreglado (`bf9667b`): `xmlns` rechazado; real, ninguno |
+| 18 | `X-68fa1faa26` | bajo (2.ª comprobación *unclear*) | Coste cuadrático con muchos atributos por elemento | arreglado (`bf9667b`, con el 17): `MAX_ATTRIBUTES` 16; real, 1 |
+| — | nuevo (14c3) | bajo | `roxmltree` reserva memoria según los `=` de todo el texto | arreglado (`2232f08`): `MAX_EQUALS_SIGNS` 2²⁰; real, 1452–2348 |
 | 7 | `F-32c312c333` | bajo (informado como medio) | `combine` del simulador crece sin límite | arreglado (`3429abe`) |
 | 8 | `F-9fc9003852` | bajo | `status_report` hace trabajo cuadrático que el tope no limita | arreglado (`b55e056`) |
 | 10 | `F-e51df0231a` | bajo (condicional) | `CachedProbe` limita por entradas, no por bytes | arreglado (`ec967e5`) |
@@ -209,6 +210,42 @@ pasa.
   `los_descartes_recientes_cuentan_aunque_el_kernel_escriba_la_n_en_minuscula` (integración;
   lo rompía plegar solo ASCII en `resolve.rs`, y lo arregla `app_id_key` en `why.rs`).
 
+**Arreglos del prompt 14c3** (2026-12-22): cada test se escribió antes del arreglo y falló con
+el código de entonces; los de topes usan una entrada algo mayor que el tope y miden que se
+rechaza, no el tiempo. Ningún test, fixture ni golden existente se tocó, y `scripts/check.ps1`
+pasa. Los topes se midieron con el fixture de amwall (2,9 MB) y con un `show state` de este PC
+(Windows 11 26300, 2,3 MB, 622 filtros; sacado fuera del repositorio con `\Claude\AdminRunner`
+y no guardado), y son constantes con su razón en `crates/rewall-netsh/src/scan.rs`.
+
+- `F-6244f84f28` y `F-4c98b15fdb`: `xml_errors_shorten_names_from_the_file` medía 20 052
+  caracteres con un nombre de 10 000. `NetshError::Xml` guarda el texto de roxmltree con los
+  nombres recortados por `shorten`, y el mensaje entero con tope (`MAX_XML_MESSAGE_CHARS`, 256).
+- `F-4b4e80e053` y `F-3374329d17`: `too_many_nodes_are_rejected` (2²⁴ + 1 nodos con `<a/>x`,
+  42 MB) se leía entero en 7 s. `scan::check` cuenta los nodos antes de analizar, sin construir
+  nada, y rechaza con `TooManyNodes` desde `MAX_NODES` = 2²⁴ = `MAX_STATE_BYTES` / 16;
+  `nodes_limit` queda como segunda barrera. Medido: un nodo cada 16,3 bytes (amwall, 177 736) y
+  cada 16,5 (este PC, 139 216): el tope es 94 veces el fixture y cabe la copia real más grande
+  que se acepta. La cuenta da 2 nodos de más en las dos copias y cuesta unos 2 ms.
+- `X-1bca15e907` (con `X-05877420ca`) y `X-68fa1faa26`: `namespaces_are_rejected` y
+  `too_many_attributes_in_a_tag_are_rejected` se aceptaban. El recorrido rechaza cualquier
+  `xmlns` fuera de las comillas de una etiqueta (`Namespace`) y las etiquetas con más de
+  `MAX_ATTRIBUTES` = 16 signos `=` fuera de comillas (`TooManyAttributes`), con la línea.
+  Medido: ningún `xmlns` y como mucho un atributo por etiqueta (`numItems`).
+- **Hallazgo nuevo** (al leer roxmltree 0.21.3 para el anterior): antes de analizar, reserva
+  sitio para un atributo por cada `=` de todo el texto (hasta uno cada 5 bytes). Con 64 MiB de
+  `=` en un texto, el pico de memoria comprometida pasó de 257 MB a 1053 MB; con 256 MiB serían
+  unos 3 GB. `too_many_equals_signs_are_rejected` se aceptaba; ahora `MAX_EQUALS_SIGNS` = 2²⁰
+  (`TooManyEqualsSigns`). Medido: 2348 en el fixture y 1452 en este PC, unos 210 000 en una
+  copia real de 256 MiB.
+- `F-c2aef2c916`: `las_rutas_de_fuera_no_empiezan_lineas_en_la_lista_de_ambiguos` daba líneas
+  de más, con un candidato y una sugerencia falsos. La lista sale de `ambiguous_text`, que limpia
+  cada ruta con `display_text` antes de meterla en la plantilla; `display_text_lines` se quita y
+  la referencia de I34 en `THREAT-MODEL.md` pasa a `ambiguous_text` (pendiente de que la revise
+  el usuario).
+- Endurecimiento U+2028/U+2029: `los_separadores_de_linea_y_parrafo_cuentan_como_control`
+  fallaba. `display_text` los pasa a espacio y `json_for_terminal` los escapa, lo que cubre
+  `Io::fail` de la CLI y `cell` y `render_status_json` de `status.rs`.
+
 **Refutados o sin efecto de seguridad** (una línea y su motivo; el detalle, en `FINAL-REPORT.md`):
 
 - `F-800df6d5d7` (refutado): no comprobar la revocación de certificados es una decisión
@@ -226,13 +263,13 @@ pasa.
 
 **Hechos para los dueños** (14; comportamiento de Windows fuera del repositorio): 8 deciden un
 hallazgo condicional (los arreglos no dependen de ellos), 2 son de las consolas con U+2028 y
-U+2029 (se endurece al arreglar el 5, en el 14c3), 2 son de SIP y catálogo de `wintrust` (los
+U+2029 (endurecido en el 14c3, `1a43f61`), 2 son de SIP y catálogo de `wintrust` (los
 cubre el 3), 1 es el tipo de acción desconocido de WFP y 1, los avisos de RustSec: ese se
 resolvió con la comprobación de dependencias (0 avisos).
 
 ## Veredicto
 
-**No se fusiona**: quedan 18 hallazgos de la auditoría sin arreglar (de 25; el 14c1 arregló 4
-y el 14c2, 3) y ninguno aceptado por el usuario. Se arreglan en esta rama con los prompts 14c3 a
-14c5; el 14c6 comprueba cómo compara WFP el `ALE_APP_ID` (decisión del hallazgo 11), y el 14d
+**No se fusiona**: quedan 11 hallazgos de la auditoría sin arreglar (de 25; el 14c1 arregló 4,
+el 14c2, 3 y el 14c3, 7, más uno nuevo) y ninguno aceptado por el usuario. Se arreglan en esta
+rama con los prompts 14c4 y 14c5; el 14c6 comprueba cómo compara WFP el `ALE_APP_ID` (decisión del hallazgo 11), y el 14d
 comprueba que no queda ninguno, repasa la rama con un *diff review* y la fusiona.

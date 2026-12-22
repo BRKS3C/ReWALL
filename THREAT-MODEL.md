@@ -142,8 +142,16 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `ConditionValue::Unknown`) y nunca hace fallar la lectura. Enforced:
     `crates/rewall-netsh/src/value.rs` `read_value`, `crates/rewall-netsh/src/reader.rs`
     `read_flags`.
-  - I5 Los textos de fuera se recortan en los mensajes de error. Enforced:
-    `crates/rewall-netsh/src/error.rs` `shorten`.
+  - I5 Los textos de fuera se recortan en los mensajes de error, también los nombres que traen
+    los errores de `roxmltree`. Enforced: `crates/rewall-netsh/src/error.rs` `shorten`,
+    `xml_message`.
+  - I39 Antes de dárselo a `roxmltree`, el texto se recorre sin construir nada y se rechaza si
+    pasa de `MAX_NODES` nodos (2²⁴, lo que tiene una copia real de 256 MiB), si declara
+    espacios de nombres (`xmlns`), si una etiqueta tiene más de `MAX_ATTRIBUTES` (16) atributos
+    o si tiene más de `MAX_EQUALS_SIGNS` (2²⁰) signos `=`; `nodes_limit` queda como segunda
+    barrera. Enforced: `crates/rewall-netsh/src/scan.rs` `check`,
+    `crates/rewall-netsh/src/reader.rs` `read_document`. (assumed; prompt 14c3, pendiente de
+    que lo revise el usuario)
 - sinks: la memoria del árbol de `roxmltree` y el `WfpSnapshot` que consume el motor (S3).
 
 ### S2 Consultas al sistema: `rewall-sys` y `LiveProbe`
