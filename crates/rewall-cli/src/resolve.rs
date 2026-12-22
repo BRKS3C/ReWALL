@@ -9,7 +9,7 @@
 //!   de WFP (condiciones `ALE_APP_ID`) y de los descartes recientes, con la misma regla.
 //! - Los otros programas que se llaman igual y no se eligieron se citan en una nota.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -306,6 +306,9 @@ pub(crate) fn resolve(
 
     // 2. Los programas de las reglas y de los descartes recientes, como mucho MAX_CANDIDATES.
     let mut seen: Vec<Candidate> = Vec::new();
+    // La posición en `seen` por su clave: calcular la de cada candidato por cada regla costaría
+    // el producto de lo que ocupan (revisión de la rama, prompt 14d).
+    let mut seen_by_key: HashMap<String, usize> = HashMap::new();
     let mut skipped: BTreeSet<String> = BTreeSet::new();
     let recent: BTreeSet<String> = events
         .iter()
@@ -322,7 +325,7 @@ pub(crate) fn resolve(
             continue;
         }
         let key = app_id_key(nt_path);
-        if let Some(existing) = seen.iter_mut().find(|c| app_id_key(&c.nt_path) == key) {
+        if let Some(existing) = seen_by_key.get(&key).and_then(|&i| seen.get_mut(i)) {
             if !existing.origins.contains(&origin) {
                 existing.origins.push(origin);
             }
@@ -333,6 +336,7 @@ pub(crate) fn resolve(
             continue;
         }
         let path = probe.nt_to_dos_path(nt_path).ok().flatten();
+        seen_by_key.insert(key, seen.len());
         seen.push(Candidate {
             nt_path: nt_path.clone(),
             path,
@@ -579,6 +583,39 @@ mod tests {
             "{} traducciones",
             sys.probe.nt_calls.get()
         );
+    }
+
+    /// Revisión de la rama (prompt 14d, W5): buscar cada ruta entre los candidatos no vuelve a
+    /// recorrer las de todos ellos. Con unos candidatos de rutas muy largas y miles de reglas
+    /// con el mismo nombre, el trabajo crece con lo que ocupan las rutas, no con su producto. Se
+    /// mide en bytes recorridos, no en tiempo.
+    #[test]
+    fn regresion_muchas_rutas_con_candidatos_largos_no_disparan_el_trabajo() {
+        let long = "a".repeat(8 * 1024);
+        let paths: Vec<String> = (0..MAX_CANDIDATES)
+            .map(|i| format!(r"\device\harddiskvolume2\{long}{i}\x.exe"))
+            .chain((0..2000).map(|i| format!(r"\device\harddiskvolume2\dir{i}\x.exe")))
+            .collect();
+        let bytes: usize = paths.iter().map(String::len).sum();
+        let snapshot = WfpSnapshot::new(SnapshotParts {
+            filters: (1..).zip(&paths).map(|(i, p)| app_filter(i, p)).collect(),
+            ..SnapshotParts::default()
+        });
+        let sys = Sys::default();
+        let budget = 20 * bytes as u64;
+        let (resolution, used) = rewall_model::work::with_budget(budget, || {
+            resolve(OsStr::new("x.exe"), &sys, &snapshot, &[], true)
+        });
+        assert!(used <= budget, "{used} pasos");
+        match resolution {
+            Resolution::Ambiguous {
+                candidates, more, ..
+            } => {
+                assert_eq!(candidates.len(), MAX_CANDIDATES);
+                assert_eq!(more, 2000);
+            }
+            other => panic!("debería ser ambiguo: {other:?}"),
+        }
     }
 
     /// Un descarte del programa `app_id`.

@@ -43,6 +43,8 @@ pub fn windows_fold(c: char) -> char {
 /// mismo programa: la que da `dos_to_nt_path` (`Ñ`) y la del kernel (`ñ`) tienen la misma clave
 /// (en NTFS son la misma carpeta), y la del signo Kelvin y la de la `k`, no.
 pub fn app_id_key(path: &str) -> String {
+    // Los tests de coste cuentan los bytes recorridos (no hace nada en el programa).
+    rewall_model::work::charge(path.len());
     path.chars().map(windows_fold).collect()
 }
 
