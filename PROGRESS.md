@@ -17,10 +17,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   los prompts 14c1 a 14c6, ya escritas (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26,
   I28, I33, I34, I37 e I38). No rechazó ninguna. El mismo día aprobó también lo del named pipe (prompt 23:
   S7, con I50–I58, N2, y los cambios de System, W1, S2 e I46). Pendientes, los `(assumed)` de abajo.
-  Quedan los controles que faltan (no tienen invariante): ningún
-  lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
-  convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, la escritura en
-  WFP y la copia previa aún no tienen código.
+  Quedan los controles que faltan (no tienen invariante): la escritura en WFP y la copia previa aún no
+  tienen código. El servicio ya lo tiene (prompt 24), y su superficie la prepara el prompt 29.
 - **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
@@ -53,6 +51,9 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
+- **Servicio** (prompt 24): `rewall-service` arranca, espera y se para. LocalSystem con un solo privilegio (D7,
+  comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
+  instalado**. **Sin probar**: un arranque del PC con él puesto, y Windows 10 (prompt 33).
 - **Named pipe**: fusionados en `main` el protocolo (`rewall-ipc`, prompt 21) y el pipe (`rewall_sys::pipe`,
   prompts 22 y 23). Todavía no lo usa ningún programa. **Sin probar**: el rechazo de una conexión por la red
   (SMB está deshabilitado en este PC; va en el prompt 33).
@@ -63,9 +64,25 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/24-servicio-base.md`.
+- **Siguiente paso**: `prompts/25-servicio-descartes.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 24: el servicio de Windows, instalarlo y quitarlo
+
+- **`feat/servicio-base`, fusionada en `main`**. Crate nuevo `rewall-service` y módulo `rewall_sys::service`, solo con
+  el crate `windows`. El servicio todavía no hace nada: arranca, espera y se para.
+- **D7, comprobado en vivo**: con `SeChangeNotifyPrivilege` y nada más lee WFP, se suscribe y recibe los descartes.
+  Si falla, Windows lo reinicia a los 5 s, a los 30 s y a los 5 min.
+- **`rewall service install` y `uninstall`**, en español e inglés. Instalar se deshace entero si algo falla; quitar no
+  toca lo que no es de ReWALL.
+- **Sin pánicos (R36)**: clippy prohíbe `unwrap()` y `expect()` en todo el workspace, fuera de los tests. No había
+  ninguno que arreglar.
+- **Dos fallos bajos de la revisión de seguridad, arreglados**: un usuario podía impedir que se quitara el servicio
+  dejando en marcha un programa de la carpeta, y una desinstalación a medias no se podía terminar.
+- **Tests**: 612 normales y 56 de administrador en verde, sin restos. Informe:
+  `tests/reports/2026-12-22-feat-servicio-base.md`.
+- **Siguiente**: prompt 25, recibir los descartes y explicarlos.
 
 ### 2026-12-22 — Prompt 23: el named pipe, probado como administrador y fusionado
 

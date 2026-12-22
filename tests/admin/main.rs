@@ -1,14 +1,14 @@
 //! Tests de administrador de ReWALL: leen la WFP real y sus eventos de red, provocan un
-//! descarte, crean enlaces simbólicos y confían por un momento en certificados de prueba (ver
-//! `tests/README.md`, "Tests que necesitan administrador"). Solo se compilan con la feature
-//! `admin-tests` y se ejecutan elevados, uno detrás de otro:
+//! descarte, crean enlaces simbólicos, confían por un momento en certificados de prueba e instalan un
+//! servicio de prueba (ver `tests/README.md`, "Tests que necesitan administrador"). Solo se compilan
+//! con la feature `admin-tests` y se ejecutan elevados, uno detrás de otro:
 //!
 //! ```powershell
 //! cargo test -p rewall-tests --features admin-tests -- --test-threads=1
 //! ```
 //!
 //! Claude los lanza con `tests/admin/run-admin-tests.ps1` y la tarea `\Claude\AdminRunner`.
-//! Solo `eventos_de_red` y `cli` crean objetos en WFP, y siempre en una sesión dinámica con el
+//! Solo `eventos_de_red`, `cli` y `servicio` crean objetos en WFP, y siempre en una sesión dinámica con el
 //! proveedor y la subcapa de los tests (`rewall_sys::wfp::test_support`): Windows los borra al cerrar la
 //! sesión o si el proceso muere.
 
@@ -19,6 +19,7 @@ mod enlace_a_la_red;
 mod eventos_de_red;
 mod firma;
 mod named_pipe;
+mod servicio;
 mod wfp_en_vivo;
 
 use std::path::{Path, PathBuf};

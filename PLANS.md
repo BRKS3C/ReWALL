@@ -340,6 +340,7 @@ rewall why --last [<programa>]       descartes del registro de WFP
 rewall why --watch [<programa>]      se suscribe y explica cada descarte en el momento
 rewall status                        proveedores, subcapas y huérfanos; recogida de eventos
 --state <state.xml>                  analiza una copia de netsh en vez del sistema
+rewall service install | uninstall   desarrollo (fase 2): instala o quita ReWALL
 ```
 
 En la fase 1 la CLI lee WFP ella misma y necesita una consola de administrador (salvo con
@@ -357,7 +358,18 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 
 ### Servicio (fase 2)
 
-- Cuenta LocalSystem con los privilegios recortados (D7). Se suscribe a los descartes con
+- `rewall-service.exe`, hecho en el prompt 24: arranca, espera y se para. Ser un servicio, y crearlo y
+  borrarlo, está en `rewall_sys::service`; qué se instala y cómo, en `rewall_service::setup`.
+  - Cuenta LocalSystem con **un solo privilegio**, `SeChangeNotifyPrivilege` (D7), y su propio SID
+    (`S-1-5-80-…`). Arranca con Windows, después de `BFE`.
+  - Si falla o se cae, Windows lo reinicia a los 5 s, a los 30 s y, desde la tercera vez, a los 5 min. Un
+    día sin fallos y vuelve a empezar.
+  - `rewall service install` y `uninstall` (desarrollo; el instalador es de la fase 5): copian
+    `rewall-service.exe` y `rewall.exe` a `%ProgramFiles%\ReWALL`, crean el servicio y lo arrancan, y lo
+    contrario. Instalar es todo o nada. Quitar solo toca un servicio que ejecuta el programa de ReWALL y
+    una carpeta que no es un enlace. Un programa en marcha desde la carpeta no impide quitar el servicio:
+    solo queda su archivo, se dice, y repetir la orden termina.
+- Se suscribe a los descartes con
   `FwpmNetEventSubscribe4`, resuelve cada uno al momento (el `filterId` caduca) y guarda su
   propio historial, limitado a 30 días o 10 MB (D21), en `%ProgramData%\ReWALL\`, con ACL solo
   para SYSTEM y Administradores.
@@ -498,7 +510,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D15**: una firma cuya raíz solo admite la cuenta del usuario no es válida, y se acepta cómo se reprodujo el fallo: con un almacén de máquina vacío (test unitario), sin instalar un certificado en el almacén del usuario. El test de administrador con la raíz en el registro del usuario queda solo como vigilancia | Decisión del usuario (prompt 14c7; hallazgo `F-49de038701`). Windows exige pulsar «Sí» en un aviso para confiar en una raíz del usuario |
 | 2026-12-22 | **D16**: solo se verifica la firma de un ejecutable (PE), y no se pasa además a `WinVerifyTrust` un nombre imposible de abrir | Decisión del usuario (prompt 14c7; `F-0b89bb2e65`, `X-ebf7ebaeff`). Dos tests con un oplock comprueban que con un PE Windows no abre el nombre |
 | 2026-12-22 | **D17**: un `.mui` es del mismo firmante si coinciden el DN completo del certificado que firma y la clave de la raíz. No se exige la misma CA intermedia ni el mismo certificado | Decisión del usuario (prompt 14c7; `F-f76bfb6207`). DN y raíz coinciden en 363 de 363 pares de System32, y en 67 de 224 la CA intermedia es distinta: exigirla dejaría en inglés unos 3 de cada 10 programas de Windows |
-| 2026-12-22 | **D7**: el servicio se ejecuta como LocalSystem, recortando con `RequiredPrivileges` los privilegios que no use (la lista se comprueba en vivo en el prompt 24) | Aprobado por el usuario con el desglose de la fase 2 (prompt 15). WFP, desde la fase 3 también para escribir, funciona con esa cuenta sin configurar nada más |
+| 2026-12-22 | **D7**: el servicio se ejecuta como LocalSystem, recortando con `RequiredPrivileges` los privilegios que no use. **La lista, comprobada en vivo (prompt 24): solo `SeChangeNotifyPrivilege`**, el que tienen todos los procesos. Con él y nada más, el servicio abre WFP, lee su estado entero (622 filtros), se suscribe y recibe un descarte provocado: WFP mira la cuenta, no los privilegios. Lo vigila `con_un_solo_privilegio_lee_wfp_y_recibe_los_descartes`. Si una pieza nueva necesita otro, se añade con su prueba | Aprobado por el usuario con el desglose de la fase 2 (prompt 15). WFP, desde la fase 3 también para escribir, funciona con esa cuenta sin configurar nada más |
 | 2026-12-22 | **D10**: el pipe lleva mensajes JSON (`serde_json`) con prefijo de longitud y número de versión | Aprobado por el usuario (prompt 15). Se depura fácil y no añade dependencias |
 | 2026-12-22 | **D18**: la fase 2 incluye una **ventana mínima de solo lectura**: "Por qué" y la lista de bloqueos. Las reglas y el resto de la ventana siguen en las fases 3 a 5 | Decisión del usuario (prompt 15): sin ella, "Ver por qué" no tendría qué abrir hasta la fase 5 |
 | 2026-12-22 | **D19**: por el pipe, cada usuario ve **solo los bloqueos de sus programas y los del sistema**; el administrador elevado, todos. Vale para el historial, los avisos y el estado | Decisión del usuario (prompt 15): en un PC compartido, las rutas de los programas de otro son datos suyos (R32, R41) |

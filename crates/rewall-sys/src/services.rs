@@ -7,6 +7,8 @@
 //! administrador: `SC_MANAGER_CONNECT`, `SERVICE_QUERY_CONFIG` y `SERVICE_QUERY_STATUS` se
 //! conceden a los usuarios autenticados en casi todos los servicios. Si uno no los concede, la
 //! respuesta es `ProbeError` ("no se sabe"), no "no existe".
+//!
+//! El servicio de ReWALL se crea, se quita y se ejecuta en `service/`.
 
 use std::mem::size_of;
 
@@ -14,9 +16,8 @@ use rewall_model::{ProbeError, ProbeReason, ProbeSubject, ServiceState, StartTyp
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_DOES_NOT_EXIST};
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW,
-    QueryServiceStatus, QueryServiceStatusEx, SC_HANDLE, SC_MANAGER_CONNECT,
-    SC_STATUS_PROCESS_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
-    SERVICE_STATUS, SERVICE_STATUS_PROCESS,
+    QueryServiceStatusEx, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO,
+    SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS_PROCESS,
 };
 use windows::core::PCWSTR;
 
@@ -30,7 +31,20 @@ const MAX_SERVICE_NAME: usize = 256;
 const MAX_CONFIG_BYTES: usize = 64 * 1024;
 
 /// Handle del administrador de servicios o de un servicio, cerrado al soltarlo.
-struct ScHandle(SC_HANDLE);
+pub(crate) struct ScHandle(SC_HANDLE);
+
+impl ScHandle {
+    /// # Safety
+    /// `handle` lo acaba de abrir el administrador de servicios y nadie más lo cierra.
+    pub(crate) unsafe fn new(handle: SC_HANDLE) -> Self {
+        Self(handle)
+    }
+
+    /// Para pasárselo a Windows. Vale mientras viva `self`.
+    pub(crate) fn raw(&self) -> SC_HANDLE {
+        self.0
+    }
+}
 
 impl Drop for ScHandle {
     fn drop(&mut self) {
@@ -40,20 +54,27 @@ impl Drop for ScHandle {
     }
 }
 
-/// Abre el servicio con ese nombre corto. `None` si no existe.
-fn open(name: &str, access: u32) -> Result<Option<ScHandle>, ProbeReason> {
+/// El nombre corto de un servicio, terminado en cero, si lo puede ser.
+pub(crate) fn wide_name(name: &str) -> Result<Vec<u16>, ProbeReason> {
     let valid = !name.trim().is_empty()
         && name.chars().count() <= MAX_SERVICE_NAME
         && !name.contains(['/', '\\']);
-    let Some(wide_name) = wide(name).filter(|_| valid) else {
-        return Err(ProbeReason::BadServiceName);
-    };
+    wide(name)
+        .filter(|_| valid)
+        .ok_or(ProbeReason::BadServiceName)
+}
 
-    // SAFETY: equipo local y base de datos por defecto (dos punteros nulos), con el permiso
-    // mínimo para abrir servicios.
-    let manager = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) }
-        .map(ScHandle)
-        .map_err(|e| ProbeReason::windows_message(e.message()))?;
+/// Abre el administrador de servicios de este equipo.
+pub(crate) fn manager(access: u32) -> windows::core::Result<ScHandle> {
+    // SAFETY: equipo local y base de datos por defecto (dos punteros nulos).
+    unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), access) }.map(ScHandle)
+}
+
+/// Abre el servicio con ese nombre corto. `None` si no existe.
+pub(crate) fn open(name: &str, access: u32) -> Result<Option<ScHandle>, ProbeReason> {
+    let wide_name = wide_name(name)?;
+    let manager =
+        manager(SC_MANAGER_CONNECT).map_err(|e| ProbeReason::windows_message(e.message()))?;
     // SAFETY: `manager` está abierto y `wide_name` termina en cero y vive durante la llamada.
     match unsafe { OpenServiceW(manager.0, PCWSTR(wide_name.as_ptr()), access) } {
         Ok(handle) => Ok(Some(ScHandle(handle))),
@@ -89,10 +110,16 @@ pub(crate) fn service_process(name: &str) -> Result<Option<u32>, ProbeError> {
     let Some(service) = open(name, SERVICE_QUERY_STATUS).map_err(fail)? else {
         return Ok(None);
     };
+    let status = status(&service).map_err(|e| fail(ProbeReason::windows_message(e.message())))?;
+    Ok((status.dwProcessId != 0).then_some(status.dwProcessId))
+}
+
+/// El estado del servicio, abierto con `SERVICE_QUERY_STATUS`.
+pub(crate) fn status(service: &ScHandle) -> windows::core::Result<SERVICE_STATUS_PROCESS> {
     let mut bytes = [0u8; size_of::<SERVICE_STATUS_PROCESS>()];
     let mut needed = 0u32;
-    // SAFETY: el servicio está abierto con SERVICE_QUERY_STATUS; el crate pasa el puntero y la
-    // longitud de `bytes`, que es nuestro y del tamaño de la estructura que pide ese nivel.
+    // SAFETY: el servicio está abierto; el crate pasa el puntero y la longitud de `bytes`, que es
+    // nuestro y del tamaño de la estructura que pide ese nivel.
     unsafe {
         QueryServiceStatusEx(
             service.0,
@@ -100,21 +127,50 @@ pub(crate) fn service_process(name: &str) -> Result<Option<u32>, ProbeError> {
             Some(&mut bytes),
             &mut needed,
         )
-    }
-    .map_err(|e| fail(ProbeReason::windows_message(e.message())))?;
+    }?;
     // SAFETY: Windows acaba de escribir ahí un SERVICE_STATUS_PROCESS, que son solo números; se lee
     // sin suponer que `bytes` tenga su alineación.
-    let status: SERVICE_STATUS_PROCESS = unsafe {
+    Ok(unsafe {
         bytes
             .as_ptr()
             .cast::<SERVICE_STATUS_PROCESS>()
             .read_unaligned()
-    };
-    Ok((status.dwProcessId != 0).then_some(status.dwProcessId))
+    })
+}
+
+/// La configuración de un servicio, con los textos a los que apunta en la misma memoria.
+struct Config {
+    /// Un QUERY_SERVICE_CONFIGW al principio; detrás, sus textos.
+    buffer: Vec<u64>,
+}
+
+impl Config {
+    fn get(&self) -> &QUERY_SERVICE_CONFIGW {
+        // SAFETY: `config` reserva al menos el tamaño de la estructura, alineado a 8, y Windows la
+        // rellenó al principio; vive tanto como `self`.
+        unsafe { &*self.buffer.as_ptr().cast::<QUERY_SERVICE_CONFIGW>() }
+    }
 }
 
 /// Tipo de arranque (`SERVICE_*_START`).
 fn start_type(service: &ScHandle) -> Result<u32, ProbeReason> {
+    Ok(config(service)?.get().dwStartType.0)
+}
+
+/// La orden que ejecuta Windows para arrancarlo, tal como está configurada.
+pub(crate) fn command(service: &ScHandle) -> Result<String, ProbeReason> {
+    let config = config(service)?;
+    let text = config.get().lpBinaryPathName;
+    if text.is_null() {
+        return Ok(String::new());
+    }
+    // SAFETY: no es nulo, así que apunta a un texto terminado en cero que Windows dejó dentro de
+    // `config`, aún vivo.
+    Ok(String::from_utf16_lossy(unsafe { text.as_wide() }))
+}
+
+/// La configuración del servicio, abierto con `SERVICE_QUERY_CONFIG`.
+fn config(service: &ScHandle) -> Result<Config, ProbeReason> {
     let mut needed = 0u32;
     // SAFETY: sin buffer (puntero nulo y tamaño 0), solo para que diga en `needed` cuánto hace
     // falta; `needed` vive durante la llamada.
@@ -135,17 +191,12 @@ fn start_type(service: &ScHandle) -> Result<u32, ProbeReason> {
     // alineados a 8, y vive durante la llamada; se le pasa el tamaño que pidió Windows.
     unsafe { QueryServiceConfigW(service.0, Some(config), needed, &mut needed) }
         .map_err(|e| ProbeReason::windows_message(e.message()))?;
-    // SAFETY: la llamada anterior rellenó la estructura al principio de `buf`, que sigue vivo;
-    // solo se lee un campo numérico, sin seguir los punteros a cadenas.
-    Ok(unsafe { (*config).dwStartType.0 })
+    Ok(Config { buffer: buf })
 }
 
 /// `true` si el servicio está en marcha (`SERVICE_RUNNING`).
 fn running(service: &ScHandle) -> Result<bool, ProbeReason> {
-    let mut status = SERVICE_STATUS::default();
-    // SAFETY: `status` es una SERVICE_STATUS válida que vive durante la llamada.
-    unsafe { QueryServiceStatus(service.0, &mut status) }
-        .map_err(|e| ProbeReason::windows_message(e.message()))?;
+    let status = status(service).map_err(|e| ProbeReason::windows_message(e.message()))?;
     Ok(status.dwCurrentState == SERVICE_RUNNING)
 }
 

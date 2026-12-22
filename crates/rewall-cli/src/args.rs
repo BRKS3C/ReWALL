@@ -17,6 +17,14 @@ pub(crate) enum Command {
     Version,
     Why(WhyArgs),
     Status(StatusArgs),
+    Service(ServiceAction),
+}
+
+/// Qué hace `service`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServiceAction {
+    Install,
+    Uninstall,
 }
 
 /// Qué explica `why`.
@@ -98,6 +106,10 @@ pub(crate) enum UsageError {
     NotForStatus {
         option: &'static str,
     },
+    /// `service` sin decir qué, o con otra cosa.
+    ServiceAction,
+    /// Algo de más detrás de `service install` o `service uninstall`.
+    NotForService(String),
 }
 
 /// El valor que necesita una opción.
@@ -139,6 +151,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, UsageError> {
     match command.to_str() {
         Some("why") => why(raw.clone_flags(), rest),
         Some("status") => status(&raw, &rest),
+        Some("service") => service(&raw, &rest),
         Some("help") => Ok(Command::Help),
         Some("version") => Ok(Command::Version),
         _ => Err(UsageError::UnknownCommand(
@@ -310,21 +323,50 @@ fn why(raw: Raw, rest: Vec<OsString>) -> Result<Command, UsageError> {
     }))
 }
 
+impl Raw {
+    /// La primera opción que solo vale con `why`.
+    fn only_for_why(&self) -> Option<&'static str> {
+        [
+            (self.last, "--last"),
+            (self.watch, "--watch"),
+            (self.details, "--details"),
+            (self.to.is_some(), "--to"),
+            (self.protocol == Some(Protocol::Tcp), "--tcp"),
+            (self.protocol == Some(Protocol::Udp), "--udp"),
+        ]
+        .into_iter()
+        .find_map(|(set, option)| set.then_some(option))
+    }
+}
+
+fn service(raw: &Raw, rest: &[OsString]) -> Result<Command, UsageError> {
+    let (action, extra) = match rest {
+        [action, extra @ ..] => (action.to_str(), extra),
+        [] => (None, rest),
+    };
+    let action = match action {
+        Some("install") => ServiceAction::Install,
+        Some("uninstall") => ServiceAction::Uninstall,
+        _ => return Err(UsageError::ServiceAction),
+    };
+    let option = raw
+        .only_for_why()
+        .or(raw.json.then_some("--json"))
+        .or(raw.state.is_some().then_some("--state"));
+    let extra = extra.first().map(|extra| extra.to_string_lossy());
+    match extra.or(option.map(Into::into)) {
+        Some(extra) => Err(UsageError::NotForService(extra.into_owned())),
+        None => Ok(Command::Service(action)),
+    }
+}
+
 fn status(raw: &Raw, rest: &[OsString]) -> Result<Command, UsageError> {
     if let Some(extra) = rest.first() {
         return Err(UsageError::StatusWithProgram(
             extra.to_string_lossy().into_owned(),
         ));
     }
-    let misplaced = [
-        (raw.last, "--last"),
-        (raw.watch, "--watch"),
-        (raw.details, "--details"),
-        (raw.to.is_some(), "--to"),
-        (raw.protocol == Some(Protocol::Tcp), "--tcp"),
-        (raw.protocol == Some(Protocol::Udp), "--udp"),
-    ];
-    if let Some((_, option)) = misplaced.iter().find(|(set, _)| *set) {
+    if let Some(option) = raw.only_for_why() {
         return Err(UsageError::NotForStatus { option });
     }
     Ok(Command::Status(StatusArgs {
@@ -424,6 +466,27 @@ mod tests {
         assert!(error(&["status", "java"]).contains("no lleva programa"));
         assert!(error(&["status", "--details"]).contains("es para why"));
         assert!(error(&["borrar"]).contains("orden desconocida"));
+    }
+
+    #[test]
+    fn service_solo_instala_o_quita() {
+        let service = |list: &[&str]| parse(&args(list));
+        assert_eq!(
+            service(&["service", "install"]),
+            Ok(Command::Service(ServiceAction::Install))
+        );
+        assert_eq!(
+            service(&["service", "uninstall"]),
+            Ok(Command::Service(ServiceAction::Uninstall))
+        );
+        assert_eq!(service(&["service", "--help"]), Ok(Command::Help));
+        for bad in [&["service"][..], &["service", "start"], &["service", ""]] {
+            assert!(error(bad).contains("rewall service install"), "{bad:?}");
+        }
+        assert!(error(&["service", "install", "x"]).contains("«x»"));
+        assert!(error(&["service", "uninstall", "--json"]).contains("«--json»"));
+        assert!(error(&["service", "install", "--state", "s.xml"]).contains("«--state»"));
+        assert!(error(&["service", "install", "--watch"]).contains("«--watch»"));
     }
 
     #[test]

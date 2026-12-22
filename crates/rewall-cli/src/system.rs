@@ -8,6 +8,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use rewall_model::{EventCollectionStatus, Lang, NetEvent, SystemProbe, WfpReason, WfpSnapshot};
+use rewall_service::setup::{self, Failure, Setup};
 use rewall_sys::LiveProbe;
 use rewall_sys::console::CtrlC;
 use rewall_sys::wfp::{self, Engine, NetEventSubscription};
@@ -57,6 +58,10 @@ pub trait System {
     fn net_events(&self) -> Result<Vec<NetEvent>, SystemError>;
     /// Se suscribe a los eventos de WFP.
     fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError>;
+    /// Instala ReWALL en este PC y arranca su servicio. Devuelve su carpeta.
+    fn install_service(&self) -> Result<PathBuf, Failure>;
+    /// Quita ReWALL de este PC. Devuelve la carpeta que tenía, o `None` si no estaba instalado.
+    fn uninstall_service(&self) -> Result<Option<PathBuf>, Failure>;
     /// Empieza a vigilar Ctrl+C para que no termine el proceso. `false` si no se puede (Ctrl+C
     /// lo terminará, como siempre).
     fn watch_interrupt(&self) -> bool;
@@ -152,6 +157,18 @@ impl System for LiveSystem {
 
     fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
         Ok(Box::new(LiveEvents(wfp::subscribe()?)))
+    }
+
+    fn install_service(&self) -> Result<PathBuf, Failure> {
+        let setup = Setup::of_this_pc()?;
+        setup::install(&setup, self.lang)?;
+        Ok(setup.folder().to_owned())
+    }
+
+    fn uninstall_service(&self) -> Result<Option<PathBuf>, Failure> {
+        let setup = Setup::of_this_pc()?;
+        let found = setup::uninstall(&setup)?;
+        Ok(found.then(|| setup.folder().to_owned()))
     }
 
     fn watch_interrupt(&self) -> bool {

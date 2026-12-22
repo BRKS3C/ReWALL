@@ -425,6 +425,7 @@ mod tests {
         Guid, Key, KnownFolder, Lang, MatchType, ProbeError, ProgramIdentity, RequestedWeight,
         ServiceState, SnapshotParts, SystemProbe, UninstallEntry,
     };
+    use rewall_service::setup::Failure;
 
     use crate::system::{EventSource, SystemError};
 
@@ -494,6 +495,12 @@ mod tests {
         }
         fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
             Err(SystemError::AccessDenied)
+        }
+        fn install_service(&self) -> Result<PathBuf, Failure> {
+            unreachable!("why no instala nada")
+        }
+        fn uninstall_service(&self) -> Result<Option<PathBuf>, Failure> {
+            unreachable!("why no quita nada")
         }
         fn watch_interrupt(&self) -> bool {
             false

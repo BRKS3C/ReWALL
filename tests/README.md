@@ -83,7 +83,7 @@ Se compila antes como usuario normal, se lanza desde una consola normal y despu�
 log:
 
 ```powershell
-cargo build -p rewall-cli
+cargo build -p rewall-cli -p rewall-service
 cargo test -p rewall-tests --features admin-tests --no-run
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 Get-Content target\admin-tests.log -Tail 40
@@ -123,6 +123,12 @@ Desde el prompt 23, `admin/named_pipe.rs` prueba el named pipe con el servidor e
 **sin administrador**, que son este mismo ejecutable lanzado con menos permisos. Solo uno de sus tests,
 `cliente_en_otro_proceso`, no exige administrador si se lanza así: es lo que hace el cliente. Crea una
 carpeta `ReWALL-test-<proceso>` en `%ProgramFiles%` y una tarea programada como SYSTEM, y lo borra todo.
+
+Desde el prompt 24, `admin/servicio.rs` instala, arranca, para y quita el servicio de verdad, siempre con
+otro nombre y otra carpeta (`ReWALL-test-<proceso>-<número>`, en `%ProgramFiles%`). Lo que queda en Windows
+se le pregunta al registro, a `sc.exe` y a `whoami.exe`, no a ReWALL. `servicio_en_otro_proceso` no es un
+test: es este ejecutable haciendo de servicio, con la cuenta y los privilegios de la instalación, para ver
+qué puede hacer con WFP. Cada `Trial` lo quita todo al soltarse, también si el test falla.
 
 `run-admin-tests.ps1` comprueba después que no quedan procesos, pipes, carpetas, archivos de `%TEMP%` ni
 tareas de esos tests, y enseña las líneas **`NO PROBADO: …`** del log: lo que un test no ha podido montar en

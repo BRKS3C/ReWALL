@@ -23,12 +23,18 @@ rewall-netsh = { path = "crates/rewall-netsh" }
 rewall-diag = { path = "crates/rewall-diag" }
 rewall-ipc = { path = "crates/rewall-ipc" }
 rewall-sys = { path = "crates/rewall-sys" }
+rewall-service = { path = "crates/rewall-service" }
 rewall-cli = { path = "crates/rewall-cli" }
 
 # Lints compartidos: cada crate los hereda con `[lints] workspace = true`, así que esta sección
 # tiene que existir. Una dependencia declarada antes de que ningún crate la use no es un fallo.
 [workspace.lints.cargo]
 unused_workspace_dependencies = "allow"
+
+# Sin pánicos fuera de los tests (R36). `clippy.toml` los permite en `#[test]` y `#[cfg(test)]`.
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
 
 [profile.release]
 lto = true

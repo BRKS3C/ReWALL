@@ -2,6 +2,8 @@
 //! el idioma que da Windows en el que se ejecuta, no el de un PC concreto. Está aquí, y no en
 //! `tests/`, porque solo los tests de este crate saben dónde está su binario.
 
+#![allow(clippy::expect_used, reason = "son tests")]
+
 use std::process::{Command, Output};
 
 use rewall_cli::{LiveSystem, exit, run};

@@ -663,7 +663,7 @@ pub fn read_local_file(path: &Path, max: u64) -> Result<Vec<u8>, ProbeError> {
 }
 
 /// Un error de la API de Windows, con su número si es de Win32.
-fn windows_reason(error: &windows::core::Error) -> ProbeReason {
+pub(crate) fn windows_reason(error: &windows::core::Error) -> ProbeReason {
     WIN32_ERROR::from_error(error).map_or_else(
         || ProbeReason::windows_message(error.message()),
         |code| ProbeReason::Windows(win32_error(code)),

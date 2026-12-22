@@ -279,7 +279,8 @@ instalada en `~\.claude\skills\security-audit` y sustituye a `/security-review` 
   que explica por qué es correcto. Los handles y la memoria de WFP se liberan con `Drop`
   (`FwpmEngineClose0`, `FwpmFreeMemory0`), nunca a mano.
 - **Sin pánicos en el servicio**: fuera de los tests no se usa `unwrap()` ni `expect()` en
-  código que pueda fallar en producción; los errores se propagan con contexto.
+  código que pueda fallar en producción; los errores se propagan con contexto. Lo comprueba clippy
+  en todo el workspace (`unwrap_used` y `expect_used`; `clippy.toml` los permite en los tests).
 - **Scripts de PowerShell**: solo caracteres ASCII (PowerShell 5.1 lee los `.ps1` sin BOM
   como ANSI).
 - **Datos personales**: el estado real de WFP contiene rutas de usuario, SID y el nombre del
@@ -325,6 +326,7 @@ ReWALL/
 │   ├── rewall-diag/       Motor de diagnóstico y simulador de arbitraje
 │   ├── rewall-ipc/        Protocolo del named pipe: mensajes, topes y versión
 │   ├── rewall-sys/        El único crate con unsafe: API de Windows
+│   ├── rewall-service/    Servicio de Windows, y su instalación para el desarrollo
 │   └── rewall-cli/        Binario rewall
 ├── assets/logo/           Logo e iconos (SVG y .ico); los .ico los genera scripts/logo
 ├── scripts/               check.ps1 (comprobaciones de la regla de oro), generadores (logo/) y
@@ -340,8 +342,8 @@ ReWALL/
 
 Las comprobaciones de la regla de oro se pasan juntas con
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1` (para en el primer
-fallo y devuelve su código de salida). Los crates que faltan de la fase 2 (`rewall-service`,
-`rewall-ui`) se añaden a `crates/` cuando toquen.
+fallo y devuelve su código de salida). El crate que falta de la fase 2 (`rewall-ui`) se añade a
+`crates/` cuando toque.
 
 ## Entorno
 

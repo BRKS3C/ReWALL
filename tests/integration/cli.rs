@@ -23,6 +23,7 @@ use rewall_model::{
     Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProgramIdentity,
     ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
 };
+use rewall_service::setup::{Failure, SetupError};
 
 use crate::cli_json;
 use crate::diag_amwall::{AfterUninstall, FIXTURE, JAVA_NT, SNAP, event};
@@ -55,6 +56,11 @@ pub(crate) struct FakeSystem {
     pub(crate) unsubscribed: Rc<Cell<bool>>,
     /// Lo que se ha leído de WFP, en orden.
     pub(crate) reads: RefCell<Vec<&'static str>>,
+    /// Lo que se ha hecho con el servicio, en orden.
+    pub(crate) service: RefCell<Vec<&'static str>>,
+    pub(crate) service_installed: bool,
+    /// Lo que falla la próxima vez que se instale o se quite.
+    pub(crate) service_fails: RefCell<Option<SetupError>>,
 }
 
 impl FakeSystem {
@@ -199,6 +205,24 @@ impl System for FakeSystem {
             interrupted: Rc::clone(&self.interrupted),
             unsubscribed: Rc::clone(&self.unsubscribed),
         }))
+    }
+
+    fn install_service(&self) -> Result<PathBuf, Failure> {
+        self.service.borrow_mut().push("instalar");
+        match self.service_fails.take() {
+            Some(why) => Err(why.into()),
+            None => Ok(PathBuf::from(r"C:\Program Files\ReWALL")),
+        }
+    }
+
+    fn uninstall_service(&self) -> Result<Option<PathBuf>, Failure> {
+        self.service.borrow_mut().push("quitar");
+        match self.service_fails.take() {
+            Some(why) => Err(why.into()),
+            None => Ok(self
+                .service_installed
+                .then(|| PathBuf::from(r"C:\Program Files\ReWALL"))),
+        }
     }
 
     fn watch_interrupt(&self) -> bool {
@@ -591,6 +615,12 @@ fn why_last_con_la_recogida_apagada() {
         fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
             self.0.subscribe()
         }
+        fn install_service(&self) -> Result<PathBuf, Failure> {
+            self.0.install_service()
+        }
+        fn uninstall_service(&self) -> Result<Option<PathBuf>, Failure> {
+            self.0.uninstall_service()
+        }
         fn watch_interrupt(&self) -> bool {
             true
         }
@@ -918,4 +948,54 @@ fn why_watch_junta_los_filtros_que_ya_no_existen() {
     let text = flat(&r.out);
     assert_eq!(text.matches("no tiene internet").count(), 2, "{}", r.out);
     assert!(!text.contains("otra vez java.exe"), "{}", r.out);
+}
+
+// --- `rewall service` ---
+
+#[test]
+fn service_instala_y_quita() {
+    let sys = FakeSystem {
+        service_installed: true,
+        ..FakeSystem::admin()
+    };
+    let r = rewall(&sys, &["service", "install"]);
+    assert_eq!((r.code, r.err.as_str()), (exit::OK, ""));
+    assert!(r.out.contains(r"C:\Program Files\ReWALL"), "{}", r.out);
+    let r = rewall(&sys, &["service", "uninstall"]);
+    assert_eq!((r.code, r.err.as_str()), (exit::OK, ""));
+    assert!(r.out.contains("ya no está instalado"), "{}", r.out);
+    assert_eq!(*sys.service.borrow(), ["instalar", "quitar"]);
+
+    // Quitar lo que no está no es un error: es lo que se quería.
+    let r = rewall(&FakeSystem::admin(), &["service", "uninstall"]);
+    assert_eq!(r.code, exit::OK);
+    assert!(r.out.contains("no hay nada que quitar"), "{}", r.out);
+}
+
+#[test]
+fn service_sin_administrador_no_intenta_nada() {
+    let sys = FakeSystem::default();
+    for action in ["install", "uninstall"] {
+        let r = rewall(&sys, &["service", action]);
+        assert_eq!(r.code, exit::NEEDS_ADMIN);
+        assert!(r.err.contains("consola de administrador"), "{}", r.err);
+    }
+    assert!(sys.service.borrow().is_empty());
+}
+
+#[test]
+fn service_dice_por_que_ha_fallado() {
+    let sys = FakeSystem::admin();
+    for (action, starts) in [
+        ("install", "rewall: no se ha instalado ReWALL: "),
+        ("uninstall", "rewall: no se ha quitado ReWALL: "),
+    ] {
+        sys.service_fails.replace(Some(SetupError::OwnProgram {
+            program: "rewall.exe".to_owned(),
+        }));
+        let r = rewall(&sys, &["service", action]);
+        assert_eq!((r.code, r.out.as_str()), (exit::ERROR, ""));
+        assert!(r.err.starts_with(starts), "{}", r.err);
+        assert!(r.err.contains("de otra carpeta"), "{}", r.err);
+    }
 }

@@ -49,6 +49,7 @@ impl Endpoint {
 
     /// Uno de los tests. `name` empieza por `ReWALL-test`: nunca es el de una instalación.
     #[cfg(any(test, feature = "test-support"))]
+    #[allow(clippy::expect_used, reason = "solo lo usan los tests")]
     pub fn for_tests(name: &str, server: TestServer) -> Self {
         assert!(name.starts_with("ReWALL-test"), "{name}");
         let account = matches!(server, TestServer::ThisUser(_)).then(|| {
