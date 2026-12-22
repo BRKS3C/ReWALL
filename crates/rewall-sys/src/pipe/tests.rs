@@ -5,7 +5,9 @@
 //! El cliente es otro hilo o, para los que comprueban qué programa es, este mismo ejecutable copiado
 //! con otro nombre, que solo ejecuta [`cliente_en_otro_proceso`].
 
+use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -725,6 +727,23 @@ fn junction(link: &Path, target: &Path) {
         .status()
         .expect("se ejecuta mklink");
     assert!(made.success());
+}
+
+/// Cualquier usuario puede leer la interfaz, y quien la abre sin compartirla no se la deja abrir a nadie más:
+/// tampoco a quien tiene que comprobarla.
+#[test]
+fn acaparar_el_archivo_de_la_interfaz_no_impide_un_cambio() {
+    let install = Install::new("suya");
+    let mut held = None;
+    let hold = || {
+        let exclusive = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(install.ui());
+        held = exclusive.ok();
+    };
+    assert_eq!(install.verdict("suya", &install.ui(), hold), Ok(()));
+    drop(held);
 }
 
 /// El servicio va firmado y lo que hay en la carpeta de instalación no.

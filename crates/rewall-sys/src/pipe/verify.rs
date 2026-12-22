@@ -3,6 +3,7 @@
 
 use std::marker::PhantomData;
 use std::mem::size_of;
+use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
 
 use rewall_model::{ProbeError, ProbeReason, ProbeSubject, Signature};
@@ -17,7 +18,7 @@ use windows::core::PWSTR;
 
 use super::error::NotUi;
 use super::peer::Peer;
-use crate::files::{LocalPath, OpenError, OwnedHandle, Want, final_path_name, probe_error};
+use crate::files::{self, LocalPath, OpenError, OpenedPath, Want, final_path_name, probe_error};
 use crate::short;
 use crate::signature::{self, Verified};
 
@@ -31,6 +32,12 @@ const SERVICES_SESSION: u32 = 0;
 #[derive(Debug)]
 pub struct Installation {
     ui: PathBuf,
+    /// La interfaz, abierta para leer mientras viva esto. La puede leer cualquier usuario, y quien la
+    /// abriera sin compartirla no se la dejaría abrir a nadie más: ni a [`Peer::verify_ui`] ni a Windows,
+    /// para arrancarla. Con un lector ya dentro, Windows no le deja. No impide renombrarla ni borrarla.
+    ///
+    /// `None` si no se pudo abrir, por ejemplo porque no está.
+    _held: Option<OwnedHandle>,
     /// La firma de este programa, que es la que tiene que llevar la interfaz.
     own: Verified,
 }
@@ -59,8 +66,14 @@ impl Installation {
         let opened = local
             .open_no_follow(FILE_GENERIC_READ, Want::File)
             .map_err(|error| probe_error(what, error))?;
+        let ui = folder.join(UI_PROGRAM);
+        let held = LocalPath::new(&ui, &ProbeSubject::AnyIdentity)
+            .ok()
+            .and_then(|ui| ui.open_no_follow(FILE_GENERIC_READ, Want::File).ok())
+            .map(OpenedPath::into_file);
         Ok(Self {
-            ui: folder.join(UI_PROGRAM),
+            ui,
+            _held: held,
             own: signature::verify_file(local.as_pcwstr(), opened.file()),
         })
     }
@@ -146,7 +159,7 @@ struct Location {
     path: String,
 }
 
-fn location(file: &OwnedHandle) -> Result<Location, OpenError> {
+fn location(file: &files::OwnedHandle) -> Result<Location, OpenError> {
     let mut id = FILE_ID_INFO::default();
     // SAFETY: el handle es válido mientras viva `file`; `id` es nuestro y se pasa su tamaño.
     unsafe {

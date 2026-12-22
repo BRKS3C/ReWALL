@@ -43,6 +43,7 @@
 //! no el puerto serie, y `..` o `:` (flujos de datos alternativos) no se aceptan.
 
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 
 use rewall_model::{ProbeError, ProbeReason, ProbeSubject};
@@ -537,6 +538,14 @@ impl OpenedPath {
     /// El último elemento.
     pub(crate) fn file(&self) -> &OwnedHandle {
         &self.file
+    }
+
+    /// Se queda solo con el último elemento, sin las carpetas del camino, en un handle que se puede usar
+    /// desde cualquier hilo.
+    pub(crate) fn into_file(self) -> std::os::windows::io::OwnedHandle {
+        let file = std::mem::ManuallyDrop::new(self.file);
+        // SAFETY: el handle es válido y `file` ya no lo cierra: su único dueño es el que se devuelve.
+        unsafe { FromRawHandle::from_raw_handle(file.raw().0) }
     }
 
     /// La carpeta del último elemento; `None` si el último elemento es la raíz.

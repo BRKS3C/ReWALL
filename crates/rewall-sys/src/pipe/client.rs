@@ -20,6 +20,12 @@ use super::security::{CLIENT_ACCESS, owner};
 use super::stream::{Event, PipeIo, Stream, io_error};
 use crate::handle::raw;
 
+/// Las veces seguidas que se intenta conectar cuando Windows avisa de que hay un hueco.
+///
+/// Con un programa que conecta sin parar, ese hueco se lo lleva casi siempre él antes de que quien espera
+/// se despierte. Insistiendo, a este cliente le toca uno en milésimas de segundo.
+const TRIES_PER_TURN: usize = 500;
+
 /// Una conexión con el servicio de ReWALL, ya comprobado que es él.
 pub struct PipeClient {
     stream: Stream,
@@ -35,10 +41,12 @@ impl PipeClient {
     /// conecte un administrador.
     pub fn connect(endpoint: &Endpoint, limit: Duration) -> Result<Self, ConnectError> {
         let started = Instant::now();
+        let mut tries = 1;
         let pipe = loop {
-            match open(endpoint) {
+            match open_in(endpoint, tries) {
                 Err(ConnectError::Busy) => {
                     wait_for_instance(endpoint, limit.saturating_sub(started.elapsed()))?;
+                    tries = TRIES_PER_TURN;
                 }
                 opened => break opened?,
             }
@@ -65,6 +73,17 @@ impl PipeClient {
     pub fn unlimited(&mut self) -> PipeIo<'_> {
         PipeIo::unlimited(&mut self.stream)
     }
+}
+
+/// Abre el pipe, con `tries` intentos seguidos mientras todas las conexiones estén ocupadas.
+fn open_in(endpoint: &Endpoint, tries: usize) -> Result<OwnedHandle, ConnectError> {
+    for _ in 1..tries {
+        match open(endpoint) {
+            Err(ConnectError::Busy) => {}
+            opened => return opened,
+        }
+    }
+    open(endpoint)
 }
 
 /// Abre el pipe pidiendo solo [`CLIENT_ACCESS`], lo que da la ACL, y no `GENERIC_WRITE`, que lleva de más

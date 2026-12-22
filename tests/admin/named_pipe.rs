@@ -13,10 +13,11 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::fs::symlink_file;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -40,6 +41,12 @@ const PLENTY: Duration = Duration::from_secs(20);
 /// Lo más que tarda en parar un servidor con clientes que no contestan. Es menos que lo que se le da a
 /// cada uno ([`MESSAGE_LIMIT`]): quien los corta es la parada, y no su tiempo.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
+
+/// Lo que espera una persona delante de la ventana a que el servicio la atienda.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Las consultas que hace seguidas otro usuario con el pipe inundado.
+const QUERIES: usize = 20;
 
 /// Lo que vive un cliente si nadie lo termina: así no queda ninguno aunque el test se caiga.
 const CLIENT_LIFE: Duration = Duration::from_secs(90);
@@ -96,9 +103,10 @@ impl Server {
                 let (sender, load) = (sender.clone(), Arc::clone(&shared));
                 let installation = Arc::clone(&installation);
                 serving.retain(|thread| !thread.is_finished());
+                // Antes de aceptar al siguiente: así no se cuenta de menos.
+                let user = connection.peer().user_sid().to_owned();
+                enter(&load, &user);
                 serving.push(thread::spawn(move || {
-                    let user = connection.peer().user_sid().to_owned();
-                    enter(&load, &user);
                     let seen = serve(connection, installation.as_ref().as_ref(), || {
                         leave(&load, &user);
                     });
@@ -329,6 +337,11 @@ fn cliente_en_otro_proceso() {
     let endpoint = Endpoint::for_tests(name, server);
     match what {
         "consulta" => say(&query(&endpoint)),
+        "consulta-varias" => {
+            for _ in 0..QUERIES {
+                assert_eq!(query_within(&endpoint, PATIENCE), "Subscribed");
+            }
+        }
         "cambio" => say(&change(&endpoint, || ())),
         "cambio-espera" => say(&change(&endpoint, || {
             say("conectado");
@@ -363,14 +376,19 @@ fn cliente_en_otro_proceso() {
 
 /// Hace una consulta y dice qué ha contestado el servidor, o por qué no ha podido ser.
 fn query(endpoint: &Endpoint) -> String {
-    exchange(endpoint, |client| {
+    query_within(endpoint, PLENTY)
+}
+
+/// Igual, con `limit` para conectar.
+fn query_within(endpoint: &Endpoint, limit: Duration) -> String {
+    exchange(endpoint, limit, |client| {
         client::send_query(&mut client.within(PLENTY), &QueryRequest::Subscribe)
     })
 }
 
 /// Pide un cambio, igual. `before` se llama ya conectado.
 fn change(endpoint: &Endpoint, before: impl FnOnce()) -> String {
-    exchange(endpoint, |client| {
+    exchange(endpoint, PLENTY, |client| {
         before();
         client::send_change(&mut client.within(PLENTY), &mute())
     })
@@ -378,9 +396,10 @@ fn change(endpoint: &Endpoint, before: impl FnOnce()) -> String {
 
 fn exchange(
     endpoint: &Endpoint,
+    limit: Duration,
     send: impl FnOnce(&mut PipeClient) -> Result<(), IpcError>,
 ) -> String {
-    let mut client = match PipeClient::connect(endpoint, PLENTY) {
+    let mut client = match PipeClient::connect(endpoint, limit) {
         Ok(client) => client,
         Err(error) => return format!("{error:?}"),
     };
@@ -428,36 +447,40 @@ fn wait_for_file(path: &Path) {
     }
 }
 
-/// Conecta sin parar desde varios hilos, manda de todo menos mensajes que valgan y se queda con las
-/// conexiones que puede.
+/// Conecta sin parar desde varios hilos. Unos se quedan callados con todas las conexiones que les dan; los
+/// otros mandan de todo menos mensajes que valgan.
 fn flood(name: &str) -> ! {
     let path = format!(r"\\.\pipe\{name}");
     let junk: Vec<u8> = (0..=255).cycle().take(4096).collect();
-    let messages: [&[u8]; 6] = [
+    let messages: [&[u8]; 5] = [
         &u32::MAX.to_le_bytes(),
         &[0, 0, 0, 0],
         &[10, 0, 0, 0, b'{'],
         b"\x0a\x00\x00\x00no es JSON",
         &junk,
-        &[],
     ];
-    let connections = std::sync::atomic::AtomicUsize::new(0);
+    let connections = AtomicUsize::new(0);
     thread::scope(|scope| {
+        for _ in 0..MAX_CLIENTS_PER_USER {
+            scope.spawn(|| {
+                loop {
+                    match read_write(&path) {
+                        // Hasta que el servidor la corte.
+                        Ok(mut silent) => drop(silent.read(&mut [0])),
+                        Err(_) => thread::yield_now(),
+                    }
+                }
+            });
+        }
         for _ in 0..4 {
             scope.spawn(|| {
-                let mut held = std::collections::VecDeque::new();
                 for message in messages.iter().cycle() {
                     let Ok(mut pipe) = read_write(&path) else {
                         thread::yield_now();
                         continue;
                     };
                     let _ = pipe.write_all(message);
-                    held.push_back(pipe);
-                    if held.len() > MAX_CLIENTS_PER_USER {
-                        held.pop_front();
-                    }
-                    let before = connections.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if before == 500 {
+                    if connections.fetch_add(1, Ordering::Relaxed) == 500 {
                         say("inundado");
                     }
                 }
@@ -759,8 +782,8 @@ fn desde_la_sesion_de_los_servicios_no_se_consigue_un_cambio() {
 
 // --- Clientes que no se portan bien ---
 
-/// Mientras un usuario inunda el pipe, no pasa de sus conexiones y a otro se le atiende. Después, a él
-/// también.
+/// Mientras un usuario inunda el pipe, no pasa de sus conexiones y a otro se le atiende sin que espere más de
+/// [`PATIENCE`]. Después, a él también.
 #[test]
 fn quien_inunda_no_tumba_al_servidor_ni_deja_fuera_a_otro_usuario() {
     require_admin();
@@ -768,25 +791,33 @@ fn quien_inunda_no_tumba_al_servidor_ni_deja_fuera_a_otro_usuario() {
     let server = Server::start("inunda", None);
     let flooding = Client::launch(&own_exe(), "inunda", &server.name);
     assert_eq!(flooding.says(), "inundado");
-    let started = Instant::now();
-    let _other = AsSystem::launch(&install, "consulta", &server);
-    let served = server.seen("SYSTEM", |seen| seen.user == SYSTEM);
-    assert_eq!(
-        (served.queries, served.end.is_ok()),
-        (1, true),
-        "{:?}",
-        served.end
-    );
-    println!(
-        "con el pipe inundado, a otro usuario se le atiende en {:?}",
-        started.elapsed()
-    );
     let user = whoami();
+    let deadline = Instant::now() + PLENTY;
+    while server.peak(&user) < MAX_CLIENTS_PER_USER {
+        assert!(Instant::now() < deadline, "no llena sus conexiones");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let _other = AsSystem::launch(&install, "consulta-varias", &server);
+    let mut started = None;
+    for n in 1..=QUERIES {
+        let what = format!("SYSTEM en su consulta {n} de {QUERIES}");
+        let served = server.seen(&what, |seen| seen.user == SYSTEM);
+        started.get_or_insert_with(Instant::now);
+        assert_eq!(
+            (served.queries, served.end.is_ok()),
+            (1, true),
+            "{:?}",
+            served.end
+        );
+    }
+    println!(
+        "con el pipe inundado, las consultas 2 a {QUERIES} de otro usuario tardan {:?}",
+        started.map(|started| started.elapsed()).unwrap_or_default()
+    );
     assert!(
         flooding.process.wait(Duration::ZERO).is_none(),
         "sigue inundando"
     );
-    assert_eq!(server.peak(&user), MAX_CLIENTS_PER_USER);
 
     flooding.process.kill();
     served_again(&server);

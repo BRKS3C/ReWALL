@@ -76,7 +76,9 @@ impl Peer {
         &self.user_sid
     }
 
-    /// Es de un administrador con el UAC aceptado, o del sistema.
+    /// Su token está elevado: el de un administrador con el UAC aceptado o el del sistema, pero también el de
+    /// quien está en otros grupos con privilegios, como Operadores de copia. No basta para enseñarle lo de
+    /// todos los usuarios (D19).
     pub fn is_elevated(&self) -> bool {
         self.elevated
     }
