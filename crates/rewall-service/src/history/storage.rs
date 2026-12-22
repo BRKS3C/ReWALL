@@ -2,11 +2,13 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rewall_model::{FolderProblem, ProbeReason, WindowsCode, WindowsError};
-use rewall_sys::{PrivateFolder, program_data};
+use rewall_sys::{FolderOwner, PrivateFolder, folder_owner, program_data};
+
+use super::file_number;
 
 /// Lo más que se lee de un archivo. Los que escribe ReWALL no llegan.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
@@ -36,6 +38,51 @@ pub(crate) fn of_service(service: &str) -> Result<Arc<dyn Storage>, FolderProble
     // El que hubiera, si el servicio se cortó mientras lo escribía.
     let _ = folder.remove(NEW);
     Ok(Arc::new(folder))
+}
+
+/// Borra el historial de un servicio que ya no está en marcha, con su carpeta. `false` si no había. `insist`
+/// repite lo que falle, si quiere.
+///
+/// En `%ProgramData%` cualquiera puede crear algo con ese nombre, o dárselo a la carpeta de otro programa: entera
+/// solo se borra la que es de ReWALL sin duda. De una que podría serlo, solo los archivos del historial, y ella si
+/// se queda vacía. Lo demás no se toca, y no impide desinstalar.
+pub(crate) fn remove(
+    folder: &Path,
+    insist: impl FnOnce(&mut dyn FnMut() -> io::Result<bool>) -> io::Result<bool>,
+) -> Result<bool, ProbeReason> {
+    let removed = match folder_owner(folder)? {
+        FolderOwner::Missing | FolderOwner::Other => return Ok(false),
+        // La abre una vez y no sigue enlaces.
+        FolderOwner::Rewall => insist(&mut || match fs::remove_dir_all(folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(true),
+        }),
+        FolderOwner::System => insist(&mut || remove_files(folder)),
+    };
+    removed.map_err(|error| disk_reason(&error))
+}
+
+/// Borra los archivos del historial que haya en `folder`, y la carpeta si se queda vacía. `false` si no era suya:
+/// no había ninguno y tiene otras cosas.
+fn remove_files(folder: &Path) -> io::Result<bool> {
+    let (mut ours, mut others) = (false, false);
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let is_ours = name
+            .to_str()
+            .is_some_and(|name| name == NEW || file_number(name).is_some());
+        if is_ours && entry.file_type()?.is_file() {
+            fs::remove_file(entry.path())?;
+            ours = true;
+        } else {
+            others = true;
+        }
+    }
+    if !others {
+        fs::remove_dir(folder)?;
+    }
+    Ok(ours || !others)
 }
 
 /// Un archivo a medio escribir de [`Storage::replace`].
@@ -109,7 +156,7 @@ impl Storage for DiskFolder {
 }
 
 /// Lo que dice Windows de un error del disco.
-pub(crate) fn disk_reason(error: &io::Error) -> ProbeReason {
+pub(super) fn disk_reason(error: &io::Error) -> ProbeReason {
     let code = error
         .raw_os_error()
         .and_then(|code| u32::try_from(code).ok());
@@ -125,4 +172,43 @@ pub(crate) fn disk_reason(error: &io::Error) -> ProbeReason {
         code: WindowsCode::Win32(code),
         message: message.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// En una carpeta que podría ser de otro programa.
+    #[test]
+    fn de_una_carpeta_dudosa_solo_se_borra_lo_del_historial() {
+        let folder = std::env::temp_dir().join(format!("ReWALL-dudosa-{}", std::process::id()));
+        let file = |name: &str| fs::write(folder.join(name), b"x").expect("se escribe");
+        let left = || {
+            let entries = fs::read_dir(&folder).expect("sigue ahí");
+            let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+        fs::create_dir(&folder).expect("se crea");
+        let others = ["history-01.jsonl", "history-x.jsonl", "licencia.txt"];
+        for name in ["history-1.jsonl", "history-20.jsonl", NEW]
+            .iter()
+            .chain(&others)
+        {
+            file(name);
+        }
+        fs::create_dir(folder.join("history-3.jsonl")).expect("se crea");
+        assert!(remove_files(&folder).expect("se borra"), "había historial");
+        assert_eq!(left(), [others[0], "history-3.jsonl", others[1], others[2]]);
+        assert!(!remove_files(&folder).expect("no falla"), "ya no");
+        assert_eq!(left().len(), 4);
+
+        for name in others {
+            fs::remove_file(folder.join(name)).expect("se quita");
+        }
+        fs::remove_dir(folder.join("history-3.jsonl")).expect("se quita");
+        file("history-1.jsonl");
+        assert!(remove_files(&folder).expect("se borra"));
+        assert!(!folder.exists(), "vacía, también ella");
+    }
 }

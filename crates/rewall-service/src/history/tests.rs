@@ -41,6 +41,8 @@ struct Files {
     room: Option<usize>,
     /// Lo que se está usando y no se deja leer.
     locked: bool,
+    /// No se puede saber qué hay en la carpeta.
+    unlisted: bool,
     /// Lo más que ha llegado a ocupar.
     most: usize,
     writes: usize,
@@ -99,6 +101,9 @@ impl Disk {
 
 impl Storage for Disk {
     fn names(&self) -> io::Result<Vec<String>> {
+        if self.lock().unlisted {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         Ok(Disk::names(self))
     }
 
@@ -514,6 +519,29 @@ fn lo_que_no_se_puede_leer_no_se_borra() {
     history.close();
     assert!(pc.disk.names().contains(&before[0]));
     assert_eq!(apps(&all(&pc.start())), [CURL, JAVA]);
+}
+
+/// Sin saber qué archivos hay, no se escribe: podría ser encima de uno de ellos.
+#[test]
+fn si_no_se_sabe_que_hay_en_la_carpeta_no_se_escribe_en_ella() {
+    let pc = Pc::new();
+    let mut history = pc.start();
+    pc.block(&mut history, Some(ME), JAVA, "uno");
+    history.close();
+    let before = pc.disk.only_file();
+    pc.disk.lock().unlisted = true;
+    let mut history = pc.start();
+    pc.block(&mut history, Some(ME), CURL, "uno");
+    pc.wait(2 * MINUTE);
+    history.tick();
+    assert_eq!(apps(&all(&history)), [CURL], "sigue en memoria");
+    let problem = history.status().problem;
+    assert!(matches!(problem, Some(HistoryProblem::Disk { .. })));
+    history.close();
+    assert!(history.status().problem.is_some());
+    pc.disk.lock().unlisted = false;
+    assert_eq!(pc.disk.only_file(), before);
+    assert_eq!(apps(&all(&pc.start())), [JAVA]);
 }
 
 // --- Disco lleno, o sin disco ---

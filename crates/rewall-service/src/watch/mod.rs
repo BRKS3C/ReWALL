@@ -130,7 +130,7 @@ pub fn watch(system: &dyn System, listener: &mut dyn Listener) {
         let end = watcher.session();
         watcher.health.problem = end.err();
         watcher.tell();
-        watcher.listener.tick();
+        watcher.tick();
         if watcher.health.problem.is_none() {
             return;
         }
@@ -234,7 +234,7 @@ impl Watcher<'_> {
             self.explain_next(session)?;
             self.health.lost = lost_before.saturating_add(session.events.lost());
             self.tell();
-            self.listener.tick();
+            self.tick();
         }
         Ok(())
     }
@@ -339,6 +339,13 @@ impl Watcher<'_> {
     fn unexplained(&mut self, blocks: usize) {
         let blocks = u64::try_from(blocks).unwrap_or(u64::MAX);
         self.health.unexplained = self.health.unexplained.saturating_add(blocks);
+    }
+
+    /// Lo que tarde también es trabajo: escribir muchos bloqueos lo puede provocar cualquiera.
+    fn tick(&mut self) {
+        let start = self.system.now();
+        self.listener.tick();
+        self.effort.worked(start, self.system.now());
     }
 
     fn tell(&mut self) {

@@ -33,7 +33,8 @@ use rewall_model::{FolderProblem, UtcTime};
 use crate::watch::{Health, Listener};
 use record::{BlockLine, Cause, Line, MAX_LINE, Owner, Times};
 pub use storage::Storage;
-pub(crate) use storage::{disk_reason, folder_of, of_service};
+use storage::disk_reason;
+pub(crate) use storage::{folder_of, of_service, remove};
 
 /// Lo que ocupan todos los archivos juntos, como mucho (D21).
 const MAX_BYTES: usize = 10_000_000;
@@ -174,6 +175,7 @@ fn file_name(number: u64) -> String {
     format!("history-{number}.jsonl")
 }
 
+/// El número de un archivo del historial, o `None` si ese no es su nombre.
 fn file_number(name: &str) -> Option<u64> {
     let digits = name.strip_prefix("history-")?.strip_suffix(".jsonl")?;
     let number = digits.parse().ok()?;
@@ -223,12 +225,18 @@ impl History {
             hasher: RandomState::new(),
         };
         if let Some(disk) = history.disk.clone() {
-            if let Err(error) = history.load(&*disk) {
-                history.problem = Some(problem_of(&error));
+            match history.load(&*disk) {
+                Ok(()) => {
+                    history.forget_old(now);
+                    history.make_room(&*disk);
+                    history.tidy(&*disk, now);
+                }
+                // Sin saber qué archivos hay, se podría escribir encima de uno: solo en memoria.
+                Err(error) => {
+                    history.disk = None;
+                    history.problem = Some(problem_of(&error));
+                }
             }
-            history.forget_old(now);
-            history.make_room(&*disk);
-            history.tidy(&*disk, now);
         }
         // Un número no se reutiliza aunque se haya borrado todo: un aviso de antes llevaría a otro bloqueo. Desde
         // la hora, crece más deprisa que los bloqueos.

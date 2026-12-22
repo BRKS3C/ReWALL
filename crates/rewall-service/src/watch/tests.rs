@@ -63,6 +63,8 @@ struct Pc {
     lost: u64,
     read_takes: Duration,
     explain_takes: Duration,
+    /// Lo que se tarda en escribir los bloqueos, cada cinco.
+    save_takes: Duration,
     calls: Rc<RefCell<Vec<(Duration, &'static str)>>>,
     subscriptions: Rc<Cell<usize>>,
 }
@@ -87,6 +89,7 @@ impl Pc {
             lost: 0,
             read_takes: millis(20),
             explain_takes: millis(1),
+            save_takes: Duration::ZERO,
             calls: Rc::default(),
             subscriptions: Rc::default(),
         }
@@ -136,6 +139,7 @@ impl Pc {
             forgotten: forgotten.into_iter().collect(),
             repeats: Vec::new(),
             ticks: Vec::new(),
+            written: 0,
         };
         self.listen(&mut seen);
         seen
@@ -347,6 +351,8 @@ struct Seen<'a> {
     forgotten: HashSet<u64>,
     repeats: Vec<(u64, UtcTime)>,
     ticks: Vec<Duration>,
+    /// Los que ya se han escrito.
+    written: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -382,6 +388,10 @@ impl Listener for Seen<'_> {
 
     fn tick(&mut self) {
         self.ticks.push(self.pc.clock.get());
+        if self.blocks.len() >= self.written + 5 {
+            self.written = self.blocks.len();
+            self.pc.advance(self.pc.save_takes);
+        }
     }
 
     fn health(&mut self, health: &Health) {
@@ -956,6 +966,23 @@ fn despues_de_un_corte_las_repeticiones_son_de_su_bloqueo() {
     assert_eq!(apps, [JAVA, FLOOD, JAVA]);
     let ids: Vec<_> = seen.repeats.iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, [1, 2]);
+}
+
+/// Revisión de seguridad del prompt 26: escribir el historial también es trabajo, y lo provoca cualquiera con
+/// programas distintos. Como mucho, un 10 % de un núcleo y los 2 s ahorrados (R35).
+#[test]
+fn regresion_escribir_el_historial_cuenta_en_el_tope_de_trabajo() {
+    let mut pc = Pc::new(secs(105)).with_drops((0..20_000u32).map(|i| {
+        let app = format!(r"\device\harddiskvolume2\{i}.exe");
+        (secs(5) + millis(5) * i, event(OLD_FILTER, &app, 443))
+    }));
+    pc.explain_takes = millis(10);
+    pc.save_takes = millis(100);
+    let seen = pc.run();
+    let blocks = u32::try_from(seen.blocks.len()).expect("cabe");
+    let worked = pc.explain_takes * blocks + pc.save_takes * (blocks / 5);
+    assert!(blocks > 100, "{blocks}");
+    assert!(worked <= secs(13), "{worked:?} de trabajo en 100 s");
 }
 
 /// Lo que se escribe por tandas no espera a que haya otro bloqueo, tampoco sin WFP.

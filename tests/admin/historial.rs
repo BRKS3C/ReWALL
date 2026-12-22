@@ -327,6 +327,57 @@ fn con_otros_permisos_no_se_usa_pero_al_quitarlo_se_borra() {
     trial.assert_nothing_left();
 }
 
+/// Revisión de seguridad del prompt 26: muchos programas dejan que cualquiera modifique su carpeta de
+/// `%ProgramData%`, aunque protejan algo de dentro. Un usuario le ponía el nombre de la de ReWALL, y al
+/// desinstalar se borraba entera, con lo que él no podía borrar.
+#[test]
+fn regresion_la_carpeta_de_otro_programa_no_se_borra_al_desinstalar() {
+    require_admin();
+    let trial = Trial::new();
+    let vendor = PathBuf::from(format!("{}-de-otro", trial.data.display()));
+    let protected = vendor.join("protegida");
+    fs::create_dir_all(&protected).expect("se crea");
+    fs::write(protected.join("licencia"), b"x").expect("se escribe");
+    for args in [
+        vec![
+            vendor.as_os_str(),
+            "/grant".as_ref(),
+            "*S-1-5-32-545:(OI)(CI)M".as_ref(),
+        ],
+        vec![
+            protected.as_os_str(),
+            "/inheritance:r".as_ref(),
+            "/grant".as_ref(),
+            "*S-1-5-32-544:(OI)(CI)F".as_ref(),
+        ],
+    ] {
+        let done = Command::new("icacls")
+            .args(args)
+            .output()
+            .expect("se ejecuta icacls");
+        assert!(done.status.success());
+    }
+    let (from, to) = (vendor.display(), trial.data.display());
+    let did = as_user(&[
+        format!("Remove-Item -LiteralPath '{from}\\protegida' -Recurse -Force"),
+        format!("Move-Item -LiteralPath '{from}' -Destination '{to}'"),
+        format!("Set-Content -LiteralPath '{to}\\otro.txt' -Value 'x'"),
+    ]);
+    assert_eq!(
+        did,
+        [false, true, true],
+        "no la borra, pero le cambia el nombre"
+    );
+    is_not_used(&trial, &trial.data, &FolderProblem::OtherPermissions);
+    assert!(trial.data.join(r"protegida\licencia").is_file());
+    assert!(
+        !trial.uninstall().expect("no falla"),
+        "no hay nada de ReWALL"
+    );
+    fs::remove_dir_all(&trial.data).expect("se quita");
+    trial.assert_nothing_left();
+}
+
 /// Si se cortó después de quitar el servicio y sus programas, solo queda el historial.
 #[test]
 fn una_desinstalacion_cortada_se_termina_repitiendo_la_orden() {

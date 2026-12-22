@@ -45,7 +45,7 @@ pub mod wfp;
 pub use files::read_local_file;
 pub use lang::ui_lang;
 pub use live::LiveProbe;
-pub use private_folder::{PrivateFolder, SystemOwned, program_data, system_owned};
+pub use private_folder::{FolderOwner, PrivateFolder, folder_owner, program_data};
 
 use rewall_model::{WindowsCode, WindowsError};
 use windows::Win32::Foundation::WIN32_ERROR;

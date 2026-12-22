@@ -150,39 +150,53 @@ impl From<OpenError> for FolderProblem {
 
 /// De quién es lo que hay en una ruta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SystemOwned {
+pub enum FolderOwner {
     /// No hay nada.
     Missing,
-    /// Es una carpeta de verdad y de SYSTEM o de Administradores: no la ha podido crear un usuario.
-    Yes,
+    /// Es una carpeta de verdad, de SYSTEM o de Administradores y con la ACL que pone ReWALL: lo que tiene solo lo
+    /// han podido poner ellos, y nadie más le ha podido dar ese nombre.
+    Rewall,
+    /// Es de SYSTEM o de Administradores, con otra ACL. Puede ser la de ReWALL, si un administrador ha entrado en
+    /// ella con el Explorador, que le añade permisos. O la de otro programa: si deja que los usuarios la modifiquen,
+    /// cualquiera le ha podido dar ese nombre.
+    System,
     /// Es de otro, o es un enlace o un archivo.
-    No,
+    Other,
 }
 
-/// Si la carpeta `path` es del sistema, sin mirar su ACL: un administrador que la abre con el Explorador le
-/// añade permisos, y no por eso deja de ser la de ReWALL.
-pub fn system_owned(path: &Path) -> Result<SystemOwned, ProbeReason> {
+/// De quién es la carpeta `path`, sin seguir enlaces.
+pub fn folder_owner(path: &Path) -> Result<FolderOwner, ProbeReason> {
     let result = split(path).and_then(|(parent, name)| {
         let parent = parent.open_no_follow(FILE_READ_ATTRIBUTES, Want::Any)?;
         check_case_insensitive(parent.file())?;
         let access = FILE_ACCESS_RIGHTS(FILE_READ_ATTRIBUTES.0 | READ_CONTROL.0);
         let folder = OwnedHandle::from(existing(parent.file(), &name, access, SHARE)?);
-        owner(&folder).map_err(|error| windows_reason(&error).into())
+        let owner = owner(&folder).map_err(|error| windows_reason(&error))?;
+        let dacl = dacl(&folder).map_err(|error| windows_reason(&error))?;
+        Ok(
+            match (is_trusted_owner(&owner), is_expected(&dacl, ENTRIES)) {
+                (true, true) => FolderOwner::Rewall,
+                (true, false) => FolderOwner::System,
+                (false, _) => FolderOwner::Other,
+            },
+        )
     });
     match result {
-        Ok(owner) if is_trusted_owner(&owner) => Ok(SystemOwned::Yes),
-        Ok(_) | Err(FolderProblem::NotAFolder) => Ok(SystemOwned::No),
-        Err(FolderProblem::Unavailable {
-            reason: ProbeReason::NotFound,
-        }) => Ok(SystemOwned::Missing),
-        // La de ReWALL siempre deja entrar a los administradores.
-        Err(FolderProblem::Unavailable { reason })
-            if reason == ProbeReason::Windows(win32_error(ERROR_ACCESS_DENIED)) =>
-        {
-            Ok(SystemOwned::No)
-        }
-        Err(FolderProblem::Unavailable { reason }) => Err(reason),
-        Err(FolderProblem::ForeignOwner | FolderProblem::OtherPermissions) => Ok(SystemOwned::No),
+        Ok(owner) => Ok(owner),
+        Err(FolderProblem::Unavailable { reason }) => match reason {
+            ProbeReason::NotFound => Ok(FolderOwner::Missing),
+            // En la de ReWALL siempre entran los administradores, y ningún usuario puede tener un oplock.
+            ProbeReason::Oplock => Ok(FolderOwner::Other),
+            denied if denied == ProbeReason::Windows(win32_error(ERROR_ACCESS_DENIED)) => {
+                Ok(FolderOwner::Other)
+            }
+            reason => Err(reason),
+        },
+        Err(
+            FolderProblem::NotAFolder
+            | FolderProblem::ForeignOwner
+            | FolderProblem::OtherPermissions,
+        ) => Ok(FolderOwner::Other),
     }
 }
 
@@ -275,7 +289,7 @@ mod tests {
             PrivateFolder::open_or_create(&path).unwrap_err(),
             FolderProblem::ForeignOwner
         );
-        assert_eq!(system_owned(&path), Ok(SystemOwned::No));
+        assert_eq!(folder_owner(&path), Ok(FolderOwner::Other));
         assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
     }
 
@@ -287,7 +301,7 @@ mod tests {
         let link = tree.root.join("enlace");
         junction(&link, &target);
         assert_eq!(open(&link).unwrap_err(), FolderProblem::NotAFolder);
-        assert_eq!(system_owned(&link), Ok(SystemOwned::No));
+        assert_eq!(folder_owner(&link), Ok(FolderOwner::Other));
         // Tampoco si el enlace está en medio.
         let inside = link.join("ReWALL");
         assert_eq!(open(&inside).unwrap_err(), FolderProblem::NotAFolder);
@@ -305,7 +319,7 @@ mod tests {
         let file = tree.root.join("archivo");
         fs::write(&file, b"x").unwrap();
         assert_eq!(open(&file).unwrap_err(), FolderProblem::NotAFolder);
-        assert_eq!(system_owned(&file), Ok(SystemOwned::No));
+        assert_eq!(folder_owner(&file), Ok(FolderOwner::Other));
     }
 
     #[test]
@@ -324,10 +338,10 @@ mod tests {
             unavailable(&tree.root.join("ReWALL:flujo")),
             ProbeReason::BadPathElement
         );
-        assert_eq!(system_owned(&missing), Ok(SystemOwned::Missing));
+        assert_eq!(folder_owner(&missing), Ok(FolderOwner::Missing));
         assert_eq!(
-            system_owned(&tree.root.join("nada")),
-            Ok(SystemOwned::Missing)
+            folder_owner(&tree.root.join("nada")),
+            Ok(FolderOwner::Missing)
         );
     }
 
