@@ -48,9 +48,25 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Peticiones nuevas del usuario** (2026-12-22): logo de estilo hacker (R43), fondos para elegir
   (R44) y botón de actualizar (R45, D22). Tienen sus prompts: 17b, 17c, 32b y, para la fase 5, 90 a
   92.
-- **Siguiente paso**: `prompts/17b-logo.md`.
+- **Logo** (D24): elegido por Claude por encargo del usuario, en `assets/logo/`. Las otras propuestas
+  siguen en `assets/logo/propuestas/` hasta que el usuario dé el visto bueno.
+- **Siguiente paso**: `prompts/17c-estilo-y-fondos.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 17b: logo de ReWALL
+
+- **El usuario delegó la elección** ("sin preguntarme, sorpréndeme") y verá el resultado después.
+- **Hecho**, fusionado en `main`: cuatro propuestas en SVG con su lámina (sirena, pulso, alerta e
+  interferencia), a seis tamaños y en claro y oscuro. **Elegida la sirena** (D24): `>_` en la cúpula,
+  dentro de un hexágono. Verde de marca: `#1EDC7E` en oscuro y `#007A41` en claro.
+- `assets/logo/`: SVG grande y pequeño, `rewall.ico` y los tres estados de la bandeja, con siluetas
+  distintas. Los genera `scripts/logo` (workspace aparte: `resvg` no entra en el `Cargo.lock` de
+  ReWALL), y `scripts/check.ps1` comprueba que están al día.
+- **Tests**: 439 en verde (2 nuevos, `tests/integration/logo.rs`). 67 crates y 0 avisos. Informe:
+  `tests/reports/2026-12-22-feat-logo.md`.
+- Prompt 17b borrado (también del historial).
+- **Siguiente**: `prompts/17c-estilo-y-fondos.md`.
 
 ### 2026-12-22 — Prompt 17: prototipo Win32, medidas y elección de Slint (D1)
 
