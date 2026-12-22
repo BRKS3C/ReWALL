@@ -91,7 +91,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Tests**: no hay (código de usar y tirar). Los dos compilan en `release` y pasan clippy. El
   código de ReWALL no cambia.
 - Prompt 16 borrado (también del historial).
-- **Siguiente**: `prompts/17-prototipo-ui-win32-eleccion.md`.
+- **Siguiente**: prompt 17.
 
 ### 2026-12-22 — Prompt 15: plan de la fase 2
 
