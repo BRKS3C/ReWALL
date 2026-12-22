@@ -395,3 +395,44 @@ fn status_dice_las_respuestas_que_no_cupieron_en_la_cache() {
     let json = render_status_json(&report).unwrap();
     assert!(json.contains("\"uncached_answers\": 3"), "{json}");
 }
+
+/// Revisión de la rama (prompt 14d, W5): en una copia manipulada, miles de proveedores pueden
+/// llevar la misma clave (WFP no lo permite), y cada uno volvía a recorrer todos los filtros de
+/// esa clave. Se queda el primero, como en los índices de la foto.
+#[test]
+fn regresion_los_proveedores_repetidos_no_disparan_el_trabajo_de_status() {
+    const MANY: u64 = 2000;
+    let key = Guid::from_u128(0x0e20_0000_0000_4000_8000_0000_0000_0000);
+    let mut parts = orphan_snapshot().into_parts();
+    let base = parts.providers.len();
+    for i in 0..MANY {
+        parts
+            .providers
+            .push(provider(key, &format!("Repetido{i}"), None));
+        let mut f = filter(
+            10_000 + i,
+            "Repetido",
+            ActionType::Block,
+            Guid::from_u128(0x0e30_0000_0000_4000_8000_0000_0000_0000),
+            None,
+        );
+        f.provider_key = Some(Key::Guid(key));
+        f.conditions = vec![app_id(r"\device\harddiskvolume2\otro\otro.exe")];
+        parts.filters.push(f);
+    }
+    let snap = WfpSnapshot::new(parts);
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let items = snap.providers().len() + snap.sublayers().len() + snap.filters().len();
+    let budget = 20 * items as u64;
+    let (report, used) =
+        rewall_model::work::with_budget(budget, || status_report(&snap, &probe, StateSource::Live));
+    assert!(used <= budget, "{used} pasos");
+    assert_eq!(report.providers.len(), base + 1);
+    let repeated = report
+        .providers
+        .iter()
+        .find(|p| p.key == Key::Guid(key))
+        .unwrap();
+    assert_eq!(repeated.name, "Repetido0");
+    assert_eq!(repeated.filters, 2000);
+}

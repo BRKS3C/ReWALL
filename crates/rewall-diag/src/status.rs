@@ -176,7 +176,16 @@ pub fn status_report(
     // sin proveedor que tengan filtros.
     let cached = CachedProbe::new(probe);
     let unchecked = Unchecked(UNCHECKED_REASON);
-    let mut by_filters: Vec<&rewall_model::Provider> = snapshot.providers().iter().collect();
+    // WFP no repite la clave de un proveedor, pero una copia manipulada puede traer miles con la
+    // misma, y cada uno recorrería todos los filtros de esa clave: se queda el primero, como en
+    // los índices de la foto (revisión de la rama, prompt 14d).
+    let mut keys: HashSet<&Key> = HashSet::new();
+    let unique: Vec<&rewall_model::Provider> = snapshot
+        .providers()
+        .iter()
+        .filter(|p| keys.insert(&p.key))
+        .collect();
+    let mut by_filters = unique.clone();
     by_filters
         .sort_by_key(|p| std::cmp::Reverse(filters_by_provider.get(&p.key).map_or(0, |c| c.0)));
     let checked: HashSet<&Key> = by_filters
@@ -186,9 +195,8 @@ pub fn status_report(
         .collect();
     let mut budget = MAX_CHECKED_OWNERS.saturating_sub(checked.len());
     let mut unchecked_owners = 0usize;
-    let mut providers: Vec<ProviderStatus> = snapshot
-        .providers()
-        .iter()
+    let mut providers: Vec<ProviderStatus> = unique
+        .into_iter()
         .map(|p| {
             let own: Vec<&SubLayer> = snapshot.sublayers_of_provider(&p.key).collect();
             let (filters, persistent_filters) =
