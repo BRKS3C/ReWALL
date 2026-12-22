@@ -23,8 +23,8 @@ LocalSystem (fase 2), que leerá y escribirá WFP y se suscribirá a los descart
 bandeja y la ventana por usuario; las reglas propias (fase 3), y borrar o desactivar filtros
 ajenos con confirmación y copia previa (fase 4, D11).
 
-No se publica: `tests/` (crate `rewall-tests`, fixtures y golden), `scripts/`, `prompts/`,
-`crates/*/examples/` y la rama `proto/wfp-read`. `scripts/claude-admin/` no es parte de ReWALL:
+No se publica: `tests/` (crate `rewall-tests`, fixtures y golden), `scripts/`, `prompts/` y
+`crates/*/examples/`. `scripts/claude-admin/` no es parte de ReWALL:
 es la copia del ejecutor de trabajos de administrador del PC de desarrollo (tarea programada
 `\Claude\AdminRunner`, elevada y sin UAC). Por diseño, cualquier programa del usuario puede
 dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-admin/README.md`,
