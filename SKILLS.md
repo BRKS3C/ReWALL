@@ -1359,6 +1359,21 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   aperturas (30 seguidas en el primero). CPU 0 en 60 s.
 - **Comprobado**: 2026-12-22 (prompt 17), Windows 11 y escala del 100 %.
 
+### Iconos: del SVG al `.ico`, y que se lean a 16 px
+- **Cuándo**: cambiar el logo o añadir un estado a la bandeja (R43).
+- **Cómo**: retocar el SVG de `assets/logo/` y
+  `cargo run --release --manifest-path scripts/logo/Cargo.toml` (`-- --check` solo comprueba; lo pasa
+  `scripts/check.ps1`). Para mirar uno: `... -- <svg> <lado> <png>`. `scripts/logo` es un workspace
+  aparte: `resvg` no entra en el `Cargo.lock` de ReWALL.
+- **Ojo**:
+  - El SVG pequeño va en una rejilla de 16 x 16, con los bordes en coordenadas enteras: 16, 32, 48 y
+    64 px salen nítidos. Sin eso, a 16 px los trazos finos son una mancha.
+  - Mirarlo ampliado sin suavizar y a su tamaño real, sobre claro y oscuro. Lo macizo se lee mejor a
+    16 px que un contorno.
+  - En el `.ico`, mapa de bits de 32 bits hasta 64 px y PNG para 256, que es lo que entienden todas
+    las API de Windows.
+- **Comprobado**: 2026-12-22 (prompt 17b), cargando los `.ico` con `System.Drawing.Icon`.
+
 ### Medir el arranque, la RAM y la CPU de una ventana
 - **Cuándo**: comprobar R35 o comparar interfaces.
 - **Cómo**: `prototypes/ui/medir.ps1`. El arranque, de uno en uno y con una vuelta previa que calienta

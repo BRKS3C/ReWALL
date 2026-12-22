@@ -1,0 +1,16 @@
+# Genera assets/logo/ a partir de sus SVG (ver src/main.rs). Workspace propio, con su Cargo.lock:
+# así `resvg` no entra en el de ReWALL ni puede llegar a sus binarios.
+[workspace]
+
+[package]
+name = "rewall-logo"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Sin fuentes ni imágenes: los SVG del logo solo llevan trazados.
+resvg = { version = "0.51", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

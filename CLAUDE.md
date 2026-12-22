@@ -324,7 +324,8 @@ ReWALL/
 │   ├── rewall-diag/       Motor de diagnóstico y simulador de arbitraje
 │   ├── rewall-sys/        El único crate con unsafe: API de Windows
 │   └── rewall-cli/        Binario rewall
-├── scripts/               check.ps1 (comprobaciones de la regla de oro), generadores y
+├── assets/logo/           Logo e iconos (SVG y .ico); los .ico los genera scripts/logo
+├── scripts/               check.ps1 (comprobaciones de la regla de oro), generadores (logo/) y
 │                          claude-admin/ (copia del ejecutor de administrador)
 ├── prompts/               Especificación y prompts por partes (ver prompts/README.md)
 └── tests/                 Crate rewall-tests y material de pruebas (ver tests/README.md)
