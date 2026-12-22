@@ -196,4 +196,47 @@ mod tests {
             Some(OWN)
         );
     }
+
+    // --- Archivos que otro está escribiendo (hallazgos F-a3836e2f6b y F-c99d4aa839) ---------
+    //
+    // La firma y la versión se leen una detrás de otra del mismo handle. Si otro pudiera
+    // escribir el archivo entre medias, saldría la firma de un contenido junto a los textos de
+    // otro: una identidad que no existe en ningún archivo.
+
+    /// Un handle de escritura sobre el archivo, como el de quien lo está cambiando. La biblioteca
+    /// estándar lo abre compartido del todo.
+    fn writer(path: &Path) -> std::fs::File {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("se abre para escribir")
+    }
+
+    #[test]
+    fn un_programa_que_otro_esta_escribiendo_no_tiene_identidad() {
+        let tree = MuiTree::new("escritor", None);
+        let _writer = writer(&tree.program);
+        let error = program_identity(&tree.program)
+            .expect_err("puede cambiar entre la firma y la versión: no se sabe");
+        assert!(error.reason.contains("escribir"), "{error}");
+    }
+
+    #[test]
+    fn un_mui_que_otro_esta_escribiendo_no_se_usa() {
+        let tree = MuiTree::new("escritor-mui", Some(windows_mui("cmd.exe")));
+        let local = LocalPath::new(&tree.program, "test").expect("ruta local");
+        let opened = local
+            .open_no_follow(FILE_GENERIC_READ, Want::File)
+            .expect("se abre el programa");
+        let name = local.file_name().expect("tiene nombre");
+        assert!(
+            version::open_translation(&opened, &name).is_some(),
+            "sin nadie que lo escriba, el .mui se abre"
+        );
+        let _writer = writer(&tree.root.join(language()).join("Programa.EXE.mui"));
+        assert!(
+            version::open_translation(&opened, &name).is_none(),
+            "con alguien que lo escribe, el .mui no se abre"
+        );
+    }
 }

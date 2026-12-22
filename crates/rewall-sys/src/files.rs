@@ -24,7 +24,11 @@
 //!    abriría otra vez por su nombre.
 //! 4. Con `FILE_OPEN_NO_RECALL`: abrir un archivo de la nube o de un almacenamiento jerárquico no
 //!    trae sus datos antes de que se compruebe que no está entero en el disco.
-//! 5. Con `FILE_COMPLETE_IF_OPLOCKED`: si otro programa tiene un *oplock* sobre el elemento y
+//! 5. Si se va a leer el contenido del último elemento, se abre sin `FILE_SHARE_WRITE`: nadie
+//!    puede cambiarlo mientras ReWALL lo lee (la firma y la versión salen del mismo contenido),
+//!    y si alguien ya lo tiene abierto para escribir, la respuesta es "no se sabe"
+//!    ([`OpenError::InUse`]).
+//! 6. Con `FILE_COMPLETE_IF_OPLOCKED`: si otro programa tiene un *oplock* sobre el elemento y
 //!    abrirlo lo rompe, Windows no espera a que su dueño confirme la ruptura (podría no hacerlo
 //!    nunca y colgar a ReWALL); se cierra y la respuesta es "no se sabe" ([`OpenError::Oplock`]).
 //!
@@ -43,14 +47,15 @@ use windows::Wdk::Storage::FileSystem::{
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
     STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND,
-    STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OPLOCK_BREAK_IN_PROGRESS, UNICODE_STRING, WIN32_ERROR,
+    STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_SHARING_VIOLATION,
+    UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE,
     FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, GETFINALPATHNAMEBYHANDLE_FLAGS,
     GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
     SYNCHRONIZE, VOLUME_NAME_DOS,
@@ -112,6 +117,9 @@ pub(crate) enum OpenError {
     /// Otro programa tiene un *oplock* sobre el elemento y abrirlo lo rompe: no se espera a que
     /// su dueño lo suelte.
     Oplock,
+    /// Se iba a leer el contenido, pero otro programa tiene el archivo abierto para escribirlo
+    /// (o sin dejar leerlo): podría cambiar mientras se lee.
+    InUse,
     /// El último elemento es una carpeta y se pedía un archivo.
     IsDirectory,
     /// Un elemento no es un nombre que se pueda abrir tal cual: `.`, `..` o con `:`.
@@ -137,6 +145,10 @@ impl OpenError {
             Self::Oplock => "otro programa tiene reservado el archivo (oplock) y ReWALL no espera \
                              a que lo suelte"
                 .into(),
+            Self::InUse => "otro programa tiene el archivo abierto para escribir en él (o sin \
+                            dejar leerlo), y ReWALL no lee un archivo que puede cambiar mientras lo \
+                            lee"
+                .into(),
             Self::IsDirectory => "es una carpeta, no un programa".into(),
             Self::BadName => {
                 "la ruta lleva un elemento que no es un nombre de archivo (., .. o :)".into()
@@ -155,11 +167,28 @@ pub(crate) enum Want {
     File,
 }
 
-/// Los elementos se abren compartidos del todo: otros programas pueden leerlos, escribirlos,
-/// renombrarlos y borrarlos mientras ReWALL los mira. No hace falta impedirlo, porque nada vuelve a
-/// abrir la ruta por su nombre: lo que se lee, se lee del handle.
+/// Los elementos de los que solo se miran los atributos se abren compartidos del todo: otros
+/// programas pueden leerlos, escribirlos, renombrarlos y borrarlos mientras ReWALL los mira. No
+/// hace falta impedirlo, porque nada vuelve a abrir la ruta por su nombre: lo que se lee, se lee
+/// del handle.
 const SHARE_ALL: FILE_SHARE_MODE =
     FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
+
+/// Un elemento cuyo contenido se va a leer se abre sin `FILE_SHARE_WRITE`: mientras ReWALL lo
+/// tiene abierto nadie puede escribirlo, y si alguien ya lo tenía abierto para escribir (o con
+/// una sección con escritura), Windows no lo abre (`STATUS_SHARING_VIOLATION`). Así la firma y
+/// la versión, que se leen una detrás de otra, salen del mismo contenido. Renombrarlo o borrarlo
+/// no cambia lo que se lee del handle, así que eso sí se deja.
+const SHARE_NO_WRITE: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
+
+/// Cómo se comparte un elemento abierto con `access`: sin escritura si se lee su contenido.
+fn share_for(access: FILE_ACCESS_RIGHTS) -> FILE_SHARE_MODE {
+    if access.0 & FILE_READ_DATA.0 != 0 {
+        SHARE_NO_WRITE
+    } else {
+        SHARE_ALL
+    }
+}
 
 /// Una ruta normal de una unidad local, ya comprobada: `X:\…` de una letra que no es de red,
 /// sin ceros dentro y de menos de [`MAX_PATH`] caracteres. Es lo único que este crate abre
@@ -310,7 +339,9 @@ fn open_root(root: &[u16]) -> Result<OwnedHandle, OpenError> {
 }
 
 /// Abre `names` dentro de la carpeta `folder`, sin seguir enlaces: cada elemento relativo al
-/// anterior. Las carpetas de en medio pasan a [`OpenedPath::dirs`] (sin `folder`).
+/// anterior. Las carpetas de en medio pasan a [`OpenedPath::dirs`] (sin `folder`) y solo se
+/// abren para leer sus atributos; el último elemento, con `access` (sin dejar que otros lo
+/// escriban si se lee su contenido, [`share_for`]).
 pub(crate) fn open_in(
     folder: &OwnedHandle,
     names: &[&[u16]],
@@ -323,7 +354,7 @@ pub(crate) fn open_in(
     let mut dirs: Vec<OwnedHandle> = Vec::with_capacity(middle.len());
     for name in middle {
         let parent = dirs.last().unwrap_or(folder);
-        let dir = open_child(parent, name, FILE_READ_ATTRIBUTES)?;
+        let dir = open_child(parent, name, FILE_READ_ATTRIBUTES, SHARE_ALL)?;
         // Un archivo en medio de la ruta: lo de detrás no existe.
         if check_attributes(&dir)? & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
             return Err(OpenError::NotFound);
@@ -332,7 +363,12 @@ pub(crate) fn open_in(
     }
     let parent = dirs.last().unwrap_or(folder);
     // Primero se mira si es un enlace y después si es una carpeta.
-    let file = open_child(parent, last, access | FILE_READ_ATTRIBUTES)?;
+    let file = open_child(
+        parent,
+        last,
+        access | FILE_READ_ATTRIBUTES,
+        share_for(access),
+    )?;
     let attributes = check_attributes(&file)?;
     if want == Want::File && attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
         return Err(OpenError::IsDirectory);
@@ -352,6 +388,7 @@ fn open_child(
     parent: &OwnedHandle,
     name: &[u16],
     access: FILE_ACCESS_RIGHTS,
+    share: FILE_SHARE_MODE,
 ) -> Result<OwnedHandle, OpenError> {
     // Un elemento de una ruta de menos de MAX_PATH caracteres siempre cabe en un UNICODE_STRING.
     let bytes = u16::try_from(name.len() * 2).map_err(|_| OpenError::BadName)?;
@@ -382,7 +419,7 @@ fn open_child(
             &mut io_status,
             None,
             FILE_FLAGS_AND_ATTRIBUTES(0),
-            SHARE_ALL,
+            share,
             FILE_OPEN,
             FILE_OPEN_REPARSE_POINT
                 | FILE_OPEN_NO_RECALL
@@ -411,6 +448,7 @@ fn open_status(status: NTSTATUS) -> OpenError {
             OpenError::NotFound
         }
         STATUS_FILE_IS_A_DIRECTORY => OpenError::IsDirectory,
+        STATUS_SHARING_VIOLATION => OpenError::InUse,
         // SAFETY: sin punteros; convierte un número en otro.
         other => OpenError::Win32(WIN32_ERROR(unsafe { RtlNtStatusToDosError(other) })),
     }
@@ -739,6 +777,16 @@ pub(crate) mod tests {
             assert_eq!(reparse_policy(offline, 0), Err(OpenError::Offline));
         }
         assert!(OpenError::Link.reason().contains("enlace"));
+    }
+
+    #[test]
+    fn solo_se_impide_escribir_lo_que_se_lee() {
+        use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        assert_eq!(share_for(FILE_GENERIC_READ), SHARE_NO_WRITE);
+        assert_eq!(share_for(FILE_READ_DATA), SHARE_NO_WRITE);
+        assert_eq!(share_for(FILE_READ_ATTRIBUTES), SHARE_ALL);
+        assert_eq!(SHARE_NO_WRITE.0 & FILE_SHARE_WRITE.0, 0);
+        assert!(OpenError::InUse.reason().contains("escribir"));
     }
 
     fn local(path: &str) -> LocalPath {
