@@ -239,9 +239,9 @@ y no guardado), y son constantes con su razón en `crates/rewall-netsh/src/scan.
   copia real de 256 MiB.
 - `F-c2aef2c916`: `las_rutas_de_fuera_no_empiezan_lineas_en_la_lista_de_ambiguos` daba líneas
   de más, con un candidato y una sugerencia falsos. La lista sale de `ambiguous_text`, que limpia
-  cada ruta con `display_text` antes de meterla en la plantilla; `display_text_lines` se quita y
-  la referencia de I34 en `THREAT-MODEL.md` pasa a `ambiguous_text` (pendiente de que la revise
-  el usuario).
+  cada ruta con `display_text` antes de meterla en la plantilla; `display_text_lines` se quita.
+  En `THREAT-MODEL.md`, I34 aún la nombra: el cambio a `ambiguous_text` queda propuesto en
+  `PROGRESS.md`, sin escribir, porque los cambios del modelo los revisa el usuario.
 - Endurecimiento U+2028/U+2029: `los_separadores_de_linea_y_parrafo_cuentan_como_control`
   fallaba. `display_text` los pasa a espacio y `json_for_terminal` los escapa, lo que cubre
   `Io::fail` de la CLI y `cell` y `render_status_json` de `status.rs`.

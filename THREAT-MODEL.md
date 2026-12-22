@@ -142,16 +142,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `ConditionValue::Unknown`) y nunca hace fallar la lectura. Enforced:
     `crates/rewall-netsh/src/value.rs` `read_value`, `crates/rewall-netsh/src/reader.rs`
     `read_flags`.
-  - I5 Los textos de fuera se recortan en los mensajes de error, también los nombres que traen
-    los errores de `roxmltree`. Enforced: `crates/rewall-netsh/src/error.rs` `shorten`,
-    `xml_message`.
-  - I39 Antes de dárselo a `roxmltree`, el texto se recorre sin construir nada y se rechaza si
-    pasa de `MAX_NODES` nodos (2²⁴, lo que tiene una copia real de 256 MiB), si declara
-    espacios de nombres (`xmlns`), si una etiqueta tiene más de `MAX_ATTRIBUTES` (16) atributos
-    o si tiene más de `MAX_EQUALS_SIGNS` (2²⁰) signos `=`; `nodes_limit` queda como segunda
-    barrera. Enforced: `crates/rewall-netsh/src/scan.rs` `check`,
-    `crates/rewall-netsh/src/reader.rs` `read_document`. (assumed; prompt 14c3, pendiente de
-    que lo revise el usuario)
+  - I5 Los textos de fuera se recortan en los mensajes de error. Enforced:
+    `crates/rewall-netsh/src/error.rs` `shorten`.
 - sinks: la memoria del árbol de `roxmltree` y el `WfpSnapshot` que consume el motor (S3).
 
 ### S2 Consultas al sistema: `rewall-sys` y `LiveProbe`
@@ -285,9 +277,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `rewall_diag::display_text` (controles a espacios, sin cambios de dirección) y todo JSON por
     `json_for_terminal`. Enforced: `crates/rewall-diag/src/text.rs`; `render.rs` `wrap` y el
     titular; `status.rs` `cell`, `paragraph`; `crates/rewall-cli/src/lib.rs` `Io::fail`;
-    `crates/rewall-cli/src/why.rs` `paragraph`, `ambiguous_text` (cada ruta se limpia antes de
-    meterla en la plantilla, prompt 14c3). (assumed; prompt 13, pendiente de que lo revise el
-    usuario)
+    `crates/rewall-cli/src/why.rs` `paragraph`, `display_text_lines`. (assumed; prompt 13,
+    pendiente de que lo revise el usuario)
   - I35 Las rutas del `PATH`, de "App Paths", de la copia o de los eventos solo se comprueban
     con `LiveProbe::file_exists`, `dos_to_nt_path` y `nt_to_dos_path` (solo unidades locales,
     I6, I24): ninguna ruta de red se abre. Enforced: `crates/rewall-cli/src/resolve.rs`
