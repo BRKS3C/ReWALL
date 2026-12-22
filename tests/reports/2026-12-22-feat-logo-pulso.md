@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-22
 - **Rama**: `feat/logo-pulso`
-- **Commit probado**: `efd7c2d`
+- **Commit probado**: `9cd13e3`
 - **Qué cambia**: el logo pasa a ser el que eligió el usuario (escudo con un pulso) y los estados de
   la bandeja se rehacen a juego (`assets/logo/`). El código de ReWALL no cambia.
 
