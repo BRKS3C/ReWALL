@@ -100,8 +100,8 @@ pub enum ConditionValue {
     I16(i16),
     I32(i32),
     I64(i64),
-    F32(f32),
-    F64(f64),
+    F32(#[serde(with = "float")] f32),
+    F64(#[serde(with = "float")] f64),
     /// `FWP_BYTE_ARRAY16_TYPE`: por ejemplo, una dirección IPv6 suelta.
     ByteArray16([u8; 16]),
     /// `FWP_BYTE_ARRAY6_TYPE`: una dirección MAC.
@@ -144,6 +144,83 @@ impl ConditionValue {
         match self {
             Self::Blob(bytes) => Some(utf16le_to_string(bytes)),
             _ => None,
+        }
+    }
+}
+
+/// Un número de coma flotante que se puede volver a leer: JSON no tiene NaN ni infinitos, y
+/// `serde_json` los escribe como `null`, que después no es un número. Esos van por su nombre.
+mod float {
+    use std::fmt;
+
+    use serde::de::{Error, Unexpected, Visitor};
+    use serde::{Deserializer, Serialize, Serializer};
+
+    /// `f32` o `f64`.
+    pub trait Float: Copy + Serialize + Into<f64> {
+        fn from_f64(value: f64) -> Self;
+    }
+
+    impl Float for f64 {
+        fn from_f64(value: f64) -> Self {
+            value
+        }
+    }
+
+    impl Float for f32 {
+        // Vuelve al `f32` del que salió.
+        fn from_f64(value: f64) -> Self {
+            value as f32
+        }
+    }
+
+    pub fn serialize<T: Float, S: Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+        let wide: f64 = (*value).into();
+        if wide.is_finite() {
+            value.serialize(serializer)
+        } else if wide.is_nan() {
+            serializer.serialize_str("NaN")
+        } else if wide > 0.0 {
+            serializer.serialize_str("inf")
+        } else {
+            serializer.serialize_str("-inf")
+        }
+    }
+
+    pub fn deserialize<'de, T: Float, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<T, D::Error> {
+        deserializer.deserialize_any(FloatVisitor).map(T::from_f64)
+    }
+
+    struct FloatVisitor;
+
+    impl Visitor<'_> for FloatVisitor {
+        type Value = f64;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("un número, \"NaN\", \"inf\" o \"-inf\"")
+        }
+
+        fn visit_f64<E: Error>(self, value: f64) -> Result<f64, E> {
+            Ok(value)
+        }
+
+        fn visit_i64<E: Error>(self, value: i64) -> Result<f64, E> {
+            Ok(value as f64)
+        }
+
+        fn visit_u64<E: Error>(self, value: u64) -> Result<f64, E> {
+            Ok(value as f64)
+        }
+
+        fn visit_str<E: Error>(self, text: &str) -> Result<f64, E> {
+            match text {
+                "NaN" => Ok(f64::NAN),
+                "inf" => Ok(f64::INFINITY),
+                "-inf" => Ok(f64::NEG_INFINITY),
+                other => Err(E::invalid_value(Unexpected::Str(other), &self)),
+            }
         }
     }
 }
@@ -230,5 +307,25 @@ mod tests {
                 value
             );
         }
+    }
+
+    /// Un filtro ajeno puede llevar un número que JSON no tiene (NaN, infinito): se tiene que poder
+    /// leer lo que se escribe, o su diagnóstico no llegaría por el named pipe.
+    #[test]
+    fn los_numeros_que_no_son_finitos_van_y_vuelven() {
+        for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1.5, -0.0] {
+            for value in [ConditionValue::F64(n), ConditionValue::F32(n as f32)] {
+                let json = serde_json::to_string(&value).unwrap();
+                let back: ConditionValue = serde_json::from_str(&json).expect(&json);
+                // Como texto: un NaN no es igual que sí mismo.
+                assert_eq!(format!("{back:?}"), format!("{value:?}"), "{json}");
+            }
+        }
+        // Los finitos siguen siendo números, y un texto cualquiera no vale.
+        assert_eq!(
+            serde_json::to_string(&ConditionValue::F64(1.5)).unwrap(),
+            r#"{"F64":1.5}"#
+        );
+        assert!(serde_json::from_str::<ConditionValue>(r#"{"F64":"1.5"}"#).is_err());
     }
 }
