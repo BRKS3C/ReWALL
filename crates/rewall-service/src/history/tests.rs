@@ -728,6 +728,25 @@ fn lo_que_ya_no_esta_no_se_cuenta_como_repetido() {
     assert_eq!(all(&history)[0].count, 1);
 }
 
+/// Un aviso de antes lleva a su bloqueo o a ninguno, nunca a otro, aunque el historial se haya vaciado o solo
+/// estuviera en memoria.
+#[test]
+fn un_numero_no_se_reutiliza() {
+    let pc = Pc::new();
+    let without_disk = || pc.start_with(Err(FolderProblem::ForeignOwner));
+    let old = pc.block(&mut without_disk(), Some(ME), JAVA, "uno");
+    pc.wait(MINUTE);
+    assert!(pc.block(&mut without_disk(), Some(ME), JAVA, "uno") > old);
+
+    let mut history = pc.start();
+    let old = pc.block(&mut history, Some(ME), JAVA, "uno");
+    history.close();
+    pc.wait(31 * DAY);
+    let mut history = pc.start();
+    assert_eq!(all(&history), []);
+    assert!(pc.block(&mut history, Some(ME), JAVA, "uno") > old);
+}
+
 // --- El reloj va hacia atrás ---
 
 #[test]
