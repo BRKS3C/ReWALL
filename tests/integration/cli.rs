@@ -53,6 +53,8 @@ pub(crate) struct FakeSystem {
     pub(crate) lost: u64,
     pub(crate) interrupted: Rc<Cell<bool>>,
     pub(crate) unsubscribed: Rc<Cell<bool>>,
+    /// Lo que se ha leído de WFP, en orden.
+    pub(crate) reads: RefCell<Vec<&'static str>>,
 }
 
 impl FakeSystem {
@@ -161,6 +163,7 @@ impl System for FakeSystem {
     }
 
     fn snapshot(&self) -> Result<WfpSnapshot, SystemError> {
+        self.reads.borrow_mut().push("estado");
         if let Some(error) = &self.wfp_fails {
             Err(error.clone())
         } else if self.elevated {
@@ -181,6 +184,7 @@ impl System for FakeSystem {
     }
 
     fn net_events(&self) -> Result<Vec<NetEvent>, SystemError> {
+        self.reads.borrow_mut().push("descartes");
         if self.elevated {
             Ok(self.events.clone())
         } else {
@@ -846,6 +850,18 @@ fn why_last_junta_los_bloques_de_filtros_que_ya_no_existen() {
     let text = flat(&r.out);
     assert!(text.contains("── 2 descartes, del"), "{}", r.out);
     assert!(!text.contains("aquí se explica el último"), "{}", r.out);
+}
+
+/// Un filtro que no está en la foto ya no existe solo si la foto es posterior al descarte: si se
+/// leyera antes, uno recién creado se daría por desaparecido y se juntaría con otros.
+#[test]
+fn why_last_lee_los_descartes_antes_que_el_estado() {
+    let sys = FakeSystem {
+        events: vec![java_drop()],
+        ..FakeSystem::admin()
+    };
+    assert_eq!(rewall(&sys, &["why", "--last"]).code, exit::OK);
+    assert_eq!(*sys.reads.borrow(), ["descartes", "estado"]);
 }
 
 /// Con más filtros de los que se guardan, no se da un número que no se sabe.

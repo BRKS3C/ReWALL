@@ -954,7 +954,10 @@ fn los_filtros_que_ya_no_existen_cuentan_en_el_tope_de_bytes() {
         .map(|g| g.gone_filters.capacity() * size_of::<u64>())
         .sum();
     assert!(ids > 0);
-    assert!(retained(&groups) + ids <= groups.bytes);
+    // Los textos, los filtros y lo fijo de cada grupo (él, su entrada del índice y su orden).
+    let fixed = size_of::<DropGroup>() + size_of::<(DropKey, u64)>() + size_of::<u64>();
+    let used = retained(&groups) + ids + fixed * groups.groups().len();
+    assert!(used <= groups.bytes, "{used} > {}", groups.bytes);
     assert!(groups.bytes <= DropGroups::MAX_BYTES);
     // Lo que se cobra al entrar es lo que se devuelve al salir.
     let charged: usize = groups
