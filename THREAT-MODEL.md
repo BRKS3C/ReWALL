@@ -272,9 +272,13 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     (`DropGroups::MAX_BYTES`, 16 MiB) y la alimenta el tráfico de red, también el de otros
     equipos: el ruido se agrupa sin destino (un escaneo de puertos es un solo grupo) y, con la
     tabla llena, sale el grupo visto hace más tiempo, primero el ruido; el ruido nunca echa a un
-    grupo que importa. Ante la duda, un descarte con programa importa. Enforced:
-    `crates/rewall-diag/src/noise.rs` `classify_event`, `DropKey::of`,
-    `DropGroups::add_classified`, `DropGroups::victim`.
+    grupo que importa. Ante la duda, un descarte con programa importa. Los que importan de filtros
+    que ya no existen (caso G) comparten grupo por programa, destino, capa y dirección; cada grupo
+    recuerda como mucho `DropGroups::MAX_GONE_FILTERS` (64) `filterId`, que cuentan en el tope de
+    bytes, y un filtro solo se da por desaparecido con una foto posterior al descarte (assumed).
+    Enforced: `crates/rewall-diag/src/noise.rs` `classify_event`, `DropKey::of`, `DropKey::of_gone`,
+    `DropGroups::add_classified`, `DropGroups::victim`; `crates/rewall-cli/src/why.rs` `last`,
+    `watch`.
   - I38 `rewall status` lee las respuestas del sistema con `CachedProbe` (como mucho `MAX_ENTRIES`
     por mapa y `MAX_CACHED_BYTES`, 16 MiB, entre todos; lo que no cabe se cuenta y se dice) y
     comprueba como mucho `MAX_CHECKED_OWNERS` (256) dueños, los de más filtros primero; los demás
@@ -283,8 +287,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-diag/src/status.rs` `status_report`.
   - I40 El `ALE_APP_ID` de un filtro se compara byte a byte con la ruta de la consulta como la
     escribe el kernel, nunca con la minúscula Unicode; "depende" queda solo para letras plegables
-    fuera del latín, el griego y el cirílico (D14). Enforced: `crates/rewall-diag/src/appid.rs`
-    `app_id_matches`, `windows_fold`.
+    fuera del latín, el griego y el cirílico (D14). Un permiso que no casa solo por las mayúsculas
+    se dice sin cambiar el veredicto, y solo con letras de esos alfabetos (assumed). Enforced:
+    `crates/rewall-diag/src/appid.rs` `app_id_matches`, `windows_fold`, `letter_case_mismatch`.
 - sinks: las acciones que se ofrecen al usuario (borrar lo ajeno, permiso duro), el texto del
   diagnóstico (`render.rs`) y el informe de `rewall status` (`status.rs`).
 

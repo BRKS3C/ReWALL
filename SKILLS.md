@@ -819,7 +819,10 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Clasificar y agrupar: `rewall_diag::classify_event(&evento, &foto)` → `Relevant` o
     `Noise(motivo)`; `group_events(eventos, &foto)` o `DropGroups::add` para los repetidos
     (`relevant()`, `noise()`, `dropped()`). La foto hace falta para saber la capa del
-    `layerId` y el filtro.
+    `layerId` y el filtro, y tiene que ser **posterior** a los eventos: los de filtros que no están
+    en ella se juntan como de filtros que ya no existen (caso G). Primero se leen los eventos y
+    después la foto. Con una suscripción, `add_classified(evento, clase, gone)`, y `gone` solo si
+    la foto se leyó después de `evento.time`.
   - Descarte de prueba: `rewall_sys::wfp::test_support::TestBlockSession::open()?` (feature
     `test-support`, que activa `admin-tests` de `rewall-tests`) crea, en una sesión dinámica,
     el proveedor y la subcapa de los tests (peso `0xFFFE`) y un bloqueo duro de TCP a

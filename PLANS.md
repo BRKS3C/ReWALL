@@ -518,13 +518,18 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
   día pidió el logo, el estilo y los fondos: hechos en los prompts 17b y 17c (D24, D25), y 32b.
 - Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
   y la bandeja cumplen R35 (medido): CA7–CA13.
-- Visto en la aceptación de la fase 1 (prompt 14): `why --last` agrupa por filtro, así que
-  los descartes de filtros dinámicos ya cerrados (caso G) del mismo programa y destino salen
-  en bloques iguales, uno por filtro. Los avisos agrupados de esta fase deben juntarlos.
+- **Bloques repetidos** (visto en la aceptación de la fase 1; hecho en el prompt 20): los descartes
+  de filtros que ya no existen (caso G) se juntan en uno por programa, destino, capa y dirección, que
+  suma las veces y dice cuántos filtros eran (`DropGroup::gone_filters`, hasta 64; a partir de ahí,
+  "más de 64"). Un filtro que sigue existiendo no se junta con otro. Un filtro solo cuenta como
+  desaparecido si la foto de WFP es posterior al descarte: en una anterior puede faltar por ser nuevo.
 - **Regla ajena que no casa por las letras de la ruta** (D14, prompt 14c6): si un programa está
   bloqueado y hay un permiso de otro cortafuegos cuya ruta solo se diferencia en mayúsculas
   (`Ñ`/`ñ`), el diagnóstico y el aviso lo dicen: la regla existe, pero Windows no la aplica
-  porque compara la ruta letra a letra. Hoy el simulador solo responde que no casa.
+  porque compara la ruta letra a letra. Hecho en el diagnóstico (prompt 20): `Note::PermitLetterCase`,
+  con la regla, su dueño y la letra. No cambia el veredicto. Se dice de los permisos de la misma capa
+  que podrían valer para esa conexión, y solo con letras que está comprobado que el kernel pasa a
+  minúsculas. Falta el aviso (prompt 31).
 
 ### Fase 3 — Reglas propias
 
