@@ -42,12 +42,37 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
   también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
   `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
-- **Prototipo de interfaz (D1)**: Slint y egui hechos en la rama `proto/ui`, sin fusionar.
-  Faltan Win32, las medidas, las capturas con Mica y la elección del usuario.
-- **Siguiente paso**: `prompts/17-prototipo-ui-win32-eleccion.md` (segunda parte del prototipo
-  que decide D1).
+- **Interfaz (D1, cerrada)**: la ventana se hace con **Slint** (elección del usuario). Los
+  prototipos siguen en la rama `proto/ui`, sin fusionar: los usan los prompts 17c, 30, 32 y 32b, y se
+  borran en el 35.
+- **Peticiones nuevas del usuario** (2026-12-22): logo de estilo hacker (R43), fondos para elegir
+  (R44) y botón de actualizar (R45, D22). Tienen sus prompts: 17b, 17c, 32b y, para la fase 5, 90 a
+  92.
+- **Siguiente paso**: `prompts/17b-logo.md`.
 
 ## Historial
+
+### 2026-12-22 — Prompt 17: prototipo Win32, medidas y elección de Slint (D1)
+
+- **Decisión del usuario**: la ventana, con **Slint**. Pidió además un logo verde de estilo hacker
+  con un símbolo de emergencia, fondos para elegir y un botón de actualizar desde GitHub.
+- **Hecho** en `proto/ui` (subida, no se fusiona): la pantalla en Win32 (Direct2D y DirectWrite), el
+  icono de bandeja con dos menús (nativo y propio con acrílico), las capturas con Mica de los tres y
+  los scripts `medir.ps1` y `capturar-bandeja.ps1`. Todo, en su `README.md`.
+- **Medidas** (mediana de 7: Slint, egui y Win32): arranque 209, 174 y 52 ms; *working set* 83, 66
+  y 29 MB; `.exe` 11,8, 5,9 y 0,3 MB; CPU en reposo, 0. La bandeja sola, 10 MB; en el `.exe` de
+  Slint, 13 MB, y 17 tras abrir el menú: la ventana y la bandeja van en un solo `rewall-ui.exe`.
+- **Recomendé Win32** por ligereza y por llevar menos código ajeno en el proceso que podrá
+  desbloquear; el usuario prefirió el diseño. Consecuencias anotadas: citar a Slint en "Acerca de",
+  `deny` en vez de `forbid(unsafe_code)` y probar sin OpenGL.
+- **Menú de la bandeja**: el usuario no contestó; queda el propio (D23) y se le confirma en el
+  prompt 30.
+- **Actualizaciones**: necesitan instalador y un sitio público desde el que descargar (hoy el
+  repositorio es privado). Por eso van en la fase 5.
+- **Tests**: no hay (código de usar y tirar); `fmt` y `clippy` limpios en los crates nuevos. El
+  código de ReWALL no cambia. Sin dependencias externas nuevas en el `Cargo.lock` del prototipo.
+- Prompt 17 borrado (también del historial).
+- **Siguiente**: `prompts/17b-logo.md`.
 
 ### 2026-12-22 — Prompt 16: prototipos de la ventana en Slint y egui
 

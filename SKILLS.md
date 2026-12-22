@@ -1300,7 +1300,74 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     de bloqueo. Hay que mirar siempre las capturas.
   - Las ventanas de winit: esperar a que `MainWindowTitle` sea el suyo. Antes,
     `MainWindowHandle` puede ser el de una ventana auxiliar de 16 x 16.
-- **Comprobado**: 2026-12-22 (prompt 16), con Slint y egui.
+  - Al copiar la pantalla sale lo que haya detrás del acrílico, también datos del usuario: se pone
+    antes una ventana propia de fondo (`capturar-bandeja.ps1`).
+- **Comprobado**: 2026-12-22 (prompts 16 y 17), con Slint, egui y Win32, con Mica y sin ella.
+
+## Interfaz: Slint y bandeja
+
+Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra en el prompt 35).
+
+### Slint: ventana, Mica y compilación
+- **Cuándo**: la ventana de ReWALL (D1; prompts 17c, 32, 32b y 92).
+- **Cómo**: `slint` 1.19.1 sin las *features* por defecto y con `std`, `compat-1-2`,
+  `backend-winit`, `renderer-femtovg`, `accessibility` y `raw-window-handle-06`; `slint-build` compila
+  el `.slint`. Mica: ventana con fondo transparente, `DWMWA_SYSTEMBACKDROP_TYPE` =
+  `DWMSBT_MAINWINDOW` y `DwmExtendFrameIntoClientArea` con márgenes de -1.
+- **Ojo**:
+  - El código generado lleva `allow(unsafe_code)`: con `#![forbid(unsafe_code)]` en el crate no
+    compila (E0453). Sí con `#![deny(unsafe_code)]`, y `#[forbid]` en los módulos propios.
+  - La ventana nativa no existe hasta que corre el bucle de eventos: Mica y la barra de título se
+    ponen con un `Timer` que espera al `HWND`. Antes, falla sin avisar.
+  - winit pone la barra de título con el tema del sistema: `DWMWA_USE_IMMERSIVE_DARK_MODE` y
+    `Palette.color-scheme`.
+  - Cada control propio necesita su `FocusScope` y sus `accessible-*`. Un `Text` con un glifo de
+    icono sale en el árbol de accesibilidad aunque se le ponga `accessible-role: none` (sin
+    resolver).
+  - `renderer-femtovg` dibuja con OpenGL: sin probar en máquinas virtuales ni por Escritorio remoto
+    ⚠️ (prompts 32 y 33).
+  - Licencia *Royalty-free 2.0*: gratis también con código cerrado si se cita a Slint, con el widget
+    `AboutSlint` en un "Acerca de" accesible desde el menú principal o su insignia en la web de
+    descarga.
+- **Medido** (2026-12-22, `release`, mediana de 7): 209 ms hasta ver el contenido, 83 MB de *working
+  set*, 95 MB privados, CPU 0 en 60 s y 11,8 MB de `.exe`.
+- **Comprobado**: 2026-12-22 (prompts 16 y 17).
+
+### Bandeja: icono, menú y RAM
+- **Cuándo**: la parte residente de `rewall-ui` (prompt 30) y el icono (prompt 17b).
+- **Cómo** (`prototypes/ui/bandeja/src/`):
+  - Ventana oculta de nivel superior, `Shell_NotifyIconW` con `NOTIFYICON_VERSION_4` (el suceso va en
+    la parte baja de `lParam` y el punto, en `wParam`) y volver a poner el icono con el mensaje
+    `TaskbarCreated`, que no llega a las ventanas solo de mensajes.
+  - El color del icono va con la barra de tareas (`SystemUsesLightTheme`), no con las aplicaciones
+    (`AppsUseLightTheme`), y se repasa en `WM_SETTINGCHANGE`.
+  - **Menú propio**: `WS_POPUP` con `DWMSBT_TRANSIENTWINDOW`, `DWMWCP_ROUND` y el marco extendido.
+    Encima del acrílico, un tinte (`2C2C2C` al 60 % en oscuro, `F9F9F9` al 82 % en claro): sin él, en
+    claro sobre un fondo oscuro no se lee. Se cierra al perder el foco (`WM_ACTIVATE`).
+  - Se dibuja con GDI sobre una imagen de 32 bits, sin cargar Direct2D: el texto se pinta a cuatro
+    veces su tamaño, se reduce y se usa como cobertura, porque GDI no escribe el alfa.
+- **Ojo**:
+  - `hbmpItem` de un menú nativo no se dibuja, y no avisa, si la imagen sigue seleccionada en un DC.
+  - El menú nativo en oscuro pide `SetPreferredAppMode` y `FlushMenuThemes`, los ordinales 135 y 136
+    de `uxtheme.dll`, sin documentar.
+  - Un menú propio no existe para los lectores de pantalla si no se le añade UI Automation.
+  - Si se mata el proceso, su icono puede quedarse en la barra: se cierra con `WM_CLOSE`.
+  - Windows guarda una entrada por cada `.exe` que pone un icono, en `HKCU\Control
+    Panel\NotifyIconSettings`, y no la borra: la desinstalación tiene que quitar la suya.
+- **Medido** (2026-12-22, `release`): sola en su `.exe`, 10,2 MB de *working set* y 1,7 privados;
+  en el `.exe` de Slint, 13,0 y 2,3. Tras abrir el menú, 14,9 y 16,7 MB, sin crecer con más
+  aperturas (30 seguidas en el primero). CPU 0 en 60 s.
+- **Comprobado**: 2026-12-22 (prompt 17), Windows 11 y escala del 100 %.
+
+### Medir el arranque, la RAM y la CPU de una ventana
+- **Cuándo**: comprobar R35 o comparar interfaces.
+- **Cómo**: `prototypes/ui/medir.ps1`. El arranque, de uno en uno y con una vuelta previa que calienta
+  el disco: hasta que `GetPixel` ve en la pantalla el color de un botón (que la ventana sea visible
+  no basta: puede estar vacía). La RAM y la CPU, con todas las copias abiertas a la vez, y así los
+  60 s se esperan una sola vez. *Working set* privado: `PROCESS_MEMORY_COUNTERS_EX2`.
+- **Ojo**: al pasar `$null` a un `string` de `FindWindow` desde PowerShell llega `""`: usar
+  `[NullString]::Value`.
+- **Comprobado**: 2026-12-22 (prompt 17).
 
 ## Git y GitHub
 

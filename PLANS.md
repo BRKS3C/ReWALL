@@ -85,6 +85,9 @@ versión 1) y **Deseable** (después). La fase es la de "Fases", más abajo.
 | R37 | Instalador y desinstalador que lo dejan todo limpio | Importante | 5 |
 | R38 | Ejecutables firmados (con la publicación, D8, evita el aviso de SmartScreen) | Importante | 5 |
 | R39 | **Interfaz lo más moderna posible**, que no quede fea (petición del usuario): aspecto de Windows 11 (Fluent), modo claro y oscuro según el sistema, esquinas redondeadas, fondo Mica donde exista, tipografía Segoe UI Variable, iconos actuales y animaciones suaves. En Windows 10 22H2, lo más parecido que se pueda, sin romperse. Cuenta para la bandeja, los avisos y la ventana | Imprescindible | 2 y 5 |
+| R43 | **Identidad propia, de estilo hacker, futurista y oscuro** (petición del usuario, 2026-12-22): logo verde con un símbolo de emergencia en medio, que se usa en el programa, la bandeja y el instalador. Se elige con propuestas (prompt 17b) | Imprescindible | 2 |
+| R44 | **Fondos para elegir** en la ventana, creados con Slint (petición del usuario, 2026-12-22), además del de Windows. El texto se lee siempre (contraste de 4,5:1) y los animados no gastan con la ventana tapada (prompts 17c y 32b) | Importante | 2 |
+| R45 | **Botón de actualizar** (petición del usuario, 2026-12-22): cuando se publica una versión en GitHub, el programa la descarga, comprueba que es auténtica y se actualiza solo, sin perder reglas, historial ni ajustes (D22, prompts 90 a 92) | Importante | 5 |
 | R41 | **Para cualquiera, no solo para este PC** (decisión del usuario, 2026-12-19: se publicará): funciona igual en cualquier Windows 10 22H2 u 11, con cualquier letra de unidad, idioma de Windows, usuario o programas instalados. Nada del programa depende de este equipo; lo que solo se puede comprobar aquí va en tests con `este_pc_` en el nombre. Se distribuye como `.exe` para quien quiera usarlo | Imprescindible | todas |
 | R42 | **En español e inglés** (decisión del usuario, 2026-12-19, D9): todo lo que ve el usuario (ventana, bandeja, avisos, diagnóstico y CLI) sale en el idioma de Windows, español o inglés. Los textos no se escriben fijos en el código: se separan para poder traducirlos | Imprescindible | 2 y siguientes |
 
@@ -386,12 +389,13 @@ con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los d
   con un AUMID registrado ⚠️). Arranca con la sesión del usuario.
 - Los avisos ofrecen "Permitir siempre", "Permitir hasta reiniciar", "Mantener bloqueado" y
   "Ver por qué" (los botones de acción llegan con las fases 3 y 4).
-- La ventana se abre bajo demanda; el framework se elige con un prototipo (D1). En la fase 2
-  es mínima y de solo lectura ("Por qué" y la lista de bloqueos, D18); la completa (reglas,
+- La ventana, en **Slint** (D1), se abre bajo demanda como otro proceso del mismo
+  `rewall-ui.exe`; al cerrarla, termina y devuelve su memoria. En la fase 2 es mínima y de solo lectura ("Por qué" y la lista de bloqueos, D18); la completa (reglas,
   registro) llega en la fase 5.
 - **Aspecto (R39)**: lo más moderno posible. Los avisos *toast* ya tienen el aspecto del
   sistema; el menú de la bandeja y la ventana deben seguir el estilo de Windows 11 (Fluent,
-  modo claro y oscuro, Mica ⚠️ solo en Windows 11) y no parecer una aplicación Win32 antigua.
+  modo claro y oscuro, Mica solo en Windows 11) y no parecer una aplicación Win32 antigua. A eso
+  se suman el logo, el estilo oscuro propio y los fondos para elegir (R43, R44).
   Antes de dar por buena una pantalla, se mira en los dos modos y en Windows 10 y 11.
 
 ### Reglas en WFP (fase 3)
@@ -427,12 +431,12 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 
 | # | Decisión | Recomendación | Se cierra |
 | --- | --- | --- | --- |
-| D1 | Framework de la ventana: Win32 nativo (`windows`), egui o Slint | Se elige con un prototipo que mida RAM, arranque **y aspecto**: tiene que verse moderno (R39), con capturas en modo claro y oscuro para que el usuario elija. Los controles comunes de Win32 se ven anticuados sin mucho trabajo propio ⚠️; Slint trae un estilo `fluent` ⚠️. Ya decidido: bandeja y avisos en Win32 nativo y la ventana en un proceso aparte, bajo demanda | Inicio de la fase 2 |
 | D2 | Instalador: MSI con WiX, Inno Setup o `rewall install` propio | MSI con WiX: instala el servicio de forma estándar y la desinstalación ejecuta `rewall remove-all` | Fase 5 |
 | D3 | Firma de los ejecutables: certificado comercial, firma en la nube de Microsoft o sin firma (SmartScreen avisará) | Se publica (D8): conviene firmar, para que Windows no avise al descargarlo e instalarlo. Se elige cómo en la fase 5 | Fase 5 |
 | D4 | Peso de la subcapa de ReWALL | **Aprobada**: `0xFFFF`, por encima de todo lo visto (Windows llega a `0xC000`; amwall usaba `0xFFFE`). Si otro usa también `0xFFFF`, el orden no está definido: el diagnóstico lo detectará y lo dirá | Fase 3, tras el test de arbitraje |
 | D5 | `serviceName` del proveedor de ReWALL = su servicio | **Aprobada**: sí. Si el servicio se deshabilita o desaparece sin limpiar, BFE deja de aplicar sus filtros persistentes al arrancar ⚠️. Es la red de seguridad contra la basura, y además un comando de emergencia | Fase 3, con una prueba con reinicio |
-| D13 | Licencia y si el repositorio pasa a ser público | Se publica el `.exe` (D8); el código, a decidir. Si se porta código de terceros (por ejemplo, de simplewall), su licencia condiciona la de ReWALL ⚠️ | Fase 5 |
+| D22 | Cómo se actualiza ReWALL desde GitHub (R45): dónde se publica, cuándo se busca y quién guarda la clave de firma | Un botón "Actualizar" siempre, y una búsqueda automática **apagada de fábrica** que el usuario puede encender (R32). La ventana descarga; el servicio, que nunca se conecta, comprueba la firma y que la versión sea mayor sobre su propia copia, y la instala. De un repositorio privado no se puede descargar sin un token: hace falta uno público, o abrir este (D13) | Fase 5, prompt 90 |
+| D13 | Licencia y si el repositorio pasa a ser público | Se publica el `.exe` (D8); el código, a decidir. Condiciona las actualizaciones (D22). Si se porta código de terceros (por ejemplo, de simplewall), su licencia condiciona la de ReWALL ⚠️ | Fase 5 |
 
 ## Decisiones tomadas
 
@@ -478,6 +482,8 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D19**: por el pipe, cada usuario ve **solo los bloqueos de sus programas y los del sistema**; el administrador elevado, todos. Vale para el historial, los avisos y el estado | Decisión del usuario (prompt 15): en un PC compartido, las rutas de los programas de otro son datos suyos (R32, R41) |
 | 2026-12-22 | **D20**: la fase 2 se prueba también en **Windows 10 22H2, en una máquina virtual** (prompt 33) | Decisión del usuario (prompt 15): R33 y R39 lo piden y este PC es Windows 11 |
 | 2026-12-22 | **D21**: el historial del servicio guarda 30 días o 10 MB, lo que llegue antes | Aprobado por el usuario con el desglose (prompt 15) |
+| 2026-12-22 | **D1**: la ventana se hace con **Slint**. La bandeja y los avisos siguen en Win32 nativo, en el mismo `rewall-ui.exe`; la ventana es otro proceso, bajo demanda | Decisión del usuario (prompt 17): quiere un diseño muy moderno, con estilo y fondos propios (R43, R44). Medido, mediana de 7: arranque 209 ms (egui 174, Win32 52), RAM 83 MB (66, 29), `.exe` 11,8 MB (5,9 y 0,3), CPU en reposo 0. La bandeja en ese `.exe` ocupa 13 MB, y 17 tras abrir el menú (R35). Se usa con la licencia gratuita, que obliga a citar a Slint en "Acerca de" (prompt 32) |
+| 2026-12-22 | **D23**: el menú de la bandeja es **propio, con acrílico** y aspecto de Windows 11, no el nativo | Recomendación del prompt 17, coherente con el diseño moderno que pide el usuario; él no se pronunció sobre el menú, así que se le confirma con las capturas del prompt 30. El nativo se ve más antiguo y su modo oscuro usa funciones sin documentar; a cambio, al propio hay que darle accesibilidad |
 
 ## Fases
 
@@ -505,7 +511,8 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
   propio, named pipe con ACL y verificación del cliente, bandeja y avisos agrupados y
   limitados, y comandos de desarrollo para instalar y quitar el servicio.
 - Ventana mínima de solo lectura: "Por qué" y la lista de bloqueos (D18).
-- Desglose aprobado por el usuario el 2026-12-22: prompts 16 a 35, en `prompts/README.md`.
+- Desglose aprobado por el usuario el 2026-12-22: prompts 16 a 35, en `prompts/README.md`. El mismo
+  día pidió el logo, el estilo y los fondos: prompts 17b, 17c y 32b.
 - Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
   y la bandeja cumplen R35 (medido): CA7–CA13.
 - Visto en la aceptación de la fase 1 (prompt 14): `why --last` agrupa por filtro, así que
@@ -545,6 +552,8 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
 
 - Ventana completa, instalador (D2), desinstalación limpia, firma (D3), acceso directo con
   AUMID y arranque de la bandeja con la sesión.
+- Botón de actualizar (R45, D22): prompts 90 a 92, ya escritos. Van después del instalador y antes de
+  publicar la primera versión, porque una versión sin actualizador ya no se puede actualizar sola.
 - Hecha cuando instalar, usar y desinstalar deja el sistema como estaba (`show state` antes y
   después).
 
