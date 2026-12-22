@@ -1,5 +1,5 @@
-//! Firmas digitales con certificados de prueba (prompt 14c5): cuándo un `.mui` es del mismo
-//! firmante que su programa.
+//! Firmas digitales con certificados de prueba (prompt 14c5): de qué raíz se fía ReWALL y cuándo
+//! un `.mui` es del mismo firmante que su programa.
 //!
 //! `certificados-de-prueba.ps1` crea los certificados (dos raíces, dos CA intermedias y varios
 //! firmantes), firma las copias de `cmd.exe` y de su `.mui` que deja aquí el test, borra las
@@ -12,6 +12,8 @@
 //!   (DN) y la misma raíz. No puede ser el mismo certificado: Microsoft firma cada programa y su
 //!   `.mui` con certificados y claves distintos, a veces de CA intermedias distintas (PCA 2011 y
 //!   PCA 2026), siempre con el mismo DN y la misma raíz (comprobado con 363 pares de System32).
+//! - **Raíces del usuario** (hallazgo `F-49de038701`): una firma cuya raíz solo está en el almacén
+//!   del usuario no es válida, aunque Windows la aceptara.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -259,6 +261,27 @@ fn un_mui_con_el_mismo_nombre_y_otra_raiz_no_se_usa() {
         description(&signatures.program("otra-raiz")).as_deref(),
         Some(OWN)
     );
+}
+
+#[test]
+fn una_firma_cuya_raiz_es_del_equipo_es_valida() {
+    require_admin();
+    let signatures = TestSignatures::new("firma-maquina");
+    assert_valid("A", &signatures.program("misma-raiz"), SIGNER);
+}
+
+#[test]
+fn una_firma_cuya_raiz_solo_es_del_usuario_no_es_valida() {
+    require_admin();
+    let signatures = TestSignatures::new("firma-usuario");
+    match signature(&signatures.program("usuario")) {
+        Signature::Invalid {
+            signer: Some(signer),
+            source: SignatureSource::Embedded,
+            ..
+        } => assert_eq!(signer, "ReWALL prueba usuario"),
+        other => panic!("la raíz de U solo está en el almacén del usuario: {other:?}"),
+    }
 }
 
 #[test]
