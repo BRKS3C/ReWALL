@@ -14,6 +14,7 @@ Uso:
   rewall why --last [<programa>] [--details] [--json]
   rewall why --watch [<programa>] [--details] [--json]
   rewall status [--json] [--state <state.xml>]
+  rewall service install | uninstall
 
 Órdenes:
   why <programa>        Deduce de las reglas de WFP si el programa tiene internet y, si no,
@@ -31,6 +32,9 @@ Uso:
                         sigue instalado; avisa de los huérfanos (reglas de programas ya
                         desinstalados), de los empates de peso y de si WFP registra los
                         descartes.
+  service install       Para el desarrollo: copia ReWALL a Archivos de programa, crea su
+                        servicio y lo arranca. Si algo falla, lo deshace.
+  service uninstall     Para el servicio y lo borra, con su carpeta.
 
 Opciones:
   --to ip[:puerto]      Destino de la conexión: 192.0.2.1, 192.0.2.1:443 o [2001:db8::1]:443.
@@ -47,8 +51,8 @@ Opciones:
   -h, --help            Esta ayuda.
   -V, --version         La versión.
 
-Sin --state, rewall lee WFP de este PC y necesita una consola de administrador. Para guardar
-una copia (en una consola de administrador, fuera de la carpeta del proyecto):
+Sin --state, rewall lee WFP de este PC y necesita una consola de administrador, igual que
+service. Para guardar una copia (en una consola de administrador, fuera de la carpeta del proyecto):
   netsh wfp show state file=C:\\ruta\\state.xml
 
 En una consola, el texto se escribe en UTF-16 y los acentos se ven bien. Si se redirige a un
@@ -58,7 +62,7 @@ salen mal).
 
 Códigos de salida:
   0  Hecho (también si el programa está bloqueado: lo dice el texto).
-  1  No se pudo leer WFP, la copia o el registro de eventos.
+  1  No se pudo leer WFP, la copia o el registro de eventos, o instalar o quitar el servicio.
   2  Uso incorrecto: orden u opciones que no valen.
   3  Hace falta una consola de administrador (o --state).
   4  No se encontró el programa.
@@ -72,6 +76,7 @@ Usage:
   rewall why --last [<program>] [--details] [--json]
   rewall why --watch [<program>] [--details] [--json]
   rewall status [--json] [--state <state.xml>]
+  rewall service install | uninstall
 
 Commands:
   why <program>         Works out from the WFP rules whether the program has internet access
@@ -90,6 +95,9 @@ Commands:
                         and whether it is still installed; warns about orphans (rules from
                         programs that are no longer installed), weight ties and whether WFP
                         records drops.
+  service install       For development: copies ReWALL to Program Files, creates its service
+                        and starts it. If anything fails, it is undone.
+  service uninstall     Stops the service and deletes it, along with its folder.
 
 Options:
   --to ip[:port]        Destination of the connection: 192.0.2.1, 192.0.2.1:443 or
@@ -106,8 +114,8 @@ Options:
   -h, --help            This help.
   -V, --version         The version.
 
-Without --state, rewall reads WFP on this PC and needs an administrator console. To save a copy
-(in an administrator console, outside the project folder):
+Without --state, rewall reads WFP on this PC and needs an administrator console, and so does
+service. To save a copy (in an administrator console, outside the project folder):
   netsh wfp show state file=C:\\path\\state.xml
 
 In a console, the text is written in UTF-16 and accented letters look right. If it is redirected
@@ -118,7 +126,8 @@ come out wrong).
 
 Exit codes:
   0  Done (also if the program is blocked: the text says so).
-  1  WFP, the copy or the event log could not be read.
+  1  WFP, the copy or the event log could not be read, or the service could not be installed or
+     removed.
   2  Incorrect usage: a command or options that are not valid.
   3  An administrator console is needed (or --state).
   4  The program was not found.

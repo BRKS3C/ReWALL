@@ -296,6 +296,16 @@ fn codigo_2_uso_incorrecto() {
             "--details es para why, no para status",
             "--details is for why, not for status",
         ),
+        (
+            &["service"],
+            "service instala o quita ReWALL: rewall service install",
+            "service installs or removes ReWALL: rewall service install",
+        ),
+        (
+            &["service", "install", "--json"],
+            "service no lleva nada más (sobra «--json»)",
+            "service does not take anything else (“--json” is one too many)",
+        ),
     ] {
         both(pc, args, exit::USAGE, es, en);
         both(

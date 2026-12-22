@@ -1,0 +1,21 @@
+[package]
+name = "rewall-service"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# La lógica vive en la biblioteca; `main.rs` solo la llama. La CLI la usa para instalar el servicio.
+[lib]
+name = "rewall_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rewall-service"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rewall-model.workspace = true
+rewall-sys.workspace = true

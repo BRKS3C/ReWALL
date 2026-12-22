@@ -31,7 +31,9 @@ const USER_FACING: &[&str] = &[
     "rewall-model/src/probe_error.rs",
     "rewall-model/src/wfp_reason.rs",
     "rewall-netsh/src/",
+    "rewall-service/src/",
     "rewall-sys/src/pipe/error.rs",
+    "rewall-sys/src/service/error.rs",
     "rewall-sys/src/wfp/mod.rs",
 ];
 

@@ -5,6 +5,7 @@
 //!   momento, sin el ruido (R08).
 //! - `rewall status`: proveedores y subcapas por peso, huérfanos, empates y la recogida de
 //!   eventos (R09, R10).
+//! - `rewall service install` y `uninstall`: poner y quitar ReWALL durante el desarrollo.
 //! - `--state <state.xml>`: analiza una copia de `netsh wfp show state`, sin administrador (R07).
 //!
 //! Toda la lógica está en [`run`], que recibe los argumentos, la salida y el sistema
@@ -18,6 +19,7 @@
 
 mod args;
 mod resolve;
+mod service_cmd;
 mod status_cmd;
 mod system;
 mod texts;
@@ -37,7 +39,7 @@ use texts::{WfpPart, help, usage};
 pub mod exit {
     /// Hecho (también si el programa está bloqueado: lo dice el texto).
     pub const OK: u8 = 0;
-    /// No se pudo leer WFP, la copia o el registro de eventos.
+    /// No se pudo leer WFP, la copia o el registro de eventos, o instalar o quitar el servicio.
     pub const ERROR: u8 = 1;
     /// Uso incorrecto: orden u opciones que no valen.
     pub const USAGE: u8 = 2;
@@ -102,6 +104,7 @@ pub fn run(
         }
         Ok(Command::Why(why)) => why::run(&why, &args, &mut io, sys),
         Ok(Command::Status(status)) => status_cmd::run(&status, &mut io, sys),
+        Ok(Command::Service(action)) => service_cmd::run(action, &mut io, sys),
     }
 }
 

@@ -1,0 +1,394 @@
+//! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%` y su servicio. Exige
+//! administrador.
+//!
+//! Son para el desarrollo (`rewall service install` y `uninstall`); el instalador llega en la fase 5.
+//!
+//! Instalar lo hace todo o nada: si algo falla, se borra lo que se hubiera creado, y solo eso. Quitar
+//! comprueba antes de tocar nada que lo que va a borrar es de ReWALL y que se puede borrar.
+
+mod error;
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rewall_model::{KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _};
+use rewall_sys::service::{NewService, Service, ServiceError, State, quoted, wait_gone};
+use rewall_sys::{LiveProbe, read_local_file};
+
+pub use error::{Failure, Leftover, SetupError};
+
+use crate::{NAME, SERVICE_PROGRAM};
+
+/// La línea de órdenes, que se instala con el servicio.
+pub const CLI_PROGRAM: &str = "rewall.exe";
+
+const PROGRAMS: [&str; 2] = [SERVICE_PROGRAM, CLI_PROGRAM];
+
+/// D7: de los privilegios de LocalSystem, el servicio conserva solo el que tienen todos los procesos
+/// (atravesar carpetas). Para WFP no hace falta ninguno: cuenta la cuenta.
+const PRIVILEGES: [&str; 1] = ["SeChangeNotifyPrivilege"];
+
+/// El motor de filtrado de Windows, que es quien da WFP.
+const DEPENDS_ON: [&str; 1] = ["BFE"];
+
+/// Lo que espera Windows antes de volver a arrancar el servicio si falla. La última vale para las
+/// siguientes: si falla siempre, no ocupa el PC.
+const RESTART_AFTER: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+    Duration::from_secs(5 * 60),
+];
+
+/// Un día sin fallos y se vuelve a la primera espera.
+const HEALTHY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Lo que se espera a que el servicio arranque o se pare.
+const SERVICE_LIMIT: Duration = Duration::from_secs(30);
+
+/// Lo que se insiste con un archivo ocupado: Windows tarda un poco en soltar el programa de un proceso
+/// que acaba de terminar, y un antivirus, en mirar uno nuevo.
+const FILE_LIMIT: Duration = Duration::from_secs(10);
+
+/// Lo mismo con un programa que probablemente está en marcha.
+const IN_USE_LIMIT: Duration = Duration::from_secs(1);
+
+/// Un programa de ReWALL no se acerca a esto ni compilado sin optimizar.
+const MAX_PROGRAM_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Qué se instala y dónde.
+#[derive(Debug, Clone)]
+pub struct Setup {
+    name: String,
+    folder: PathBuf,
+    from: PathBuf,
+}
+
+impl Setup {
+    /// ReWALL en este PC, con los programas que hay al lado de este.
+    pub fn of_this_pc() -> Result<Self, SetupError> {
+        let folder = KnownFolder::ProgramFiles;
+        // Del registro y no de la variable de entorno, que la puede cambiar el usuario.
+        let programs = LiveProbe
+            .known_folder(folder)
+            .and_then(|path| {
+                path.ok_or(ProbeError {
+                    what: ProbeSubject::Folder { folder },
+                    reason: ProbeReason::NotFound,
+                })
+            })
+            .map_err(SetupError::ProgramFiles)?;
+        let own = std::env::current_exe().map_err(|error| SetupError::Source {
+            path: PathBuf::from(CLI_PROGRAM),
+            reason: ProbeReason::windows_message(error.to_string()),
+        })?;
+        let from = own.parent().unwrap_or(&own);
+        Ok(Self::new(NAME, &programs.join(NAME), from))
+    }
+
+    /// Con otro nombre y otra carpeta, para los tests: nunca tocan una instalación real.
+    pub fn new(name: &str, folder: &Path, from: &Path) -> Self {
+        Self {
+            name: name.to_owned(),
+            folder: folder.to_owned(),
+            from: from.to_owned(),
+        }
+    }
+
+    /// Donde se instala.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+}
+
+/// Copia los programas, crea el servicio y lo arranca. La descripción del servicio, que enseña Windows,
+/// va en `lang`.
+pub fn install(setup: &Setup, lang: Lang) -> Result<(), Failure> {
+    if Service::open(&setup.name)?.is_some() {
+        return Err(SetupError::AlreadyInstalled.into());
+    }
+    let mut made = Made {
+        setup,
+        folder: false,
+        service: None,
+    };
+    build(&mut made, lang).map_err(|why| Failure {
+        why,
+        left: made.undo(),
+    })
+}
+
+/// Lo que ha creado una instalación, para deshacerlo.
+struct Made<'a> {
+    setup: &'a Setup,
+    folder: bool,
+    service: Option<Service>,
+}
+
+fn build(made: &mut Made<'_>, lang: Lang) -> Result<(), SetupError> {
+    let setup = made.setup;
+    // Se leen todos antes de crear nada.
+    let mut programs = Vec::new();
+    for name in PROGRAMS {
+        let path = setup.from.join(name);
+        match read_local_file(&path, MAX_PROGRAM_BYTES) {
+            Ok(bytes) => programs.push((setup.folder.join(name), bytes)),
+            Err(error) => {
+                let reason = error.reason;
+                return Err(SetupError::Source { path, reason });
+            }
+        }
+    }
+
+    // `create_dir` falla si ya hay algo con ese nombre. Hereda los permisos de `%ProgramFiles%`: solo
+    // escriben los administradores.
+    fs::create_dir(&setup.folder).map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => SetupError::FolderExists(setup.folder.clone()),
+        _ => SetupError::Write {
+            path: setup.folder.clone(),
+            error,
+        },
+    })?;
+    made.folder = true;
+    for (path, bytes) in programs {
+        write_new(&path, &bytes).map_err(|error| SetupError::Write { path, error })?;
+    }
+
+    let program = setup.folder.join(SERVICE_PROGRAM);
+    let new = NewService {
+        name: &setup.name,
+        description: description(lang),
+        program: &program,
+        depends_on: &DEPENDS_ON,
+        privileges: &PRIVILEGES,
+        restart_after: &RESTART_AFTER,
+        healthy_after: HEALTHY_AFTER,
+    };
+    let service = made.service.insert(Service::create(&new)?);
+    service.configure(&new)?;
+    service.start(SERVICE_LIMIT)?;
+    Ok(())
+}
+
+fn description(lang: Lang) -> &'static str {
+    lang.pick(
+        "Explica por qué un programa no tiene internet y qué lo bloquea.",
+        "Explains why a program has no internet access and what is blocking it.",
+    )
+}
+
+/// Un archivo nuevo, entero en el disco al volver.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+impl Made<'_> {
+    /// Borra lo creado y devuelve lo que no se ha podido.
+    fn undo(self) -> Vec<Leftover> {
+        let mut left = Vec::new();
+        if let Some(service) = self.service {
+            // Si no se para, se borra igual: desaparece cuando termine.
+            let _ = service.stop(SERVICE_LIMIT);
+            let deleted = service.delete().is_ok();
+            drop(service);
+            if !(deleted && wait_gone(&self.setup.name, FILE_LIMIT).unwrap_or(false)) {
+                left.push(Leftover::Service(self.setup.name.clone()));
+            }
+        }
+        if self.folder && remove_folder(&self.setup.folder).is_err() {
+            left.push(Leftover::Folder(self.setup.folder.clone()));
+        }
+        left
+    }
+}
+
+/// Para y borra el servicio y su carpeta. `false` si no había nada instalado.
+///
+/// Si ReWALL se cortó a la mitad de instalarse o de quitarse, también quita lo que quede.
+pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
+    // Primero, sin tocar nada: que sea todo de ReWALL y que se pueda borrar.
+    let service = Service::open(&setup.name)?;
+    if let Some(service) = &service {
+        let command = service.command()?;
+        let ours = quoted(&setup.folder.join(SERVICE_PROGRAM))?;
+        if !runs(&command, &ours) {
+            return Err(SetupError::ForeignService { command }.into());
+        }
+    }
+    let has_folder = has_folder(&setup.folder, service.is_some())?;
+    if has_folder {
+        check_not_in_use(&setup.folder)?;
+    }
+    let found = service.is_some() || has_folder;
+
+    let mut problem = None;
+    let mut left = Vec::new();
+    if let Some(service) = service {
+        remove_service(&service)?;
+        drop(service);
+        match wait_gone(&setup.name, FILE_LIMIT) {
+            Ok(true) => {}
+            Ok(false) => problem = Some(ServiceError::BeingDeleted.into()),
+            Err(error) => problem = Some(error.into()),
+        }
+        if problem.is_some() {
+            left.push(Leftover::Service(setup.name.clone()));
+        }
+    }
+    if has_folder && let Err(error) = remove_folder(&setup.folder) {
+        problem.get_or_insert(SetupError::Remove(error));
+        left.push(Leftover::Folder(setup.folder.clone()));
+    }
+    match problem {
+        Some(why) => Err(Failure { why, left }),
+        None => Ok(found),
+    }
+}
+
+/// ¿Ejecuta `command` el programa `ours` (entre comillas), con argumentos o sin ellos?
+fn runs(command: &str, ours: &str) -> bool {
+    let command = command.trim_start();
+    command
+        .get(..ours.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(ours))
+        && command
+            .get(ours.len()..)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// ¿Está la carpeta de ReWALL? Es suya si la usa su servicio y, si no lo hay, si tiene su programa o está
+/// vacía, que es lo que deja una instalación cortada. Un enlace no lo es: lo de ReWALL es una carpeta.
+fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> {
+    let foreign = || SetupError::ForeignFolder(folder.to_owned());
+    let kind = match fs::symlink_metadata(folder) {
+        Ok(data) => data.file_type(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(SetupError::Remove(error)),
+    };
+    if !kind.is_dir() || kind.is_symlink() {
+        return Err(foreign());
+    }
+    let empty = || fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none());
+    if used_by_service || folder.join(SERVICE_PROGRAM).is_file() || empty() {
+        Ok(true)
+    } else {
+        Err(foreign())
+    }
+}
+
+/// Comprueba que se podrá borrar cada archivo de la carpeta. El programa del servicio está en marcha: se
+/// suelta al pararlo.
+fn check_not_in_use(folder: &Path) -> Result<(), SetupError> {
+    /// `ERROR_SHARING_VIOLATION`: lo que da Windows al abrir para escribir un programa en marcha.
+    const SHARING_VIOLATION: i32 = 32;
+    for entry in fs::read_dir(folder).map_err(SetupError::Remove)? {
+        let entry = entry.map_err(SetupError::Remove)?;
+        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+        if !is_file || entry.file_name().eq_ignore_ascii_case(SERVICE_PROGRAM) {
+            continue;
+        }
+        // Se abre sin tocarlo. Otro error no dice que esté en uso.
+        let opened = insist(IN_USE_LIMIT, || {
+            match OpenOptions::new().write(true).open(entry.path()) {
+                Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) => Err(error),
+                _ => Ok(()),
+            }
+        });
+        if opened.is_err() {
+            return Err(SetupError::InUse {
+                program: entry.file_name().to_string_lossy().into_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Para el servicio y lo borra. Si no se puede borrar, lo deja como estaba.
+fn remove_service(service: &Service) -> Result<(), SetupError> {
+    let was_running = service.status()?.state != State::Stopped;
+    service.stop(SERVICE_LIMIT)?;
+    service.delete().map_err(|error| {
+        if was_running {
+            let _ = service.start(SERVICE_LIMIT);
+        }
+        error.into()
+    })
+}
+
+/// Borra la carpeta con lo que tenga, sin seguir enlaces.
+fn remove_folder(folder: &Path) -> io::Result<()> {
+    insist(FILE_LIMIT, || match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    })
+}
+
+/// Repite `attempt` hasta que salga bien o pase `limit`; entonces, su último error.
+fn insist<T>(limit: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match attempt() {
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            result => return result,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solo_es_nuestro_el_servicio_que_ejecuta_nuestro_programa() {
+        let ours = quoted(Path::new(r"C:\Program Files\ReWALL\rewall-service.exe")).unwrap();
+        for yes in [
+            r#""C:\Program Files\ReWALL\rewall-service.exe""#,
+            r#""c:\program files\rewall\REWALL-SERVICE.EXE""#,
+            r#""C:\Program Files\ReWALL\rewall-service.exe" --algo"#,
+        ] {
+            assert!(runs(yes, &ours), "{yes}");
+        }
+        for no in [
+            "",
+            r"C:\Program Files\ReWALL\rewall-service.exe",
+            r#""C:\Program Files\ReWALL\rewall-service.exe"x"#,
+            r#""C:\Program Files\ReWALL2\rewall-service.exe""#,
+            r#""C:\Program Files\ReWALL\otro.exe" "C:\Program Files\ReWALL\rewall-service.exe""#,
+            "ñññññññññññññññññññññññññññññññññññññññññññññññ",
+        ] {
+            assert!(!runs(no, &ours), "{no}");
+        }
+    }
+
+    #[test]
+    fn las_esperas_son_crecientes() {
+        assert!(RESTART_AFTER.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn el_de_este_pc_va_a_program_files() {
+        let setup = Setup::of_this_pc().unwrap();
+        assert_eq!(setup.name, "ReWALL");
+        assert!(setup.folder().ends_with(r"Program Files\ReWALL"));
+    }
+
+    #[test]
+    fn insiste_hasta_que_sale_o_se_acaba_el_tiempo() {
+        let mut attempts = 0;
+        let result = insist(Duration::from_secs(20), || {
+            attempts += 1;
+            if attempts < 3 {
+                Err(io::Error::other("ocupado"))
+            } else {
+                Ok(attempts)
+            }
+        });
+        assert_eq!(result.unwrap(), 3);
+        let failed: io::Result<()> = insist(Duration::ZERO, || Err(io::Error::other("ocupado")));
+        assert!(failed.is_err());
+    }
+}

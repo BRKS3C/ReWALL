@@ -8,7 +8,7 @@
 //! ([`LiveProbe::app_paths`]) y el aviso de Ctrl+C ([`console::CtrlC`]). Y [`read_local_file`]:
 //! la copia de `--state`, leída con las mismas reglas que lo demás (prompt 14c4). Y [`ui_lang`]:
 //! el idioma del usuario (18). Y [`pipe`]: el named pipe del servicio, con la comprobación de quién
-//! está al otro lado (22). Reglas (`CLAUDE.md`, "Convenciones"):
+//! está al otro lado (22). Y [`service`]: ser el servicio de Windows, y crearlo y quitarlo (24). Reglas (`CLAUDE.md`, "Convenciones"):
 //!
 //! - Cada bloque `unsafe` lleva un comentario `// SAFETY:` que explica por qué es correcto.
 //! - Los handles y la memoria de Windows se liberan con `Drop`, nunca a mano.
@@ -29,6 +29,7 @@ mod paths;
 mod pe;
 pub mod pipe;
 mod registry;
+pub mod service;
 mod services;
 mod sid;
 mod signature;

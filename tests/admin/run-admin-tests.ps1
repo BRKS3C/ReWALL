@@ -3,7 +3,8 @@
 # Se lanza desde una consola normal con la tarea \Claude\AdminRunner (tests/README.md):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 #
-# 1. cargo build -p rewall-cli (el test de why --watch lanza rewall.exe) y
+# 1. cargo build -p rewall-cli -p rewall-service (el test de why --watch lanza rewall.exe y los del
+#    servicio instalan los dos) y
 #    cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture
 #    La salida va a target\admin-tests.log.
 # 2. Restos: en una carpeta nueva de %TEMP% (fuera del repositorio), netsh wfp show filters
@@ -15,7 +16,9 @@
 #    cero.
 # 4. Named pipe (tests/admin/named_pipe.rs): que no quede ningun proceso, pipe, carpeta de
 #    %ProgramFiles%, archivo de %TEMP% ni tarea programada de los tests. Tiene que haber cero.
-# 5. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
+# 5. Servicio (tests/admin/servicio.rs): ningun servicio ReWALL-test* ni su clave del registro, y su
+#    carpeta y su proceso, con los del punto 4. Tiene que haber cero.
+# 6. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
 #    es un fallo, pero tampoco esta probado, y va al informe.
 # El resultado de los restos se anade al final del log. Sale con el codigo de cargo si los tests
 # fallan, con 1 si quedan restos o no se pudieron comprobar, y con 0 si todo va bien.
@@ -30,9 +33,9 @@ Set-Location $repo
 New-Item -ItemType Directory -Force (Join-Path $repo 'target') | Out-Null
 $log = Join-Path $repo 'target\admin-tests.log'
 
-# El test de "rewall why --watch" lanza target\debug\rewall.exe: se compila antes (sin cambios,
-# no hace nada).
-cmd /c "cargo build -p rewall-cli > target\admin-tests.log 2>&1"
+# El test de "rewall why --watch" lanza target\debug\rewall.exe, y los del servicio lo instalan con
+# rewall-service.exe: se compilan antes (sin cambios, no hace nada).
+cmd /c "cargo build -p rewall-cli -p rewall-service > target\admin-tests.log 2>&1"
 cmd /c "cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture >> target\admin-tests.log 2>&1"
 $testExit = $LASTEXITCODE
 
@@ -115,16 +118,40 @@ else {
 }
 Add-Content -Path $log -Value $pipeLine -Encoding ASCII
 
+# Servicios de prueba: los que ve Windows y las claves que queden en el registro.
+$serviceLeft = -1
+try {
+    $services = @(Get-CimInstance Win32_Service -ErrorAction Stop | Where-Object { $_.Name -like 'ReWALL-test*' })
+    $keys = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction Stop |
+        Where-Object { $_.PSChildName -like 'ReWALL-test*' })
+    $serviceLeft = $services.Count + $keys.Count
+}
+catch {
+    $serviceLeft = -1
+}
+if ($serviceLeft -lt 0) {
+    $serviceLine = 'RESTOS: no se pudieron comprobar los del servicio'
+}
+elseif ($serviceLeft -eq 0) {
+    $serviceLine = 'RESTOS: 0 del servicio (servicios y claves del registro)'
+}
+else {
+    $serviceLine = "RESTOS: del servicio, $serviceLeft entre servicios y claves del registro: QUEDAN RESTOS"
+}
+Add-Content -Path $log -Value $serviceLine -Encoding ASCII
+
 $notProven = @(Select-String -Path $log -Pattern '^NO PROBADO: ' | ForEach-Object { $_.Line })
 
 Write-Output "cargo test: codigo $testExit (log en target\admin-tests.log)"
 Write-Output $line
 Write-Output $certLine
 Write-Output $pipeLine
+Write-Output $serviceLine
 $notProven | ForEach-Object { Write-Output $_ }
 
 if ($testExit -ne 0) { exit $testExit }
 if ($found -ne 0) { exit 1 }
 if ($certExit -ne 0) { exit 1 }
 if ($pipeFailed -or $pipeLeft.Count) { exit 1 }
+if ($serviceLeft -ne 0) { exit 1 }
 exit 0

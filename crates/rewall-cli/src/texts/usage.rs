@@ -32,8 +32,8 @@ impl UsageError {
         match self {
             Self::UnknownCommand(command) => tr!(
                 lang,
-                "orden desconocida: «{command}». Las órdenes son why y status",
-                "unknown command: “{command}”. The commands are why and status"
+                "orden desconocida: «{command}». Las órdenes son why y status, y service para el desarrollo",
+                "unknown command: “{command}”. The commands are why and status, and service for development"
             ),
             Self::UnknownOption(option) => tr!(
                 lang,
@@ -105,6 +105,19 @@ impl UsageError {
                 lang,
                 "{option} es para why, no para status",
                 "{option} is for why, not for status"
+            ),
+            Self::ServiceAction => lang
+                .pick(
+                    "service instala o quita ReWALL: rewall service install o rewall service \
+                     uninstall",
+                    "service installs or removes ReWALL: rewall service install or rewall service \
+                     uninstall",
+                )
+                .to_owned(),
+            Self::NotForService(extra) => tr!(
+                lang,
+                "service no lleva nada más (sobra «{extra}»)",
+                "service does not take anything else (“{extra}” is one too many)"
             ),
         }
     }

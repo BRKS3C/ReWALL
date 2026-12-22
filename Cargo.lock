@@ -39,6 +39,7 @@ dependencies = [
  "rewall-diag",
  "rewall-model",
  "rewall-netsh",
+ "rewall-service",
  "rewall-sys",
  "serde",
  "serde_json",
@@ -83,6 +84,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rewall-service"
+version = "0.1.0"
+dependencies = [
+ "rewall-model",
+ "rewall-sys",
+]
+
+[[package]]
 name = "rewall-sys"
 version = "0.1.0"
 dependencies = [
@@ -100,6 +109,7 @@ dependencies = [
  "rewall-ipc",
  "rewall-model",
  "rewall-netsh",
+ "rewall-service",
  "rewall-sys",
  "serde_json",
 ]

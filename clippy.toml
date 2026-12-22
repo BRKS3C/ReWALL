@@ -1,0 +1,3 @@
+# Ver `[workspace.lints.clippy]` en Cargo.toml.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
