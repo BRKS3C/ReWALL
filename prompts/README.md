@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`14c6-appid-comparacion.md`](14c6-appid-comparacion.md).
+**Siguiente**: [`14c7-revisar-decisiones.md`](14c7-revisar-decisiones.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 14c6 | [Cómo casa WFP el `ALE_APP_ID` con letras no ASCII (D14)](14c6-appid-comparacion.md) | pendiente |
 | 14c7 | [Revisar con el usuario las decisiones pendientes (firma y modelo de amenazas)](14c7-revisar-decisiones.md) | pendiente |
 | 14d | [Fusionar la aceptación y cerrar la fase 1](14d-cierre-fase1.md) | pendiente |
 
