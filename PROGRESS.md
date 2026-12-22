@@ -5,8 +5,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Estado actual
 
-- **Fase**: 1 (diagnóstico de solo lectura) **cerrada el 2026-12-22**; empieza la 2 (servicio
-  y avisos).
+- **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35, aún sin
+  código. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
 - **Último hito**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
   cumplidos, los 25 hallazgos de la auditoría completa y los 4 del *diff review* arreglados,
   437 tests y 24 de administrador en verde, sin restos (informe
@@ -42,9 +42,26 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
   también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
   `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
-- **Siguiente paso**: `prompts/15-plan-fase2.md` (desglose de la fase 2 y sus prompts).
+- **Siguiente paso**: `prompts/16-prototipo-ui-slint-egui.md` (primera parte del prototipo que
+  decide D1).
 
 ## Historial
+
+### 2026-12-22 — Prompt 15: plan de la fase 2
+
+- **Aprobado por el usuario** el desglose de la fase 2: 20 prompts, del 16 al 35, ya creados y
+  en el índice (`prompts/README.md`). El primero es el prototipo de interfaz que decide D1.
+- **Decisiones** (en `PLANS.md`): D7 (LocalSystem con privilegios recortados), D10 (JSON con
+  longitud y versión), D18 (ventana mínima de solo lectura en la fase 2), D19 (cada usuario ve
+  solo los bloqueos de sus programas y los del sistema), D20 (probar en Windows 10 22H2 con una
+  máquina virtual, en el prompt 33) y D21 (historial de 30 días o 10 MB).
+- `PLANS.md` gana los criterios de aceptación de la fase 2, CA7 a CA13.
+- `THREAT-MODEL.md`, con el visto bueno del usuario: ya no cita la rama `proto/wfp-read`. El
+  comentario de `crates/rewall-sys/src/paths.rs` que remite a ella lo corrige el prompt 18.
+- Queda por preguntar al usuario, en el prompt 27: si los bloqueos de entrada también avisan.
+- **Tests**: no se han ejecutado (no cambia código).
+- Prompt 15 borrado (también del historial).
+- **Siguiente**: `prompts/16-prototipo-ui-slint-egui.md`.
 
 ### 2026-12-22 — Prompt 14d: fusión de la aceptación y cierre de la fase 1
 

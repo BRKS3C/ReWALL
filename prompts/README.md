@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`15-plan-fase2.md`](15-plan-fase2.md).
+**Siguiente**: [`16-prototipo-ui-slint-egui.md`](16-prototipo-ui-slint-egui.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 15 | [Plan de la fase 2: desglose y prompts](15-plan-fase2.md) | pendiente |
 | 16 | [Prototipo de interfaz (1/2): Slint y egui](16-prototipo-ui-slint-egui.md) | pendiente |
 | 17 | [Prototipo de interfaz (2/2): Win32, medición y elección (D1)](17-prototipo-ui-win32-eleccion.md) | pendiente |
 | 18 | [Textos en español e inglés (1/2): idioma y motor de diagnóstico](18-textos-diagnostico.md) | pendiente |
