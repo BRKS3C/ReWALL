@@ -21,6 +21,7 @@ roxmltree = "0.21"
 rewall-model = { path = "crates/rewall-model" }
 rewall-netsh = { path = "crates/rewall-netsh" }
 rewall-diag = { path = "crates/rewall-diag" }
+rewall-ipc = { path = "crates/rewall-ipc" }
 rewall-sys = { path = "crates/rewall-sys" }
 rewall-cli = { path = "crates/rewall-cli" }
 

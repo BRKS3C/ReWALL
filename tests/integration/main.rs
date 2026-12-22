@@ -6,6 +6,7 @@ mod cli_idiomas;
 mod cli_json;
 mod diag_amwall;
 mod golden;
+mod ipc_amwall;
 mod live_probe;
 mod logo;
 mod netsh_amwall;

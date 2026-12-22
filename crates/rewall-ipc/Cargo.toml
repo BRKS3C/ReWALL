@@ -1,0 +1,15 @@
+[package]
+name = "rewall-ipc"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rewall-model.workspace = true
+rewall-diag.workspace = true
+serde.workspace = true
+# `float_roundtrip`: un número con decimales de un filtro llega igual que salió.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
