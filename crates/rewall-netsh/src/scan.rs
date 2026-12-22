@@ -49,6 +49,10 @@ pub(crate) fn check(xml: &str) -> Result<(), NetshError> {
 /// tramo de texto entre dos marcas (también si solo son espacios: roxmltree los guarda). Se
 /// para en cuanto pasa de `max_nodes` o encuentra una etiqueta con una declaración `xmlns` o
 /// con más de [`MAX_ATTRIBUTES`] atributos.
+///
+/// Tiene que cortar las marcas donde las corta roxmltree: si diera una por cerrada antes de
+/// tiempo, unas comillas sueltas en lo que sigue esconderían las etiquetas de verdad (revisión
+/// de la rama, prompt 14d).
 fn scan(bytes: &[u8], max_nodes: u64) -> Result<u64, NetshError> {
     let too_many = || NetshError::TooManyNodes { max: MAX_NODES };
     let mut nodes: u64 = 1;
@@ -61,7 +65,9 @@ fn scan(bytes: &[u8], max_nodes: u64) -> Result<u64, NetshError> {
         }
         let rest = &bytes[start..];
         let (len, node) = if rest.starts_with(b"<!--") {
-            (find(rest, b"-->").map(|i| i + 3), true)
+            // El cierre se busca tras el `<!--`, como roxmltree: `<!-->` no es un comentario
+            // cerrado.
+            (find(&rest[4..], b"-->").map(|i| i + 7), true)
         } else if rest.starts_with(b"<![CDATA[") {
             // roxmltree lo junta con el texto de al lado: contarlo aparte solo cuenta de más.
             (find(rest, b"]]>").map(|i| i + 3), true)
@@ -190,6 +196,24 @@ mod tests {
                 assert_eq!(counted, real, "{xml}");
             }
         }
+    }
+
+    /// Revisión de la rama (prompt 14d): para roxmltree, el comentario `<!-->…-->` acaba en el
+    /// segundo `-->`. Si el recorrido lo da por cerrado en el primero, el `<x "` de dentro abre
+    /// unas comillas falsas que esconden las etiquetas de verdad, y los topes no se comprueban.
+    #[test]
+    fn regresion_las_comillas_de_un_comentario_no_esconden_etiquetas() {
+        let document = |tag: &str| format!("<wfpstate><!--><x \" -->{tag}<!--\" >--></wfpstate>");
+        // El documento, la raíz, dos comentarios y la etiqueta.
+        assert_eq!(real_nodes(&document("<a/>")), 5);
+        let xmlns = document("<a xmlns:b='u'/>");
+        assert!(matches!(check(&xmlns), Err(NetshError::Namespace { .. })));
+        let attributes: String = (0..=MAX_ATTRIBUTES).map(|i| format!(" a{i}='1'")).collect();
+        let many = document(&format!("<a{attributes}/>"));
+        assert!(matches!(
+            check(&many),
+            Err(NetshError::TooManyAttributes { .. })
+        ));
     }
 
     #[test]
