@@ -17,7 +17,6 @@ use rewall_model::{
     LayerInfo, MatchType, NetEvent, NetEventKind, Provider, RequestedWeight, SubLayer, UtcTime,
 };
 use windows::Wdk::System::SystemServices::RtlValidRelativeSecurityDescriptor;
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_BYTE_ARRAY6_TYPE, FWP_BYTE_ARRAY16_TYPE, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE,
     FWP_CONDITION_VALUE0, FWP_DATA_TYPE, FWP_DOUBLE, FWP_EMPTY, FWP_FLOAT, FWP_INT8, FWP_INT16,
@@ -34,13 +33,15 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_PROVIDER0, FWPM_SUBLAYER0,
 };
 use windows::Win32::Security::Authorization::{
-    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW, SDDL_REVISION_1,
+    ConvertSecurityDescriptorToStringSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
-    DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, IsValidSid, OWNER_SECURITY_INFORMATION,
+    DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
     PSECURITY_DESCRIPTOR, PSID, SACL_SECURITY_INFORMATION, SID,
 };
 use windows::core::{GUID, PWSTR};
+
+use crate::sid::{self, LocalString};
 
 /// Bytes que quedan por copiar en una lectura de WFP. Cada objeto, condición, texto y blob se
 /// cobra **antes** de copiarlo.
@@ -135,41 +136,17 @@ unsafe fn blob(p: *const FWP_BYTE_BLOB, budget: &mut Budget) -> Converted<Option
     Ok(Some(bytes.to_vec()))
 }
 
-/// Una cadena que reservó Windows con `LocalAlloc`; se libera con `LocalFree` al soltarla.
-struct LocalString(PWSTR);
-
-impl Drop for LocalString {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: la cadena la reservó `ConvertSidToStringSidW` o
-            // `ConvertSecurityDescriptorToStringSecurityDescriptorW`, que piden liberarla con
-            // `LocalFree`, y este guardián es su único dueño.
-            unsafe { LocalFree(Some(HLOCAL(self.0.0.cast()))) };
-        }
-    }
-}
-
 /// Un SID como texto (`S-1-5-18`). `Ok(None)` si no es válido.
 ///
 /// # Safety
 /// `p` es nulo o apunta a un SID de WFP: al menos sus 8 bytes de cabecera y las
 /// subautoridades que dice tener.
 unsafe fn sid_text(p: *const SID, budget: &mut Budget) -> Converted<Option<String>> {
-    if p.is_null() {
+    // SAFETY: lo garantiza quien llama; un puntero nulo da `None`.
+    let Some(out) = (unsafe { sid::to_local_string(PSID(p.cast_mut().cast())) }) else {
         return Ok(None);
-    }
-    let sid = PSID(p.cast_mut().cast());
-    // SAFETY: `IsValidSid` lee la cabecera y comprueba la revisión y el número de
-    // subautoridades (como mucho 15: 68 bytes); WFP da el SID entero.
-    if !unsafe { IsValidSid(sid) }.as_bool() {
-        return Ok(None);
-    }
-    let mut out = LocalString(PWSTR::null());
-    // SAFETY: SID válido y una salida válida, que libera `out`.
-    if unsafe { ConvertSidToStringSidW(sid, &mut out.0) }.is_err() {
-        return Ok(None);
-    }
-    // SAFETY: si tuvo éxito, `out` es una cadena terminada en cero.
+    };
+    // SAFETY: `out` es una cadena terminada en cero.
     unsafe { text(out.0, budget) }.map(Some)
 }
 

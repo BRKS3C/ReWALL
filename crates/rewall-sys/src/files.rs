@@ -144,6 +144,11 @@ pub(crate) enum OpenError {
 }
 
 impl OpenError {
+    /// El error de una función de Windows.
+    pub(crate) fn from_windows(error: &windows::core::Error) -> Self {
+        Self::Win32(WIN32_ERROR::from_error(error).unwrap_or(WIN32_ERROR(0)))
+    }
+
     /// El motivo, para un [`ProbeError`].
     pub(crate) fn reason(self) -> ProbeReason {
         match self {
@@ -328,9 +333,7 @@ fn open_root(root: &[u16]) -> Result<OwnedHandle, OpenError> {
     };
     match handle {
         Ok(handle) => Ok(OwnedHandle(handle)),
-        Err(e) => Err(OpenError::Win32(
-            WIN32_ERROR::from_error(&e).unwrap_or(WIN32_ERROR(0)),
-        )),
+        Err(e) => Err(OpenError::from_windows(&e)),
     }
 }
 
@@ -466,7 +469,7 @@ fn check_attributes(handle: &OwnedHandle) -> Result<u32, OpenError> {
             u32::try_from(std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>()).unwrap_or(0),
         )
     }
-    .map_err(|e| OpenError::Win32(WIN32_ERROR::from_error(&e).unwrap_or(WIN32_ERROR(0))))?;
+    .map_err(|e| OpenError::from_windows(&e))?;
     reparse_policy(info.FileAttributes, info.ReparseTag)?;
     Ok(info.FileAttributes)
 }

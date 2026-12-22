@@ -23,7 +23,6 @@
 
 mod convert;
 mod events;
-mod token;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -53,8 +52,8 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
 use windows::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 use windows::core::{HRESULT, PCWSTR};
 
+pub use crate::token::is_elevated;
 pub use events::{DEFAULT_CHANNEL_CAPACITY, MAX_EVENT_BYTES, NetEventSubscription, subscribe};
-pub use token::is_elevated;
 
 /// Lo más que se copia de WFP en una lectura ([`Engine::snapshot`], una enumeración o
 /// [`Engine::filter_by_id`]): 256 MiB, lo mismo que se deja leer de una copia de netsh

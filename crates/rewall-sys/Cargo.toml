@@ -16,6 +16,8 @@ test-support = ["windows/Win32_System_Ioctl"]
 
 [dependencies]
 rewall-model.workspace = true
+# Solo por `VerifiedClient`: lo implementa el cliente verificado del pipe (R30).
+rewall-ipc.workspace = true
 
 # ReWALL es solo para Windows (R33): `windows` va siempre.
 windows = { workspace = true, features = [
@@ -34,7 +36,9 @@ windows = { workspace = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_IO",
+    "Win32_System_Pipes",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Rpc",
     "Win32_System_Services",
     "Win32_System_Threading",
