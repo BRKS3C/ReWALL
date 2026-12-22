@@ -86,7 +86,7 @@ quedan 11 hallazgos, todos de `rewall-sys` (14c4 y 14c5). El 14c2 descubrió en 
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14c4-sys-archivos.md`.
+- **Siguiente paso**: `prompts/14c5-sys-firma.md`.
 
 ## Historial
 
