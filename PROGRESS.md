@@ -31,58 +31,12 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
   regla de `FwpmGetAppIdFromFileName0` para una carpeta con `Ñ` no casa, y el simulador lo dice.
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
   `why --watch`, `status` y `--state`).
-- **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
-  W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
-  administrador. **Pendiente de que lo revise**: I21 (`(assumed)`), que ahora dice que lo hace
-  cumplir `CreateDirectoryW` y no `Test-Path` (lo propuso el *diff review* del prompt 10c), e
-  I28–I30 y la nota de los *sinks* de S2 (`(assumed)`, del prompt 11): lectura de WFP de solo
-  lectura, presupuesto de 256 MiB por lectura, descriptores validados contra su blob, y que los
-  nombres de la API pueden traer caracteres de control que hay que limpiar (prompt 13). Y, del
-  prompt 12 (`(assumed)`): la excepción de `test_support` en I28, I31 (el *callback* de la
-  suscripción nunca espera ni deja salir un pánico, y la cola tiene tope de eventos y de
-  bytes), I32 (solo los campos que marcan las flags del evento) e I33 (la tabla de descartes
-  agrupados: el ruido sin destino y, llena, sale lo visto hace más tiempo, primero el ruido).
-  Y, del prompt 13 (`(assumed)`): S4 con sus entradas, I34 (textos de fuera limpios antes de
-  imprimirlos: resuelve la nota de S2), I35 (rutas solo locales al buscar un programa), I36
-  (tope de 32 candidatos y aviso si se eligió por las reglas o los descartes), I37 (caché en
-  `--watch` y `--last`), I38 (caché y tope de 256 dueños en `status`), los añadidos de S2
-  (App Paths, Ctrl+C) y G1. **Propuesta del prompt 14c1** (sin escribir en el modelo, porque
-  sus cambios los revisa el usuario): añadir a I33 el tope de bytes de la tabla de descartes
-  (`DropGroups::MAX_BYTES`, 16 MiB) y a I37 e I38 el de la caché (`MAX_CACHED_BYTES`, 16 MiB,
-  lo que no cabe se cuenta y se dice), y a I38 que el trabajo de `status` es lineal en la foto.
-  **Propuesta del prompt 14c2** (tampoco escrita): en I13, que los programas que deja sin mirar
-  el tope `MAX_OWN_PROGRAMS` también impiden el «no instalado» (`MoreProgramsUnchecked`); y una
-  invariante para el `ALE_APP_ID`: nunca se compara con la minúscula Unicode, y lo que solo
-  casa plegando letras no ASCII da «depende» (`rewall_diag::appid`, D14). **El 14c6 la
-  cambia** (tampoco escrita): se compara byte a byte con la ruta como la escribe el kernel, y
-  «depende» queda solo para letras plegables fuera del latín, el griego y el cirílico; y en I28,
-  que la excepción de `test_support` admite además limitar el bloqueo de prueba a un programa.
-  **Propuesta del prompt 14c3** (tampoco escrita): en I5, que los nombres de los errores de
-  `roxmltree` también se recortan (`error.rs` `xml_message`); una invariante nueva en S1: antes
-  de analizar, `scan::check` rechaza el texto con más de `MAX_NODES` nodos (2²⁴), con `xmlns`,
-  con una etiqueta de más de `MAX_ATTRIBUTES` (16) atributos o con más de `MAX_EQUALS_SIGNS`
-  (2²⁰) signos `=`, y `nodes_limit` queda como segunda barrera; y en I34, cambiar
-  `display_text_lines` (ya no existe) por `ambiguous_text` (cada ruta se limpia antes de la
-  plantilla) y añadir que U+2028 y U+2029 cuentan como control.
-  **Propuesta del prompt 14c4** (tampoco escrita): en I23, que cada elemento se abre con
-  `FILE_COMPLETE_IF_OPLOCKED` (un oplock que se rompería da «no se sabe», sin esperar a su
-  dueño), que ninguna carpeta del camino puede distinguir mayúsculas (`FileCaseSensitiveInfo`)
-  y que el último elemento, si se lee su contenido, se abre sin `FILE_SHARE_WRITE` (con un
-  escritor, «no se sabe»); en I24, que por eso la firma y la versión salen del mismo
-  contenido; en I1, que la copia de la CLI la limita `rewall_sys::read_local_file` (tope de
-  bytes antes de leer) además de `check_size`; y una invariante nueva en S4: la copia de
-  `--state` solo se lee con `rewall_sys::read_local_file` (I6, I23), nunca con `File::open` ni
-  con `read_state_file`, que queda para rutas de confianza.
-  **Propuesta del prompt 14c5** (tampoco escrita): en I24, que la firma solo se verifica si el
-  handle es un PE (`pe::is_image`; el SIP de MSI lee la firma abriendo el nombre) y que lo
-  hace cumplir `signature.rs` `verify_file` (`signature` ya solo existe en los tests); en I26,
-  que "el mismo firmante" es el mismo DN del certificado que firma y la misma clave de la raíz
-  (`signature.rs` `SignerId`); una invariante nueva en S2: una firma solo es válida si cada
-  cadena del firmante acaba en un certificado de `LocalMachine\Root` (`signature.rs` `verify`,
-  `Roots::contains_root_of`); y, en lo que corre como administrador, que
-  `tests/admin/certificados-de-prueba.ps1` solo firma dentro de su carpeta de `%TEMP%`, sin
-  enlaces, y borra las claves antes de confiar en las raíces de prueba.
-  Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
+- **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado entero por el usuario**: el 2026-12-20,
+  W1–W8, V1–V5, I23–I27 y N1; el 2026-12-22 (prompt 14c7) dio por buenas todas las que llevaban
+  `(assumed)` (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó las propuestas de
+  los prompts 14c1 a 14c6, ya escritas (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26,
+  I28, I33, I34, I37 e I38). No rechazó ninguna ni queda ninguna pendiente.
+  Quedan los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
   pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no tienen
@@ -111,13 +65,21 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: a petición del usuario,
-  `prompts/14c7-revisar-decisiones.md`: el usuario decide las tres decisiones del 14c5 que
-  tomó Claude solo (cómo se reprodujo el fallo de las raíces del usuario, solo PE sin nombre
-  imposible de abrir, y DN y raíz para el `.mui`) y las propuestas sin escribir y las
-  invariantes `(assumed)` de `THREAT-MODEL.md`. Luego, el 14d.
+- **Siguiente paso**: `prompts/14d-cierre-fase1.md` (*diff review* de la rama, fusión en
+  `main` y cierre de la fase 1).
 
 ## Historial
+
+### 2026-12-22 — Prompt 14c7: decisiones del usuario (firma y modelo de amenazas)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), solo documentos: el usuario aceptó las
+  tres decisiones del 14c5 como están (D15 a D17 en `PLANS.md`), aprobó las propuestas de los
+  prompts 14c1 a 14c6 para `THREAT-MODEL.md` y dio por buenas todas las invariantes
+  `(assumed)`. Antes de escribirlas se comprobó en el código cada función y constante que citan.
+- Ninguna respuesta pide cambiar código: no hay prompt 14c8.
+- **Tests**: no se han ejecutado (no cambia código). Los últimos, los del 14c6, en verde.
+- Prompt 14c7 borrado (también del historial de la rama).
+- **Siguiente**: `prompts/14d-cierre-fase1.md`.
 
 ### 2026-12-22 — Prompt 14c6: cómo casa WFP el `ALE_APP_ID` (D14)
 

@@ -375,6 +375,10 @@ sin certificados de prueba).
 - **Consecuencia para el usuario**: un archivo que no es un ejecutable sale con la firma «no
   se sabe»; una firma cuya raíz solo admite el usuario sale «no válida», y su `.mui` no se usa.
   Los programas de Windows siguen saliendo traducidos.
+- **Decisiones del usuario** (2026-12-22, prompt 14c7): aceptó las tres como están, sin cambiar
+  código: cómo se reprodujo `F-49de038701` (D15), verificar solo ejecutables sin pasar además un
+  nombre imposible de abrir (D16) y comparar el DN y la raíz para el `.mui` (D17). Motivos en
+  `PLANS.md`, "Decisiones tomadas".
 
 **Refutados o sin efecto de seguridad** (una línea y su motivo; el detalle, en `FINAL-REPORT.md`):
 
@@ -402,5 +406,6 @@ resolvió con la comprobación de dependencias (0 avisos).
 **No se fusiona todavía**: los 25 hallazgos de la auditoría están arreglados (el 14c1, 4; el
 14c2, 3; el 14c3, 7, más uno nuevo; el 14c4, 7, y el 14c5, 4), cada uno con su test, y ninguno
 se ha aceptado sin arreglar. El 14c6 cerró la decisión del hallazgo 11 (WFP compara el
-`ALE_APP_ID` byte a byte). Faltan el 14c7, en el que el usuario revisa las decisiones
-pendientes, y el 14d, que repasa la rama con un *diff review* y la fusiona.
+`ALE_APP_ID` byte a byte). En el 14c7, el usuario aceptó las decisiones del
+14c5 (D15 a D17) y aprobó los cambios pendientes de `THREAT-MODEL.md`. Falta el 14d, que repasa
+la rama con un *diff review* y la fusiona.
