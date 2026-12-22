@@ -5,32 +5,13 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Estado actual
 
-- **Fase**: 1. Diagnóstico de solo lectura.
-- **Último hito**: prompt 14 (aceptación de la fase 1), **sin fusionar**: la rama
-  `feat/fase1-aceptacion` está subida con CA4, CA5 y CA6 cumplidos y medidos (informe
-  `tests/reports/2026-12-20-feat-fase1-aceptacion.md`: 374 tests y 14 de administrador en
-  verde, sin restos; cada orden en vivo, menos de 120 ms) y el arreglo del proveedor de
-  Windows de *edge traversal* (cambia de GUID en cada arranque y salía como de otro programa).
-  La **auditoría completa** (prompt 14b, 2026-12-21; 15 unidades, segunda pasada, rondas 1 y 2,
-  *parsers*, *history lens* y variantes; 0 avisos de dependencias) está **hecha**: 25 hallazgos
-  (4 medios, 21 bajos, ninguno alto ni crítico), todos por arreglar; resumen en el informe de
-  la rama y detalle en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\FINAL-REPORT.md`.
-  Los arreglos van en los prompts `14c1` a `14c5`, el `14c6` comprobó cómo casa WFP el
-  `ALE_APP_ID` (D14), y la fusión y el cierre de la fase 1, en el 14d.
-  **Hecho el 14c1** (2026-12-22): arreglados los 4 topes de recursos de `rewall-diag`
-  (simulador, `status`, caché y tabla de descartes). **Hecho el 14c2** (2026-12-22): los 3 del
-  dueño y de la comparación de rutas. **Hecho el 14c3** (2026-12-22): los 7 del lector de netsh
-(errores sin recortar, sin tope de nodos, coste cuadrático) y de la lista de ambiguos de la
-CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+2028/U+2029.
-  **Hecho el 14c4** (2026-12-22): los 7 de cómo abre los archivos `rewall-sys` (oplocks,
-  `FILE_SHARE_WRITE`, carpetas que distinguen mayúsculas) y de la lectura de la copia de
-  `--state`. **Hecho el 14c5** (2026-12-22): los 4 de la firma digital (solo PE, raíz del
-  equipo y el firmante del `.mui` por DN y raíz): **los 25 hallazgos están arreglados**. El 14c2 descubrió en vivo que el
-  kernel no escribe el `appId` como `FwpmGetAppIdFromFileName0` (pliega `Ñ` → `ñ`, no el signo
-  Kelvin). **Hecho el 14c6** (2026-12-22): WFP compara byte a byte (D14 cerrada), así que una
-  regla de `FwpmGetAppIdFromFileName0` para una carpeta con `Ñ` no casa, y el simulador lo dice.
-  Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
-  `why --watch`, `status` y `--state`).
+- **Fase**: 1 (diagnóstico de solo lectura) **cerrada el 2026-12-22**; empieza la 2 (servicio
+  y avisos).
+- **Último hito**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
+  cumplidos, los 25 hallazgos de la auditoría completa y los 4 del *diff review* arreglados,
+  437 tests y 24 de administrador en verde, sin restos (informe
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md`). El binario `rewall` tiene `why`,
+  `why --last`, `why --watch`, `status` y `--state`.
 - **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado entero por el usuario**: el 2026-12-20,
   W1–W8, V1–V5, I23–I27 y N1; el 2026-12-22 (prompt 14c7) dio por buenas todas las que llevaban
   `(assumed)` (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó las propuestas de
@@ -61,14 +42,27 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
   (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
   también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
   `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
-- **Resuelto en la rama** (prompt 14): el proveedor `{0170acd2…}` «Microsoft Corporation» que
-  `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
-  reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
-  conocidos").
-- **Siguiente paso**: `prompts/14d-cierre-fase1.md` (*diff review* de la rama, fusión en
-  `main` y cierre de la fase 1).
+- **Siguiente paso**: `prompts/15-plan-fase2.md` (desglose de la fase 2 y sus prompts).
 
 ## Historial
+
+### 2026-12-22 — Prompt 14d: fusión de la aceptación y cierre de la fase 1
+
+- ***Diff review* de la rama**: 4 hallazgos bajos, arreglados con su test escrito antes: el
+  recorrido previo del XML no cortaba `<!-->` como `roxmltree` (`8f5b8c2`), el coste de
+  comparar candidatos en `resolve` (`c043db5`), los proveedores repetidos en `status`
+  (`de8a666`) y la ruta del programa del dueño plegada en Unicode (`09f10f4`). Los dos primeros
+  los habían introducido arreglos de la auditoría. La segunda vuelta, sin hallazgos.
+- **Fusionada** `feat/fase1-aceptacion` en `main` y borrada. Borrada también `proto/wfp-read`
+  (último commit `4658b11`): su código está en `rewall-sys`, y sus resultados, en `SKILLS.md`.
+- Fase 1 cerrada en `PLANS.md`. Creado `prompts/15-plan-fase2.md`.
+- `THREAT-MODEL.md` aún cita la rama borrada: el prompt 15 propone al usuario quitarlo.
+- **Tests**: `scripts/check.ps1` en verde (437); tests de administrador, 24, y los 62 de
+  integración, elevados, sin restos. `Cargo.lock` no cambia.
+- Prompt 14d borrado (también del historial, que se reescribió: cambiaron los SHA desde el
+  2026-12-21, ya corregidos aquí y en el informe; los mensajes de commit conservan los de
+  antes).
+- **Siguiente**: `prompts/15-plan-fase2.md`.
 
 ### 2026-12-22 — Prompt 14c7: decisiones del usuario (firma y modelo de amenazas)
 

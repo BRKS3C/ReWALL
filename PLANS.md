@@ -305,8 +305,8 @@ rewall-netsh (XML de netsh) ──────────►                   
 | `rewall-ui` | Bandeja, avisos y, más adelante, la ventana | 2 |
 | `rewall-tests` | La carpeta `tests/` como crate: `integration/` (siempre) y `admin/` (con la *feature* `admin-tests`), ver `tests/README.md` | 1 |
 
-El código de `prototypes/wfp-read` (rama `proto/wfp-read`) se porta a `rewall-sys`; la rama no
-se fusiona.
+El código de la prueba de concepto `wfp-read` se portó a `rewall-sys`; su rama no se fusionó y
+se borró al cerrar la fase 1 (`SKILLS.md`, "Prueba de concepto `wfp-read`").
 
 ### CLI (fase 1)
 
@@ -456,6 +456,9 @@ Ajustadas a lo aprendido en el prompt 02. Cada fase termina con sus criterios cu
 tests en verde y su informe en `tests/reports/`.
 
 ### Fase 1 — Diagnóstico de solo lectura
+
+**Hecha el 2026-12-22** (prompt 14d): CA1–CA6 cumplidos, auditoría completa con sus 25
+hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacion.md`.
 
 `rewall why` y `rewall status` explican por qué un programa no tiene red sin tocar nada.
 - Cambios respecto a la especificación: además de `--last`, **análisis estático**

@@ -74,8 +74,8 @@ Es lo que ReWALL debe automatizar.
 ## WFP: arbitraje y API
 
 Investigado en el prompt 02 (2026-12-18) con la documentación de Microsoft, la cabecera
-`fwpmu.h` del Windows SDK 10.0.26100 y la prueba de concepto `prototypes/wfp-read` (rama
-`proto/wfp-read`). Lo marcado con ⚠️ sale de la documentación o se deduce de ella, pero **no
+`fwpmu.h` del Windows SDK 10.0.26100 y la prueba de concepto `wfp-read` (ver su sección). Lo
+marcado con ⚠️ sale de la documentación o se deduce de ella, pero **no
 se ha probado** en este PC.
 
 **Fuentes** (Microsoft Learn, consultadas el 2026-12-18):
@@ -724,11 +724,11 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-19 (prompt 06) con el fixture y con la copia original sin
   anonimizar (BOM, basura y secciones extra): mismos recuentos.
 
-### Prueba de concepto `wfp-read` (rama `proto/wfp-read`)
-- **Cómo**: ver `prototypes/wfp-read/README.md`. Rust con el crate `windows` 0.101. Todo el
-  `unsafe` está en `src/wfp.rs`, y la memoria y los handles se liberan con `Drop`. Se ejecuta
-  como administrador con la tarea `\Claude\AdminRunner` (ver "Claude: herramientas para
-  trabajar mejor") y escribe su salida en un archivo fuera del repositorio, porque lleva rutas
+### Prueba de concepto `wfp-read`
+- **Qué fue**: un programa de solo lectura de WFP en Rust, con el crate `windows` 0.101. Su
+  código está portado a `rewall-sys`, y la rama `proto/wfp-read` se borró el 2026-12-22, al
+  cerrar la fase 1 (último commit: `4658b11`). Se ejecutaba como administrador con la tarea `\Claude\AdminRunner` (ver "Claude: herramientas para
+  trabajar mejor") y escribía su salida en un archivo fuera del repositorio, porque lleva rutas
   e IP reales.
 - **Resultados en este PC** (Windows 11, 2026-12-18):
   - Sin administrador, `FwpmEngineOpen0` funciona, pero `FwpmEngineGetOption0` devuelve 5
@@ -1079,6 +1079,14 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
      hallazgos"); 4: el paquete no tenía todo el cambio (es un fallo).
   4. Al informe de `tests/reports/`: el código del `gate` y cada hallazgo, bloquee o no.
   - Trabajo sin commit: `--head WORKTREE`.
+  - Tras una auditoría completa, `build-packet.cjs` lleva además `--baseline
+    "$LOCALAPPDATA/security-audit/ReWALL/2026-12-21-fase1/report/baseline.json"` (la de la
+    fase 1; si hay otra más nueva, esa): el paquete trae los hallazgos ya conocidos de esos
+    archivos, y el revisor mira si alguno sigue abierto.
+  - Rama grande: por defecto el paquete solo lleva 160 KB de diff y dice cuántas líneas deja
+    fuera. Se rehace con `--max-diff-bytes 600000`.
+  - Un arreglo también se revisa: en el prompt 14d, dos de los cuatro hallazgos los habían
+    introducido arreglos de la auditoría. Se repite la revisión hasta que sale sin hallazgos.
 - **Cómo, dependencias**: `node "$S/deps/scan-deps.cjs" --repo . --out "$OUT" --advisories --yes`,
   y leer `$OUT/deps.md`. Un aviso no es aún un hallazgo: si sale alguno, se decide si el
   código de ReWALL llega a lo afectado; si llega, es un bug.
@@ -1284,10 +1292,9 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 ### Restaurar el proyecto en un PC nuevo
 - **Cuándo**: después de formatear o en otro PC.
 - **Qué hay en GitHub**: todo el proyecto. Código, documentación, fixtures anonimizados,
-  goldens, informes de tests, las ramas (`main`, `feat/program-identity` y `proto/wfp-read`)
-  y la copia del ejecutor de administrador (`scripts\claude-admin\`).
+  goldens, informes de tests, `main` y las ramas de trabajo que haya abiertas, y la copia del ejecutor de administrador (`scripts\claude-admin\`).
 - **Qué no está, a propósito**:
-  - `target\` y `prototypes\` (solo compilación): se rehacen con `cargo build`.
+  - `target\` (solo compilación): se rehace con `cargo build`.
   - `graphify-out\` y los hooks de `.git\hooks`: se rehacen con la receta "graphify".
   - `%LOCALAPPDATA%\wfp-backup-2026-12-18`, el estado real de WFP sin anonimizar (rutas de
     usuario, SID y nombre del equipo): nunca se sube (`CLAUDE.md`, "Datos personales"). Su
@@ -1358,11 +1365,12 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Reescribir solo `main` (`-- main`). Con `-- --all` también se reescribe `origin/main` y
     `--force-with-lease` falla.
   - Cambian los SHA de todos los commits: otra copia del repositorio hay que volver a
-    clonarla.
+    clonarla. Los que citan los informes y `PROGRESS.md` se corrigen después, emparejando
+    cada commit viejo con el nuevo por su fecha de autor y su asunto (prompt 14d).
   - GitHub sigue sirviendo los commits huérfanos a quien conozca su SHA hasta su limpieza
     interna. Para borrarlos en el acto: soporte de GitHub o recrear el repositorio.
   - `git filter-repo` no está instalado; `filter-branch` basta para repositorios pequeños.
-  - **Otras ramas**: si una rama viva (por ejemplo, `proto/wfp-read`) contiene el prompt en
+  - **Otras ramas**: si una rama viva contiene el prompt en
     su historial (`git log --all --oneline -- "$P"`), después de subir `main` se reescribe
     también: el mismo `filter-branch` con `-- <rama>` (antes, `rm -rf .git/refs/original`) y
     `git push --force-with-lease=<rama>:<sha remoto> origin <rama>`. Los commits que comparte
