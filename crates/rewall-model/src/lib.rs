@@ -35,6 +35,7 @@ pub mod probe;
 mod probe_error;
 mod snapshot;
 pub mod wellknown;
+mod wfp_reason;
 pub mod work;
 
 pub use action::{ActionStrength, ActionType, FilterAction};
@@ -55,3 +56,4 @@ pub use probe_error::{
     WindowsCode, WindowsError,
 };
 pub use snapshot::{SnapshotParts, WfpSnapshot};
+pub use wfp_reason::WfpReason;

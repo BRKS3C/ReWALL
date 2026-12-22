@@ -6,16 +6,18 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{
-    CachedProbe, Diagnosis, DiagnosisJson, DropGroup, DropGroups, EventClass, Grouped, NoiseReason,
-    Query, TextOptions, app_id_key, classify_event, display_text, explain_event, explain_program,
+    CachedProbe, Diagnosis, DiagnosisJson, DropGroup, DropGroups, EventClass, Grouped, Query,
+    TextOptions, app_id_key, classify_event, display_text, explain_event, explain_program,
     group_events, json_for_terminal, render_text_with,
 };
-use rewall_model::{NetEvent, NetEventKind, UtcTime, WfpSnapshot};
+use rewall_model::{Lang, NetEvent, NetEventKind, UtcTime, WfpSnapshot};
 use serde::Serialize;
 
-use crate::args::{Protocol, WhyArgs, WhyMode};
+use crate::args::{Protocol, UsageError, WhyArgs, WhyMode};
 use crate::resolve::{Candidate, NotFoundReason, ProgramFilter, Resolution, resolve};
 use crate::system::{Next, System};
+use crate::texts::why::{self as texts, NoiseGroup};
+use crate::texts::{WfpPart, json_failed};
 use crate::{Io, copy_name, exit, read_copy, read_live, system_error};
 
 /// Como mucho se citan estos programas con el mismo nombre en una nota.
@@ -63,26 +65,13 @@ fn exe_of(nt_path: &str) -> &str {
     nt_path.rsplit('\\').next().unwrap_or(nt_path)
 }
 
-/// "en las reglas de WFP y en los descartes recientes".
-fn origins_text(candidate: &Candidate) -> String {
-    let parts: Vec<String> = candidate
-        .origins
-        .iter()
-        .map(|o| o.in_text().to_owned())
-        .collect();
-    match parts.as_slice() {
-        [rest @ .., last] if !rest.is_empty() => format!("{} y {last}", rest.join(", ")),
-        _ => parts.join(""),
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // why <programa>
 // ---------------------------------------------------------------------------------------------
 
 fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let Some(arg) = &args.program else {
-        io.fail("falta el programa");
+        io.fail(&UsageError::MissingProgram.text(io.lang));
         return Err(exit::USAGE);
     };
     let (snapshot, events, copy) = match &args.state {
@@ -105,26 +94,17 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
             candidates,
             more,
         } => {
-            io.err(&ambiguous_text(&name, &candidates, more));
+            io.err(&ambiguous_text(io.lang, &name, &candidates, more));
             return Err(exit::AMBIGUOUS);
         }
         Resolution::NotFound { name, reason } => {
             let text = match reason {
-                NotFoundReason::Nowhere => format!(
-                    "no se encontró ningún programa que se llame {name}: no está en el PATH ni en \
-                     App Paths, ni en las reglas de WFP ni en los descartes recientes. Pasa su \
-                     ruta: rewall why \"C:\\ruta\\{name}\""
-                ),
-                NotFoundReason::MissingPath => format!(
-                    "«{name}» no existe en este PC (o es una ruta de red, que ReWALL no consulta)"
-                ),
+                NotFoundReason::Nowhere => texts::not_found(io.lang, &name),
+                NotFoundReason::MissingPath => texts::missing_path(io.lang, &name),
             };
             io.fail(&text);
             if copy.is_some() {
-                io.err(
-                    "Con --state también puedes pasar la ruta NT que sale en la copia \
-                     (\\device\\harddiskvolume2\\...).\n",
-                );
+                io.err(&format!("{}\n", texts::nt_path_hint(io.lang)));
             }
             return Err(exit::NOT_FOUND);
         }
@@ -144,41 +124,23 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
     let mut extra_notes: Vec<String> = Vec::new();
 
     if let Some(local) = &chosen.local_nt_path {
-        extra_notes.push(format!(
-            "En la copia, este programa está en {}, y en este PC en {local}: se usa la ruta de \
-             la copia, que es la que comparan sus reglas.",
-            chosen.nt_path
-        ));
+        extra_notes.push(texts::copy_path_note(io.lang, &chosen.nt_path, local));
     }
     if chosen.origins.iter().all(|o| o.is_foreign()) {
-        let from: Vec<&str> = chosen.origins.iter().map(|o| o.name_text()).collect();
-        extra_notes.push(format!(
-            "Se eligió por su nombre entre {}, no en el PATH ni en App Paths: comprueba que la \
-             ruta es la del programa que buscas antes de darle paso.",
-            from.join(" y ")
-        ));
+        extra_notes.push(texts::chosen_by_name_note(io.lang, &chosen.origins));
     }
     if !others.is_empty() || hidden > 0 {
         let listed: Vec<String> = others
             .iter()
             .take(MAX_OTHERS)
-            .map(|c| format!("{} ({})", c.display(), origins_text(c)))
+            .map(|c| format!("{} ({})", c.display(), texts::places(io.lang, &c.origins)))
             .collect();
-        let more = others.len().saturating_sub(listed.len()) + hidden;
-        let more = if more > 0 {
-            format!(" y {more} más")
-        } else {
-            String::new()
-        };
-        extra_notes.push(format!(
-            "Este es el {} {}. Hay otros con el mismo nombre: {}{more}. Para explicar uno de \
-             ellos, pasa su ruta: rewall why \"<ruta>\".",
+        extra_notes.push(texts::same_name_note(
+            io.lang,
             exe_of(&chosen.nt_path),
-            chosen
-                .origins
-                .first()
-                .map_or("de la ruta indicada", |o| o.source_text()),
-            listed.join("; ")
+            chosen.origins.first().copied(),
+            &listed,
+            others.len().saturating_sub(listed.len()) + hidden,
         ));
     }
     // El kernel escribe en minúsculas letras que la ruta elegida deja (la `Ñ`): se comparan con
@@ -194,23 +156,11 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         .filter(|e| classify_event(e, &snapshot).is_relevant())
         .count();
     if recent > 0 {
-        extra_notes.push(format!(
-            "En el registro de WFP hay {} de este programa: rewall why --last {} los explica \
-             con el filtro que lo bloqueó de verdad.",
-            if recent == 1 {
-                "1 descarte reciente".to_owned()
-            } else {
-                format!("{recent} descartes recientes")
-            },
-            quote(&arg.to_string_lossy())
-        ));
+        let program = quote(&arg.to_string_lossy());
+        extra_notes.push(texts::recent_drops_note(io.lang, recent, &program));
     }
     if let Some(file) = &copy {
-        extra_notes.push(format!(
-            "Se ha analizado una copia del estado de WFP («{file}»), no el de este PC. Quién es \
-             el dueño de cada filtro y si sigue instalado se ha comprobado en este PC: si la \
-             copia es de otro equipo, puede no coincidir."
-        ));
+        extra_notes.push(texts::copy_note(io.lang, file));
     }
 
     if args.json {
@@ -239,24 +189,23 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
 /// limpia con [`display_text`] **antes** de meterla en la plantilla, para que un salto de línea
 /// suyo no empiece una línea que parezca de ReWALL (I34; auditoría de la fase 1,
 /// `F-c2aef2c916`). Los saltos de línea de la plantilla son los únicos que quedan.
-fn ambiguous_text(name: &str, candidates: &[Candidate], more: usize) -> String {
-    let mut text = format!(
-        "rewall: hay varios programas que se llaman {}:\n",
-        display_text(name)
-    );
+fn ambiguous_text(lang: Lang, name: &str, candidates: &[Candidate], more: usize) -> String {
+    let mut text = texts::several_programs(lang, &display_text(name));
+    text.push('\n');
     for c in candidates {
         text.push_str(&format!(
             "  {}  ({})\n",
             display_text(&c.display()),
-            origins_text(c)
+            texts::places(lang, &c.origins)
         ));
     }
     if more > 0 {
-        text.push_str(&format!("  ... y {more} más con el mismo nombre\n"));
+        text.push_str(&format!("  {}\n", texts::more_programs(lang, more)));
     }
     if let Some(first) = candidates.first() {
         text.push_str(&format!(
-            "Elige uno con su ruta, por ejemplo:\n  rewall why {}\n",
+            "{}\n  rewall why {}\n",
+            texts::choose_one(lang),
             quote(&display_text(&first.display()))
         ));
     }
@@ -270,7 +219,7 @@ fn print_json(json: &Result<String, serde_json::Error>, io: &mut Io<'_>) -> Resu
             Ok(())
         }
         Err(e) => {
-            io.fail(&format!("no se pudo escribir el JSON: {e}"));
+            io.fail(&json_failed(io.lang, e));
             Err(exit::ERROR)
         }
     }
@@ -292,10 +241,9 @@ fn program_filter(
     match ProgramFilter::new(arg, sys) {
         Some(filter) => Ok(Some(filter)),
         None => {
-            io.fail(&format!(
-                "«{}» no existe en este PC: pasa su nombre (por ejemplo, java.exe) para ver los \
-                 descartes de cualquier programa que se llame así",
-                arg.to_string_lossy()
+            io.fail(&texts::missing_path_for_drops(
+                io.lang,
+                &arg.to_string_lossy(),
             ));
             Err(exit::NOT_FOUND)
         }
@@ -310,58 +258,25 @@ fn filter_id(event: &NetEvent) -> Option<u64> {
     }
 }
 
-fn noise_text(reason: NoiseReason) -> &'static str {
-    match reason {
-        NoiseReason::NotADrop => "no es un descarte",
-        NoiseReason::PortScan => {
-            "escaneo de puertos (Windows descarta lo que llega a puertos cerrados)"
-        }
-        NoiseReason::LocalDiscovery => {
-            "descubrimiento de la red local (SSDP, mDNS, LLMNR, NetBIOS, WS-Discovery, multicast \
-             y broadcast)"
-        }
-        NoiseReason::InboundWithoutApp => "de entrada y sin programa",
-        NoiseReason::WithoutApp => "sin programa",
-        NoiseReason::OtherLayer => "en una capa que no decide conexiones",
-    }
-}
-
-/// "1 descarte" / "3 descartes".
-fn drops(n: u64) -> String {
-    if n == 1 {
-        "1 descarte".to_owned()
-    } else {
-        format!("{n} descartes")
-    }
-}
-
-/// "el 2026-12-20 10:00:01 UTC" o "del … al …".
-fn when(first: UtcTime, last: UtcTime) -> String {
-    if first == last {
-        format!("el {last}")
-    } else {
-        format!("del {first} al {last}")
-    }
-}
-
 /// Una línea de un grupo de ruido.
-fn noise_line(group: &DropGroup, snapshot: &WfpSnapshot) -> String {
-    let reason = match group.class() {
-        EventClass::Noise(reason) => noise_text(reason),
-        EventClass::Relevant => "importa",
-    };
-    let mut text = format!("{} × {reason}", group.count);
-    if let Some(app) = &group.key.app_id {
-        text.push_str(&format!(", {}", exe_of(app)));
-    }
-    if let Some(id) = group.key.filter_id {
-        match snapshot.filter_by_id(id) {
-            Some(f) => text.push_str(&format!(", filtro «{}» (id {id})", f.name)),
-            None => text.push_str(&format!(", filtro {id}")),
-        }
-    }
-    text.push_str(&format!(", {}.", when(group.first_seen, group.last_seen)));
-    text
+fn noise_line(lang: Lang, group: &DropGroup, snapshot: &WfpSnapshot) -> String {
+    texts::noise_line(
+        lang,
+        &NoiseGroup {
+            count: group.count,
+            reason: match group.class() {
+                EventClass::Noise(reason) => Some(reason),
+                EventClass::Relevant => None,
+            },
+            exe: group.key.app_id.as_deref().map(exe_of),
+            filter: group
+                .key
+                .filter_id
+                .map(|id| (id, snapshot.filter_by_id(id).map(|f| f.name.as_str()))),
+            first: group.first_seen,
+            last: group.last_seen,
+        },
+    )
 }
 
 /// Un párrafo con sangría francesa, limpio y partido a 76 columnas.
@@ -435,7 +350,7 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let snapshot = read_live(sys, io)?;
     let events = sys
         .net_events()
-        .map_err(|e| system_error(&e, "el registro de eventos de WFP", io))?;
+        .map_err(|e| system_error(&e, WfpPart::Log, io))?;
     let total = events.len();
     let events = events
         .into_iter()
@@ -477,34 +392,22 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
 
     let relevant_count: u64 = relevant.iter().map(|g| g.count).sum();
     let noise_count: u64 = noise.iter().map(|g| g.count).sum();
-    let who = args
-        .program
-        .as_ref()
-        .map(|p| format!(" de {}", p.to_string_lossy()))
-        .unwrap_or_default();
+    let program = args.program.as_ref().map(|p| p.to_string_lossy());
+    let program = program.as_deref();
     let mut out = paragraph(
         "",
-        &format!(
-            "Registro de WFP: {total} eventos. {}{who} que importan y {} de ruido.",
-            drops(relevant_count),
-            drops(noise_count)
-        ),
+        &texts::log_summary(io.lang, total, relevant_count, program, noise_count),
     );
     if relevant.is_empty() {
         out.push('\n');
-        out.push_str(&paragraph(
-            "  ",
-            &format!(
-                "Ningún descarte{who} que explicar: o no ha habido, o ya no están en el registro."
-            ),
-        ));
+        out.push_str(&paragraph("  ", &texts::nothing_in_log(io.lang, program)));
     }
     for (group, diagnosis) in relevant.iter().zip(&diagnoses) {
         out.push('\n');
         out.push_str(&format!(
             "── {}, {} ──\n\n",
-            drops(group.count),
-            when(group.first_seen, group.last_seen)
+            texts::drops(io.lang, group.count),
+            texts::when(io.lang, group.first_seen, group.last_seen)
         ));
         out.push_str(&render_text_with(
             diagnosis,
@@ -518,16 +421,15 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     if !noise.is_empty() {
         out.push('\n');
         if args.details {
-            out.push_str("  Ruido, agrupado\n");
+            out.push_str(&format!("  {}\n", texts::noise_heading(io.lang)));
             for group in &noise {
-                out.push_str(&paragraph("    - ", &noise_line(group, &snapshot)));
+                out.push_str(&paragraph("    - ", &noise_line(io.lang, group, &snapshot)));
             }
         } else {
             let mut reasons: Vec<&str> = Vec::new();
             for group in &noise {
                 if let EventClass::Noise(reason) = group.class() {
-                    let text = noise_text(reason);
-                    let short = text.split(" (").next().unwrap_or(text);
+                    let short = texts::short_noise_reason(io.lang, reason);
                     if !reasons.contains(&short) {
                         reasons.push(short);
                     }
@@ -535,29 +437,18 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
             }
             out.push_str(&paragraph(
                 "  ",
-                &format!(
-                    "Ocultos: {} de ruido ({}). Para verlos, agrupados: rewall why --last --details",
-                    drops(noise_count),
-                    reasons.join(", ")
-                ),
+                &texts::hidden_noise(io.lang, noise_count, &reasons),
             ));
         }
     }
     if groups.dropped() > 0 {
         out.push_str(&paragraph(
             "  ",
-            &format!(
-                "Además, {} no caben en la lista y no se enseñan.",
-                drops(groups.dropped())
-            ),
+            &texts::drops_not_listed(io.lang, groups.dropped()),
         ));
     }
     out.push('\n');
-    out.push_str(&paragraph(
-        "  ",
-        "El registro de WFP solo guarda los últimos 100-150 eventos y se vacía al reiniciar: \
-         para no perderte ninguno, rewall why --watch.",
-    ));
+    out.push_str(&paragraph("  ", texts::log_is_short(io.lang)));
     io.out(&out);
     Ok(exit::OK)
 }
@@ -568,32 +459,16 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     if let Ok(status) = sys.event_collection()
         && status.is_collecting() == Some(false)
     {
-        io.err(&paragraph(
-            "",
-            "Aviso: WFP no está registrando los descartes (la recogida de eventos está \
-             apagada), así que puede que no llegue ninguno. Para activarla, en una consola de \
-             administrador: netsh wfp set options netevents=on",
-        ));
+        io.err(&paragraph("", texts::not_recording(io.lang)));
     }
     let mut subscription = sys
         .subscribe()
-        .map_err(|e| system_error(&e, "los eventos de WFP", io))?;
+        .map_err(|e| system_error(&e, WfpPart::Events, io))?;
     let ctrl_c = sys.watch_interrupt();
-    let who = args
-        .program
-        .as_ref()
-        .map(|p| format!(" de {}", p.to_string_lossy()))
-        .unwrap_or_default();
+    let program = args.program.as_ref().map(|p| p.to_string_lossy());
     io.err(&paragraph(
         "",
-        &format!(
-            "Vigilando los descartes{who}. {}",
-            if ctrl_c {
-                "Ctrl+C para salir."
-            } else {
-                "Ctrl+C cierra rewall."
-            }
-        ),
+        &texts::watching(io.lang, program.as_deref(), ctrl_c),
     ));
 
     let mut groups = DropGroups::new();
@@ -617,7 +492,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
         let event = match subscription.next(POLL) {
             Next::Timeout => continue,
             Next::Closed => {
-                io.err("La suscripción a los eventos de WFP se cerró.\n");
+                io.err(&format!("{}\n", texts::subscription_closed(io.lang)));
                 break;
             }
             Next::Event(event) => *event,
@@ -681,11 +556,12 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                         let app = g.key.app_id.as_deref().map_or("?", exe_of);
                         io.out(&paragraph(
                             "",
-                            &format!(
-                                "{} · otra vez {app} ({} en total, {}).",
+                            &texts::again(
+                                io.lang,
                                 event.time,
-                                drops(g.count),
-                                when(g.first_seen, g.last_seen)
+                                app,
+                                g.count,
+                                (g.first_seen, g.last_seen),
                             ),
                         ))
                     }
@@ -702,7 +578,10 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                             Err(_) => true,
                         }
                     } else {
-                        io.out(&paragraph("Ruido: ", &noise_line(g, &snapshot)))
+                        io.out(&paragraph(
+                            texts::noise_lead(io.lang),
+                            &noise_line(io.lang, g, &snapshot),
+                        ))
                     }
                 }
                 _ => true,
@@ -715,29 +594,11 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let lost = subscription.lost();
     // Soltar la suscripción la cancela (`FwpmNetEventUnsubscribe0`).
     drop(subscription);
-    let mut summary = format!(
-        "Suscripción cancelada. {} que importan y {} de ruido.",
-        drops(relevant),
-        drops(noise)
-    );
-    if lost > 0 {
-        summary.push_str(&format!(
-            " {} no cupieron en la cola y se perdieron.",
-            drops(lost)
-        ));
-    }
     let uncached = uncached.saturating_add(probe.not_stored());
-    if uncached > 0 {
-        summary.push_str(&format!(
-            " {} del sistema no cupieron en la caché y se preguntaron cada vez.",
-            if uncached == 1 {
-                "1 respuesta".to_owned()
-            } else {
-                format!("{uncached} respuestas")
-            }
-        ));
-    }
-    io.err(&paragraph("", &summary));
+    io.err(&paragraph(
+        "",
+        &texts::watch_summary(io.lang, relevant, noise, lost, uncached),
+    ));
     Ok(exit::OK)
 }
 
@@ -764,7 +625,12 @@ mod tests {
                       Elige uno con su ruta, por ejemplo:\n  rewall why c:\\falso\\java.exe\r\n\
                       \\java.exe";
         let real = "\\device\\harddiskvolume2\\program files\\java\\bin\\java.exe";
-        let text = ambiguous_text("java.exe", &[candidate(forged), candidate(real)], 0);
+        let text = ambiguous_text(
+            Lang::Es,
+            "java.exe",
+            &[candidate(forged), candidate(real)],
+            0,
+        );
         // La cabecera, un candidato por línea y las dos líneas de la sugerencia.
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 5, "{text}");

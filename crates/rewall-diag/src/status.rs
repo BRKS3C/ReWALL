@@ -4,31 +4,29 @@
 //! un programa que ya no está, como amwall) antes de que un programa se quede sin red, de los
 //! empates de peso y de si WFP registra los descartes.
 //!
-//! [`status_report`] lo calcula sobre una foto de WFP y [`render_status_text`] lo pinta en
-//! español; el informe ([`StatusReport`]) es serializable, para `--json` y el servicio.
+//! [`status_report`] lo calcula sobre una foto de WFP y [`render_status_text`] lo pinta en el
+//! idioma que se le pida, con las frases de `texts/status.rs`. El informe ([`StatusReport`]) son
+//! datos, sin frases en ningún idioma, y es serializable, para el servicio; el de `--json`, con los
+//! textos redactados, sale de [`render_status_json`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use rewall_model::{Key, Lang, ProbeReason, SubLayer, SystemProbe, WfpSnapshot};
+use rewall_model::{Key, Lang, ProbeReason, SubLayer, SystemProbe, WfpReason, WfpSnapshot};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{CachedProbe, MAX_CACHED_BYTES, MAX_ENTRIES, Unchecked};
-use crate::diagnosis::{InstallState, OwnerCategory, OwnerStatus, ProductKind};
+use crate::cache::{CachedProbe, Unchecked};
+use crate::diagnosis::{InstallState, OwnerCategory, OwnerStatus};
 use crate::json::StatusJson;
 use crate::owner::{assess_provider, assess_sublayer, is_windows_sublayer};
 use crate::text::{display_text, json_for_terminal};
-use crate::texts::owner::evidence_phrase;
+use crate::texts::{status as texts, summary::notes_heading, weight};
 
 /// Como mucho se comprueban con consultas al sistema los dueños de estos proveedores y subcapas
 /// sin proveedor (los que tienen más filtros, primero); los demás quedan "no se sabe". Un PC
 /// normal tiene unas decenas; un estado con miles no debe provocar miles de consultas (revisión
 /// de seguridad del prompt 13).
 pub const MAX_CHECKED_OWNERS: usize = 256;
-
-/// Los textos de este módulo siguen fijos en español hasta el prompt 19, así que los que pide a
-/// `texts` van en el mismo idioma.
-const LANG: Lang = Lang::Es;
 
 /// Ancho total del texto, como el del diagnóstico.
 const TEXT_WIDTH: usize = 76;
@@ -55,7 +53,7 @@ pub enum EventCollection {
     /// Apagada: WFP no guarda los descartes y `rewall why --last` no tiene nada que explicar.
     Off,
     /// No se pudo comprobar.
-    Unknown { reason: String },
+    Unknown { reason: WfpReason },
     /// No se comprueba: es una copia, no el estado de este PC.
     NotChecked,
 }
@@ -300,15 +298,11 @@ pub fn status_report(
     }
 }
 
-/// El informe como JSON legible, sin salto de línea al final y apto para una consola.
-pub fn render_status_json(report: &StatusReport) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(&StatusJson::new(report, LANG))
+/// El informe como JSON legible, con los textos en el idioma `lang`, sin salto de línea al final y
+/// apto para una consola.
+pub fn render_status_json(report: &StatusReport, lang: Lang) -> Result<String, serde_json::Error> {
+    serde_json::to_string_pretty(&StatusJson::new(report, lang))
         .map(|json| json_for_terminal(&json))
-}
-
-/// `0xFFFE`.
-fn weight_text(weight: u16) -> String {
-    format!("{weight:#06X}")
 }
 
 /// Un nombre de fuera, limpio y recortado a `width` caracteres.
@@ -323,51 +317,12 @@ fn cell(text: &str, width: usize) -> String {
     }
 }
 
-/// "instalado", "NO instalado"…
-fn state_word(owner: &OwnerStatus) -> &'static str {
-    match owner.state {
-        InstallState::Installed => "instalado",
-        InstallState::NotInstalled => "NO instalado",
-        InstallState::ProbablyNotInstalled => "probablemente NO instalado",
-        InstallState::Unknown => "¿instalado?",
-    }
-}
-
-/// El dueño, en corto, para la tabla de subcapas: "Windows", "amwall: NO instalado"…
-fn owner_cell(owner: &OwnerStatus) -> String {
-    match owner.category {
-        OwnerCategory::Rewall => "ReWALL".to_owned(),
-        OwnerCategory::RewallTests => "tests de ReWALL".to_owned(),
-        OwnerCategory::WindowsFirewall => "Firewall de Windows".to_owned(),
-        OwnerCategory::Windows => "Windows".to_owned(),
-        OwnerCategory::ThirdParty => format!("{}: {}", owner.name.text(LANG), state_word(owner)),
-    }
-}
-
 /// `true` si es de Windows o de su Firewall.
 fn is_windows(owner: &OwnerStatus) -> bool {
     matches!(
         owner.category,
         OwnerCategory::Windows | OwnerCategory::WindowsFirewall
     )
-}
-
-fn kind_word(kind: Option<ProductKind>) -> &'static str {
-    match kind {
-        Some(ProductKind::Firewall) => "cortafuegos",
-        Some(ProductKind::Vpn) => "programa de VPN",
-        Some(ProductKind::Antivirus) => "antivirus",
-        Some(ProductKind::Unknown) | None => "programa",
-    }
-}
-
-/// "1 filtro" / "472 filtros"; `many` lleva `{}` para el número.
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        one.to_owned()
-    } else {
-        many.replace("{}", &n.to_string())
-    }
 }
 
 /// Parte un texto en líneas de como mucho `width` caracteres, por los espacios.
@@ -415,115 +370,18 @@ fn heading(out: &mut String, text: &str) {
     let _ = writeln!(out, "  {text}");
 }
 
-/// Lo que se dice de un huérfano: sus objetos, dónde están y por qué no está instalado. `own`:
-/// sus subcapas, en el orden del informe.
-fn orphan_text(p: &ProviderStatus, own: &[&SubLayerStatus]) -> String {
-    let mut text = format!(
-        "{} ({}): {}",
-        p.name,
-        kind_word(p.owner.kind),
-        plural(p.filters, "1 filtro", "{} filtros")
-    );
-    if p.persistent_filters == p.filters && p.filters > 0 {
-        text.push_str(if p.filters == 1 {
-            " persistente"
-        } else {
-            " persistentes"
-        });
-    } else if p.persistent_filters > 0 {
-        let _ = write!(
-            text,
-            " ({})",
-            plural(p.persistent_filters, "1 persistente", "{} persistentes")
-        );
-    }
-    match own {
-        [] => {}
-        [s] => {
-            let _ = write!(
-                text,
-                " en la subcapa «{}», de peso {}",
-                s.name,
-                weight_text(s.weight)
-            );
-            if s.above_windows {
-                text.push_str(", por encima de todas las de Windows");
-            }
-        }
-        many => {
-            let _ = write!(text, " en {} subcapas", many.len());
-            if let Some(top) = many.iter().map(|s| s.weight).max() {
-                let _ = write!(text, " (la más alta pesa {})", weight_text(top));
-            }
-        }
-    }
-    let mut phrases: Vec<String> = Vec::new();
-    for phrase in p
-        .owner
-        .evidence
-        .iter()
-        .filter_map(|e| evidence_phrase(LANG, e))
-    {
-        if !phrases.contains(&phrase) {
-            phrases.push(phrase);
-        }
-    }
-    let state = match p.owner.state {
-        InstallState::NotInstalled => "NO está instalado",
-        _ => "probablemente ya no está instalado",
-    };
-    let _ = write!(text, ". Su programa {state}");
-    if !phrases.is_empty() {
-        let joined = match phrases.as_slice() {
-            [one] => one.clone(),
-            [rest @ .., last] => format!("{} y {last}", rest.join(", ")),
-            [] => String::new(),
-        };
-        let _ = write!(text, " ({joined})");
-    }
-    text.push('.');
-    text
-}
-
-/// El informe como texto en español, terminado en salto de línea.
-pub fn render_status_text(report: &StatusReport) -> String {
+/// El informe como texto en el idioma `lang`, terminado en salto de línea.
+pub fn render_status_text(report: &StatusReport, lang: Lang) -> String {
     let mut out = String::new();
-    match &report.source {
-        StateSource::Live => out.push_str("Estado de WFP en este PC.\n"),
-        StateSource::Copy { file } => {
-            paragraph(
-                &mut out,
-                "",
-                &format!("Estado de WFP de la copia «{file}»."),
-            );
-        }
-    }
+    paragraph(&mut out, "", &texts::title(lang, &report.source));
 
     // Huérfanos, lo primero.
+    out.push('\n');
     let orphans: Vec<&ProviderStatus> = report.providers.iter().filter(|p| p.orphan).collect();
     if orphans.is_empty() {
-        out.push('\n');
-        paragraph(
-            &mut out,
-            "  ",
-            "Sin huérfanos: ningún proveedor es de un programa que ya no esté instalado.",
-        );
+        paragraph(&mut out, "  ", texts::no_orphans(lang));
     } else {
-        out.push('\n');
-        paragraph(
-            &mut out,
-            "  ",
-            &format!(
-                "¡Atención! {}: sus reglas siguen activas aunque su programa ya no está, y \
-                 pueden dejar sin red a cualquier programa. Para saber si bloquean a uno: \
-                 rewall why <programa>.",
-                plural(
-                    orphans.len(),
-                    "Hay 1 proveedor huérfano",
-                    "Hay {} proveedores huérfanos"
-                )
-            ),
-        );
+        paragraph(&mut out, "  ", &texts::orphans_warning(lang, orphans.len()));
         // Las subcapas de cada proveedor, sin recorrerlas todas por cada huérfano.
         let mut by_provider: HashMap<&Key, Vec<&SubLayerStatus>> = HashMap::new();
         for s in &report.sublayers {
@@ -533,19 +391,19 @@ pub fn render_status_text(report: &StatusReport) -> String {
         }
         for p in &orphans {
             let own = by_provider.get(&p.key).map_or(&[][..], Vec::as_slice);
-            paragraph(&mut out, "    - ", &orphan_text(p, own));
+            paragraph(&mut out, "    - ", &texts::orphan(lang, p, own));
         }
     }
 
     // Subcapas.
-    heading(
-        &mut out,
-        "Subcapas, de más a menos peso (Windows las consulta en este orden)",
-    );
+    heading(&mut out, texts::sublayers_heading(lang));
     let _ = writeln!(
         out,
-        "    {:<6}  {:>7}  {:<NAME_WIDTH$}  Dueño",
-        "Peso", "Filtros", "Subcapa"
+        "    {:<6}  {:>7}  {:<NAME_WIDTH$}  {}",
+        texts::weight_column(lang),
+        texts::filters_column(lang),
+        texts::sublayer_column(lang),
+        texts::owner_column(lang)
     );
     let owner_width = TEXT_WIDTH.saturating_sub(4 + 6 + 2 + 7 + 2 + NAME_WIDTH + 2);
     for s in &report.sublayers {
@@ -553,10 +411,10 @@ pub fn render_status_text(report: &StatusReport) -> String {
         let _ = writeln!(
             out,
             "  {mark} {:<6}  {:>7}  {:<NAME_WIDTH$}  {}",
-            weight_text(s.weight),
+            weight(s.weight),
             s.filters,
             cell(&s.name, NAME_WIDTH),
-            cell(&owner_cell(&s.owner), owner_width.max(12))
+            cell(&texts::sublayer_owner(lang, &s.owner), owner_width.max(12))
         );
     }
     if let Some(top) = report.top_windows_weight {
@@ -565,57 +423,33 @@ pub fn render_status_text(report: &StatusReport) -> String {
             .iter()
             .filter(|s| s.above_windows)
             .collect();
-        let text = if above.is_empty() {
-            format!(
-                "La subcapa de Windows con más peso pesa {}; ninguna de otro programa pesa más.",
-                weight_text(top)
-            )
-        } else {
-            format!(
-                "La subcapa de Windows con más peso pesa {}. Por encima: {}. Un bloqueo duro en \
-                 {} no lo puede anular ninguna regla de Windows.",
-                weight_text(top),
-                above
-                    .iter()
-                    .map(|s| format!("«{}» ({})", s.name, weight_text(s.weight)))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                if above.len() == 1 { "ella" } else { "ellas" }
-            )
-        };
         out.push('\n');
-        paragraph(&mut out, "    ", &text);
+        paragraph(&mut out, "    ", &texts::above_windows(lang, top, &above));
     }
 
     // Proveedores: los de otros programas, uno a uno; los de Windows, juntos.
-    heading(
-        &mut out,
-        "Proveedores de otros programas, por el peso de su subcapa más alta",
-    );
+    heading(&mut out, texts::providers_heading(lang));
     let (windows, others): (Vec<&ProviderStatus>, Vec<&ProviderStatus>) =
         report.providers.iter().partition(|p| is_windows(&p.owner));
     if others.is_empty() {
-        paragraph(&mut out, "    ", "Ninguno: todos son de Windows.");
+        paragraph(&mut out, "    ", texts::only_windows_providers(lang));
     } else {
         let _ = writeln!(
             out,
-            "    {:>7}  {:<NAME_WIDTH$}  Qué es y si sigue instalado",
-            "Filtros", "Proveedor"
+            "    {:>7}  {:<NAME_WIDTH$}  {}",
+            texts::filters_column(lang),
+            texts::provider_column(lang),
+            texts::what_column(lang)
         );
         let owner_width = TEXT_WIDTH.saturating_sub(4 + 7 + 2 + NAME_WIDTH + 2);
         for p in &others {
             let mark = if p.orphan { "!" } else { " " };
-            let what = match p.owner.category {
-                OwnerCategory::Rewall => "ReWALL".to_owned(),
-                OwnerCategory::RewallTests => "tests de ReWALL".to_owned(),
-                _ => format!("{}: {}", kind_word(p.owner.kind), state_word(&p.owner)),
-            };
             let _ = writeln!(
                 out,
                 "  {mark} {:>7}  {:<NAME_WIDTH$}  {}",
                 p.filters,
                 cell(&p.name, NAME_WIDTH),
-                cell(&what, owner_width.max(12))
+                cell(&texts::provider_owner(lang, &p.owner), owner_width.max(12))
             );
         }
     }
@@ -627,103 +461,45 @@ pub fn render_status_text(report: &StatusReport) -> String {
         paragraph(
             &mut out,
             "    ",
-            &format!(
-                "Y {} de Windows y de su Firewall, con {}.",
-                plural(windows.len(), "1 proveedor", "{} proveedores"),
-                plural(filters, "1 filtro", "{} filtros")
-            ),
+            &texts::windows_providers(lang, windows.len(), filters),
         );
     }
-    if report.providers.iter().any(|p| p.orphan) {
+    if !orphans.is_empty() {
         out.push('\n');
-        paragraph(
-            &mut out,
-            "    ",
-            "! = huérfano: de un programa que ya no está instalado (o probablemente no).",
-        );
+        paragraph(&mut out, "    ", texts::orphan_mark(lang));
     }
 
     // Empates.
-    heading(&mut out, "Empates de peso");
+    heading(&mut out, texts::ties_heading(lang));
     if report.ties.is_empty() {
-        paragraph(
-            &mut out,
-            "    ",
-            "Ninguno: cada subcapa tiene un peso distinto.",
-        );
+        paragraph(&mut out, "    ", texts::no_ties(lang));
     } else {
-        paragraph(
-            &mut out,
-            "    ",
-            "Windows no garantiza en qué orden consulta las subcapas que pesan lo mismo: si \
-             una permite y otra bloquea, el resultado puede cambiar.",
-        );
+        paragraph(&mut out, "    ", texts::ties_warning(lang));
         for tie in &report.ties {
-            let names: Vec<String> = tie.sublayers.iter().map(|n| format!("«{n}»")).collect();
-            let joined = match names.as_slice() {
-                [rest @ .., last] if !rest.is_empty() => format!("{} y {last}", rest.join(", ")),
-                _ => names.join(""),
-            };
-            paragraph(
-                &mut out,
-                "    - ",
-                &format!("{}: {joined}.", weight_text(tie.weight)),
-            );
+            paragraph(&mut out, "    - ", &texts::tie(lang, tie));
         }
     }
 
     // Recogida de eventos (R09).
-    heading(&mut out, "Recogida de eventos");
-    let events = match &report.events {
-        Some(EventCollection::On { keywords }) if keywords.is_empty() => {
-            "Activa: WFP registra los descartes, y rewall why --last puede explicarlos.".to_owned()
-        }
-        Some(EventCollection::On { keywords }) => format!(
-            "Activa: WFP registra los descartes, con palabras clave que no son las de fábrica \
-             ({}).",
-            keywords.join(", ")
-        ),
-        Some(EventCollection::Off) => "APAGADA: WFP no registra los descartes, así que rewall \
-             why --last y rewall why --watch no tendrán nada que explicar; rewall why \
-             <programa> sigue funcionando, porque no usa eventos. Para activarla, en una consola \
-             de administrador: netsh wfp set options netevents=on"
-            .to_owned(),
-        Some(EventCollection::Unknown { reason }) => {
-            format!("No se pudo comprobar: {}.", reason.trim_end_matches('.'))
-        }
-        Some(EventCollection::NotChecked) | None => "No se comprueba en una copia: es algo de \
-             este PC. Ejecuta rewall status sin --state en una consola de administrador."
-            .to_owned(),
-    };
-    paragraph(&mut out, "    ", &events);
+    heading(&mut out, texts::events_heading(lang));
+    paragraph(
+        &mut out,
+        "    ",
+        &texts::events(lang, report.events.as_ref()),
+    );
 
     let mut notes: Vec<String> = Vec::new();
     if let StateSource::Copy { .. } = report.source {
-        notes.push(
-            "Es una copia, no el estado de este PC: si siguen instalados los dueños se ha \
-             comprobado en este PC, así que, si la copia es de otro equipo, puede no coincidir."
-                .to_owned(),
-        );
+        notes.push(texts::copy_note(lang).to_owned());
     }
     if report.unchecked_owners > 0 {
-        notes.push(format!(
-            "{} no se comprobaron: hay más de {MAX_CHECKED_OWNERS} proveedores y subcapas, y \
-             solo se comprueban los que tienen más filtros. Salen como «no se sabe».",
-            plural(report.unchecked_owners, "1 dueño", "{} dueños")
-        ));
+        notes.push(texts::unchecked_owners_note(lang, report.unchecked_owners));
     }
     if report.uncached_answers > 0 {
-        notes.push(format!(
-            "{} del sistema no cupieron en la memoria del informe (como mucho {} MiB, y {} por \
-             tipo de pregunta) y se preguntaron cada vez: la foto trae rutas o nombres \
-             anormalmente largos o muchísimos distintos.",
-            plural(report.uncached_answers, "1 respuesta", "{} respuestas"),
-            MAX_CACHED_BYTES / (1024 * 1024),
-            MAX_ENTRIES
-        ));
+        notes.push(texts::uncached_answers_note(lang, report.uncached_answers));
     }
     if !notes.is_empty() {
-        heading(&mut out, "Notas");
+        heading(&mut out, notes_heading(lang));
         for note in &notes {
             paragraph(&mut out, "    - ", note);
         }

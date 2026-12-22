@@ -381,7 +381,8 @@ impl<'a> ActionJson<'a> {
     }
 }
 
-/// Un [`StatusReport`] con los textos de los dueños redactados (`rewall status --json`).
+/// Un [`StatusReport`] con los textos redactados (`rewall status --json`): los de los dueños y el
+/// motivo de no saber si WFP registra los descartes.
 #[derive(Debug, Serialize)]
 pub(crate) struct StatusJson<'a> {
     source: &'a StateSource,
@@ -389,7 +390,7 @@ pub(crate) struct StatusJson<'a> {
     providers: Vec<ProviderStatusJson<'a>>,
     ties: &'a [WeightTie],
     top_windows_weight: Option<u16>,
-    events: &'a Option<EventCollection>,
+    events: Option<EventCollectionJson<'a>>,
     unchecked_owners: usize,
     uncached_answers: usize,
 }
@@ -418,9 +419,31 @@ impl<'a> StatusJson<'a> {
                 .collect(),
             ties,
             top_windows_weight: *top_windows_weight,
-            events,
+            events: events.as_ref().map(|e| EventCollectionJson::new(e, lang)),
             unchecked_owners: *unchecked_owners,
             uncached_answers: *uncached_answers,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum EventCollectionJson<'a> {
+    On { keywords: &'a [String] },
+    Off,
+    Unknown { reason: String },
+    NotChecked,
+}
+
+impl<'a> EventCollectionJson<'a> {
+    fn new(events: &'a EventCollection, lang: Lang) -> Self {
+        match events {
+            EventCollection::On { keywords } => Self::On { keywords },
+            EventCollection::Off => Self::Off,
+            EventCollection::Unknown { reason } => Self::Unknown {
+                reason: reason.text(lang),
+            },
+            EventCollection::NotChecked => Self::NotChecked,
         }
     }
 }

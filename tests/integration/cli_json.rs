@@ -37,6 +37,11 @@ pub fn status(mut value: Value) -> StatusReport {
             owner(&mut item["owner"]);
         }
     }
+    replace(
+        &mut value["events"],
+        "reason",
+        |text| json!({ "kind": "api", "call": "", "code": 0, "message": text }),
+    );
     serde_json::from_value(value).expect("lo demás es un StatusReport")
 }
 

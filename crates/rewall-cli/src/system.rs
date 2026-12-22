@@ -2,49 +2,18 @@
 //! con un PC falso. [`LiveSystem`] es el de verdad: `rewall-sys` (WFP, registro, archivos).
 
 use std::ffi::OsString;
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
-use rewall_model::{EventCollectionStatus, NetEvent, SystemProbe, WfpSnapshot};
+use rewall_model::{EventCollectionStatus, Lang, NetEvent, SystemProbe, WfpReason, WfpSnapshot};
 use rewall_sys::LiveProbe;
 use rewall_sys::console::CtrlC;
-use rewall_sys::wfp::{self, Engine, NetEventSubscription, WfpError};
+use rewall_sys::wfp::{self, Engine, NetEventSubscription};
 
-/// Por qué falló una consulta a WFP.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SystemError {
-    /// Hace falta una consola de administrador.
-    AccessDenied,
-    /// La recogida de eventos de WFP está apagada.
-    EventsDisabled,
-    /// Otro error, con su mensaje.
-    Other(String),
-}
-
-impl fmt::Display for SystemError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::AccessDenied => f.write_str("acceso denegado: hace falta ser administrador"),
-            Self::EventsDisabled => f.write_str("la recogida de eventos de WFP está apagada"),
-            Self::Other(message) => f.write_str(message),
-        }
-    }
-}
-
-impl From<WfpError> for SystemError {
-    fn from(error: WfpError) -> Self {
-        if error.is_access_denied() {
-            Self::AccessDenied
-        } else if error.is_net_events_disabled() {
-            Self::EventsDisabled
-        } else {
-            Self::Other(error.to_string())
-        }
-    }
-}
+/// Por qué falló una consulta a WFP: son datos, y se redacta en el idioma de quien lo lee.
+pub type SystemError = WfpReason;
 
 /// Lo que da una suscripción a los eventos de WFP al esperar uno.
 #[derive(Debug)]
@@ -66,6 +35,8 @@ pub trait EventSource {
 
 /// El sistema, para la CLI.
 pub trait System {
+    /// El idioma de los textos (R42).
+    fn lang(&self) -> Lang;
     /// Las consultas que hace el diagnóstico (dueños, rutas e identidad de los programas).
     fn probe(&self) -> &dyn SystemProbe;
     /// `true` si el proceso tiene permisos de administrador.
@@ -94,14 +65,30 @@ pub trait System {
 }
 
 /// El sistema de verdad.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct LiveSystem {
+    lang: Lang,
     ctrl_c: OnceLock<Option<CtrlC>>,
 }
 
 impl LiveSystem {
+    /// En el idioma de Windows del usuario ([`rewall_sys::ui_lang`]).
     pub fn new() -> Self {
-        Self::default()
+        Self::with_lang(rewall_sys::ui_lang())
+    }
+
+    /// En un idioma fijo: para probarlo sin depender del de este PC (R41).
+    pub fn with_lang(lang: Lang) -> Self {
+        Self {
+            lang,
+            ctrl_c: OnceLock::new(),
+        }
+    }
+}
+
+impl Default for LiveSystem {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -123,6 +110,10 @@ impl EventSource for LiveEvents {
 }
 
 impl System for LiveSystem {
+    fn lang(&self) -> Lang {
+        self.lang
+    }
+
     fn probe(&self) -> &dyn SystemProbe {
         &LiveProbe
     }

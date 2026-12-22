@@ -30,7 +30,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-pub use error::NetshError;
+pub use error::{NetshError, Place, XmlError};
 use rewall_model::WfpSnapshot;
 pub use trim::trim_document;
 
@@ -92,7 +92,7 @@ fn check_size(size: u64) -> Result<(), NetshError> {
 mod tests {
     use rewall_model::flags::{filter, provider, sublayer};
     use rewall_model::{
-        ActionStrength, ActionType, ConditionValue, Guid, Key, MatchType, RequestedWeight,
+        ActionStrength, ActionType, ConditionValue, Guid, Key, Lang, MatchType, RequestedWeight,
         wellknown,
     };
 
@@ -440,7 +440,7 @@ mod tests {
             + 1;
         assert!(
             matches!(&err, NetshError::Missing { element: "filterId", context }
-                if context == &format!("filtro (línea {line})")),
+                if context.text(Lang::Es) == format!("filtro (línea {line})")),
             "{err}"
         );
 
@@ -450,7 +450,7 @@ mod tests {
         let err = error(&sample(&bad));
         assert!(
             matches!(&err, NetshError::Invalid { element: "effectiveWeight", context, value, .. }
-                if context.starts_with("filtro 11 (línea ") && value == "mucho"),
+                if context.text(Lang::Es).starts_with("filtro 11 (línea ") && value == "mucho"),
             "{err}"
         );
 
@@ -472,7 +472,7 @@ mod tests {
             error(&sample(CATCH_ALL).replace("<weight>65534</weight>", "<weight>70000</weight>"));
         assert!(
             matches!(&err, NetshError::Invalid { element: "weight", context, .. }
-                if context.starts_with(&format!("subcapa {AMWALL_SUBLAYER} (línea "))),
+                if context.text(Lang::Es).starts_with(&format!("subcapa {AMWALL_SUBLAYER} (línea "))),
             "{err}"
         );
 
@@ -480,7 +480,7 @@ mod tests {
         let err = error(&sample(CATCH_ALL).replace("<layerId>48</layerId>", ""));
         assert!(
             matches!(&err, NetshError::Missing { element: "layerId", context }
-                if context.starts_with("capa FWPM_LAYER_ALE_AUTH_CONNECT_V4 (línea ")),
+                if context.text(Lang::Es).starts_with("capa FWPM_LAYER_ALE_AUTH_CONNECT_V4 (línea ")),
             "{err}"
         );
 
@@ -490,7 +490,7 @@ mod tests {
         let err = error(&sample(&filter_xml("<filterId>13</filterId>", body)));
         assert!(
             matches!(&err, NetshError::Missing { element: "conditionValue", context }
-                if context.starts_with("filtro 13 (línea ") && context.contains("condición")),
+                if context.text(Lang::Es).starts_with("filtro 13 (línea ") && context.text(Lang::Es).contains("condición")),
             "{err}"
         );
     }
@@ -535,6 +535,7 @@ mod tests {
         let NetshError::Invalid { context, .. } = error(&xml) else {
             panic!("esperaba Invalid");
         };
+        let context = context.text(Lang::Es);
         assert!(context.chars().count() < 120, "{context}");
     }
 

@@ -174,12 +174,13 @@ fn all_text(node: Node<'_, '_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Place;
 
     /// Lee `<conditionValue>` a partir de su contenido.
     fn value(inner: &str) -> ConditionValue {
         let xml = format!("<conditionValue>{inner}</conditionValue>");
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        read_value(doc.root_element(), &|| "prueba".to_owned()).unwrap()
+        read_value(doc.root_element(), &|| Place::Provider { line: 1 }).unwrap()
     }
 
     fn typed(data_type: &str, element: &str, text: &str) -> ConditionValue {
@@ -445,7 +446,11 @@ mod tests {
     fn missing_type_is_an_error_with_context() {
         let doc = roxmltree::Document::parse("<conditionValue><uint8>1</uint8></conditionValue>")
             .unwrap();
-        let err = read_value(doc.root_element(), &|| "filtro 7 (línea 3)".to_owned()).unwrap_err();
+        let err = read_value(doc.root_element(), &|| Place::Filter {
+            id: Some(7),
+            line: 3,
+        })
+        .unwrap_err();
         assert_eq!(err.to_string(), "filtro 7 (línea 3): falta <type>");
     }
 }

@@ -10,14 +10,17 @@
 //! Toda la lógica está en [`run`], que recibe los argumentos, la salida y el sistema
 //! ([`System`]), para poder testearla desde `rewall-tests` con un PC falso. `main.rs` solo la
 //! llama con el sistema real ([`LiveSystem`]).
+//!
+//! Todo sale en el idioma que da el sistema ([`System::lang`]): el de Windows del usuario (R42). Los
+//! textos de la CLI están juntos en `texts.rs`.
 
 #![forbid(unsafe_code)]
 
 mod args;
-mod help;
 mod resolve;
 mod status_cmd;
 mod system;
+mod texts;
 mod why;
 
 use std::ffi::OsString;
@@ -28,6 +31,7 @@ pub use system::{EventSource, LiveSystem, Next, System, SystemError};
 use args::Command;
 use rewall_diag::display_text;
 use rewall_model::Lang;
+use texts::{WfpPart, help, usage};
 
 /// Códigos de salida (también en la ayuda).
 pub mod exit {
@@ -80,18 +84,16 @@ pub fn run(
     sys: &dyn System,
 ) -> u8 {
     let args: Vec<OsString> = args.into_iter().collect();
-    // En español hasta que se traduzcan los textos de la CLI (prompt 19), para no mezclar idiomas;
-    // entonces lo dirá Windows (`rewall_sys::ui_lang`).
-    let lang = Lang::Es;
+    let lang = sys.lang();
     let mut io = Io { out, err, lang };
     match args::parse(&args) {
         Err(error) => {
-            io.fail(&error.0);
-            io.err("Para ver la ayuda: rewall --help\n");
+            io.fail(&error.text(lang));
+            io.err(&format!("{}\n", usage::see_help(lang)));
             exit::USAGE
         }
         Ok(Command::Help) => {
-            io.out(help::HELP);
+            io.out(help::help(lang));
             exit::OK
         }
         Ok(Command::Version) => {
@@ -121,12 +123,9 @@ pub(crate) fn read_copy(
                 .map_err(|e| e.reason.text(io.lang))
         });
     let snapshot =
-        bytes.and_then(|bytes| rewall_netsh::parse_state(&bytes).map_err(|e| e.to_string()));
+        bytes.and_then(|bytes| rewall_netsh::parse_state(&bytes).map_err(|e| e.text(io.lang)));
     snapshot.map_err(|reason| {
-        io.fail(&format!(
-            "no se pudo leer la copia de netsh ({}): {reason}",
-            copy_name(path)
-        ));
+        io.fail(&texts::copy_unreadable(io.lang, path, &reason));
         exit::ERROR
     })
 }
@@ -146,26 +145,26 @@ pub(crate) fn read_live(
     io: &mut Io<'_>,
 ) -> Result<rewall_model::WfpSnapshot, u8> {
     if !sys.is_elevated() {
-        io.err(help::NEEDS_ADMIN);
+        io.err(help::needs_admin(io.lang));
         return Err(exit::NEEDS_ADMIN);
     }
     sys.snapshot()
-        .map_err(|e| system_error(&e, "el estado de WFP", io))
+        .map_err(|e| system_error(&e, WfpPart::State, io))
 }
 
 /// Dice un error del sistema y devuelve su código de salida.
-pub(crate) fn system_error(error: &SystemError, what: &str, io: &mut Io<'_>) -> u8 {
+pub(crate) fn system_error(error: &SystemError, part: WfpPart, io: &mut Io<'_>) -> u8 {
     match error {
         SystemError::AccessDenied => {
-            io.err(help::NEEDS_ADMIN);
+            io.err(help::needs_admin(io.lang));
             exit::NEEDS_ADMIN
         }
         SystemError::EventsDisabled => {
-            io.err(help::EVENTS_DISABLED);
+            io.err(help::events_disabled(io.lang));
             exit::ERROR
         }
-        SystemError::Other(message) => {
-            io.fail(&format!("no se pudo leer {what}: {message}"));
+        reason => {
+            io.fail(&texts::wfp_unreadable(io.lang, part, reason));
             exit::ERROR
         }
     }

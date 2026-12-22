@@ -1,0 +1,37 @@
+The curl executable (curl.exe) has internet access.
+
+  Program       The curl executable · curl, https://curl.se/ (signed by
+                Microsoft 3rd Party Application Component)
+                C:\Windows\System32\curl.exe
+  Connection    outbound TCP to any address. No event: ReWALL works it out
+                from the WFP rules.
+  Result        IPv4 and IPv6: allowed by “Allow curl.exe”.
+  Allowed by    the filter “Allow curl.exe”, from amwall, in the sublayer
+                “amwall sublayer” (weight 0xFFFE).
+  Why it wins   Windows checks the filters of each sublayer from highest to
+                lowest weight and goes with the first one that matches.
+                “Allow curl.exe” weighs more than “amwall
+                default-catch-all”, which would have blocked it, so it
+                decides first. It is a soft permit: a sublayer with a lower
+                weight could block it, but none does.
+  Exceptions    IPv4, depending on the destination: 166 filters would block
+                it (“spy_13.64.90.137”, “spy_13.66.56.243”…).
+                IPv4 and IPv6, depending on the user or service that runs
+                it: 1 filter would block it (“WSH Default Outbound Block”).
+                IPv4 and IPv6, depending on the destination: 1 filter would
+                leave the outcome up to a driver (“Filtro de inspección de
+                FTP”).
+
+  What you can do
+    - Nothing: it already has access.
+    - See the details: rewall why curl.exe --state
+      fixtures/wfp/2026-12-18-amwall/state.xml --details
+
+  Notes
+    - This is the curl.exe from the PATH. There are others with the same
+      name: C:\program files\git\ucrt64\bin\curl.exe (in the WFP rules). To
+      explain one of them, give its path: rewall why "<path>".
+    - A copy of the WFP state (“state.xml”) was analyzed, not the state of
+      this PC. Who owns each filter and whether it is still installed was
+      checked on this PC: if the copy is from another computer, it may not
+      match.

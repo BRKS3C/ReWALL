@@ -2,7 +2,6 @@
 
 use rewall_model::{Lang, ServiceState, StartType, tr};
 
-use super::join;
 use crate::diagnosis::{
     CategorySource, Evidence, InstallState, OwnerCategory, OwnerName, OwnerStatus, ProductKind,
 };
@@ -222,7 +221,7 @@ pub(super) fn evidence_text(lang: Lang, owner: &OwnerStatus) -> String {
             phrases.push(phrase);
         }
     }
-    join(lang, &phrases)
+    lang.join(&phrases)
 }
 
 fn service_phrase(lang: Lang, name: &str, state: ServiceState, declared: bool) -> String {

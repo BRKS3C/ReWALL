@@ -4,20 +4,20 @@
 //!
 //! Para añadir un texto: una función que recibe el idioma y los valores, con [`Lang::pick`] si es
 //! fijo o [`tr!`] si lleva valores. Sin una de las dos traducciones no compila. Los plurales y las
-//! listas ("a, b y c") son distintos en cada idioma: se hacen aquí, no fuera.
+//! listas ("a, b y c", [`Lang::join`]) son distintos en cada idioma: se hacen aquí, no fuera.
 //!
 //! - `summary`: lo que se lee primero (titular, filas y "Qué se puede hacer").
 //! - `details`: la sección "Detalles".
 //! - `notes`: las notas.
 //! - `owner`: el dueño del filtro, su nombre y las pruebas de si sigue instalado.
-//!
-//! Los textos de `rewall status` siguen en `status.rs`, solo en español, hasta el prompt 19.
+//! - `status`: el informe de `rewall status`.
 
 use rewall_model::{Lang, tr};
 
 pub(crate) mod details;
 pub(crate) mod notes;
 pub(crate) mod owner;
+pub(crate) mod status;
 pub(crate) mod summary;
 
 /// La etiqueta de una fila. Caben 12 caracteres.
@@ -83,18 +83,6 @@ impl Label {
             Self::Owner => lang.pick("Dueño", "Owner"),
             Self::Evidence => lang.pick("Pruebas", "Evidence"),
             Self::Heavier => lang.pick("Más peso", "Heavier"),
-        }
-    }
-}
-
-/// "a", "a y b", "a, b y c".
-pub(crate) fn join(lang: Lang, items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => {
-            let rest = rest.join(", ");
-            tr!(lang, "{rest} y {last}", "{rest} and {last}")
         }
     }
 }

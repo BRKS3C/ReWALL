@@ -20,7 +20,7 @@ use std::time::Duration;
 use rewall_cli::{EventSource, Next, System, SystemError, exit, run};
 use rewall_diag::{Case, Verdict};
 use rewall_model::{
-    Direction, EventCollectionStatus, KnownFolder, NetEvent, ProbeError, ProgramIdentity,
+    Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProgramIdentity,
     ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
 };
 
@@ -30,24 +30,33 @@ use crate::golden::assert_golden;
 
 /// El fixture, relativo a la carpeta `tests/` (donde `cargo test` ejecuta los tests): así la
 /// orden que sale en el texto no lleva la ruta de este PC.
-const STATE: &str = "fixtures/wfp/2026-12-18-amwall/state.xml";
+pub(crate) const STATE: &str = "fixtures/wfp/2026-12-18-amwall/state.xml";
 
 /// El PC falso: el de `diag_amwall`, con un `PATH` en el que están `curl.exe` de Windows y
 /// `java.exe`, sin "App Paths" y, si `elevated`, con WFP (el estado del fixture), los eventos
-/// del registro `events` y una suscripción que da `watch` y después "pulsa" Ctrl+C.
+/// del registro `events` y una suscripción que da `watch` y después "pulsa" Ctrl+C. Windows está en
+/// `lang`, o en español si no se dice.
 #[derive(Default)]
-struct FakeSystem {
-    probe: CountingProbe,
-    elevated: bool,
-    events: Vec<NetEvent>,
-    watch: RefCell<Vec<NetEvent>>,
-    collecting: Option<bool>,
-    interrupted: Rc<Cell<bool>>,
-    unsubscribed: Rc<Cell<bool>>,
+pub(crate) struct FakeSystem {
+    pub(crate) lang: Option<Lang>,
+    pub(crate) probe: CountingProbe,
+    pub(crate) elevated: bool,
+    pub(crate) events: Vec<NetEvent>,
+    pub(crate) watch: RefCell<Vec<NetEvent>>,
+    pub(crate) collecting: Option<bool>,
+    pub(crate) keywords: u32,
+    /// Lo que falla al leer el estado de WFP.
+    pub(crate) wfp_fails: Option<SystemError>,
+    /// Lo que falla al preguntar si WFP registra los descartes.
+    pub(crate) collection_fails: Option<SystemError>,
+    /// Los eventos que dice haber perdido la suscripción.
+    pub(crate) lost: u64,
+    pub(crate) interrupted: Rc<Cell<bool>>,
+    pub(crate) unsubscribed: Rc<Cell<bool>>,
 }
 
 impl FakeSystem {
-    fn admin() -> Self {
+    pub(crate) fn admin() -> Self {
         Self {
             elevated: true,
             collecting: Some(true),
@@ -59,7 +68,7 @@ impl FakeSystem {
 /// El PC de `diag_amwall`, contando las lecturas de "Programas instalados" (las más caras: se
 /// recorre el registro).
 #[derive(Default)]
-struct CountingProbe {
+pub(crate) struct CountingProbe {
     uninstall_reads: Cell<usize>,
 }
 
@@ -88,6 +97,7 @@ impl SystemProbe for CountingProbe {
 /// La suscripción falsa: da sus eventos y, cuando se acaban, "pulsa" Ctrl+C.
 struct FakeEvents {
     queue: Vec<NetEvent>,
+    lost: u64,
     interrupted: Rc<Cell<bool>>,
     unsubscribed: Rc<Cell<bool>>,
 }
@@ -103,7 +113,7 @@ impl EventSource for FakeEvents {
     }
 
     fn lost(&self) -> u64 {
-        0
+        self.lost
     }
 }
 
@@ -114,6 +124,10 @@ impl Drop for FakeEvents {
 }
 
 impl System for FakeSystem {
+    fn lang(&self) -> Lang {
+        self.lang.unwrap_or(Lang::Es)
+    }
+
     fn probe(&self) -> &dyn SystemProbe {
         &self.probe
     }
@@ -147,7 +161,9 @@ impl System for FakeSystem {
     }
 
     fn snapshot(&self) -> Result<WfpSnapshot, SystemError> {
-        if self.elevated {
+        if let Some(error) = &self.wfp_fails {
+            Err(error.clone())
+        } else if self.elevated {
             Ok(SNAP.clone())
         } else {
             Err(SystemError::AccessDenied)
@@ -155,9 +171,12 @@ impl System for FakeSystem {
     }
 
     fn event_collection(&self) -> Result<EventCollectionStatus, SystemError> {
+        if let Some(error) = &self.collection_fails {
+            return Err(error.clone());
+        }
         Ok(EventCollectionStatus {
             collect_net_events: self.collecting.map(u32::from),
-            keywords: Some(0),
+            keywords: Some(self.keywords),
         })
     }
 
@@ -172,6 +191,7 @@ impl System for FakeSystem {
     fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError> {
         Ok(Box::new(FakeEvents {
             queue: self.watch.take(),
+            lost: self.lost,
             interrupted: Rc::clone(&self.interrupted),
             unsubscribed: Rc::clone(&self.unsubscribed),
         }))
@@ -187,13 +207,13 @@ impl System for FakeSystem {
 }
 
 /// Lo que da una ejecución: el código de salida y las dos salidas.
-struct Outcome {
-    code: u8,
-    out: String,
-    err: String,
+pub(crate) struct Outcome {
+    pub(crate) code: u8,
+    pub(crate) out: String,
+    pub(crate) err: String,
 }
 
-fn rewall(sys: &dyn System, args: &[&str]) -> Outcome {
+pub(crate) fn rewall(sys: &dyn System, args: &[&str]) -> Outcome {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = run(args.iter().map(OsString::from), &mut out, &mut err, sys);
@@ -204,7 +224,7 @@ fn rewall(sys: &dyn System, args: &[&str]) -> Outcome {
     }
 }
 
-fn flat(text: &str) -> String {
+pub(crate) fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -468,7 +488,7 @@ fn uso_incorrecto_y_ayuda() {
 }
 
 /// Un descarte de entrada sin programa: ruido.
-fn inbound_noise() -> NetEvent {
+pub(crate) fn inbound_noise() -> NetEvent {
     let mut e = event(
         90255,
         wellknown::FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
@@ -478,7 +498,7 @@ fn inbound_noise() -> NetEvent {
     e
 }
 
-fn java_drop() -> NetEvent {
+pub(crate) fn java_drop() -> NetEvent {
     event(
         90255,
         wellknown::FWPM_LAYER_ALE_AUTH_CONNECT_V4,
@@ -534,6 +554,9 @@ fn why_last_con_la_recogida_apagada() {
     struct Disabled(FakeSystem);
     // Solo cambia lo que dice el registro.
     impl System for Disabled {
+        fn lang(&self) -> Lang {
+            self.0.lang()
+        }
         fn probe(&self) -> &dyn SystemProbe {
             self.0.probe()
         }

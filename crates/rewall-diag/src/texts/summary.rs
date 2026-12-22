@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use rewall_model::{Direction, Lang, Signature, known_name, tr};
 
 use super::owner::{evidence_text, of_owner, state};
-use super::{filters, join, sublayers, weight};
+use super::{filters, sublayers, weight};
 use crate::diagnosis::{
     Action, Arbitration, BlockStrength, Case, Connection, Diagnosis, ExceptionGroup,
     ExceptionReason, FilterRef, IdentityStatus, InstallState, LayerSimulation, OthersAllowed,
@@ -511,7 +511,7 @@ fn exception_reason(lang: Lang, reason: &ExceptionReason) -> String {
                     "other data that ReWALL does not evaluate yet ({others})"
                 ));
             }
-            let parts = join(lang, &parts);
+            let parts = lang.join(&parts);
             tr!(lang, "según {parts}", "depending on {parts}")
         }
     }
