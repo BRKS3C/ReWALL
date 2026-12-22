@@ -12,6 +12,11 @@
 //!   `CryptCATAdminEnumCatalogFromHash` (SHA-256 y, si no, SHA-1) y se verifica el catálogo
 //!   con `WTD_CHOICE_CATALOG`. El firmante es el del catálogo (`Microsoft Windows`).
 //! - El firmante es el nombre simple del certificado que firma (`CertGetNameStringW`).
+//! - **Solo raíces del equipo**: `WinVerifyTrust` también acepta cadenas que acaban en una raíz
+//!   de `CurrentUser\Root`, un almacén que cambia cualquier programa de la cuenta (hallazgo
+//!   F-49de038701). Si la verificación sale bien, cada cadena del firmante tiene que acabar en
+//!   un certificado del almacén `Root` de la máquina (`LocalMachine\Root`, que también trae las
+//!   raíces de terceros de `AuthRoot`); si no, la firma no es válida.
 //!
 //! - **Desde el handle**: el archivo ya está abierto sin seguir enlaces (`files.rs`), y
 //!   `WinVerifyTrust` y `CryptCATAdminCalcHashFromFileHandle2` lo leen de ese handle (`hFile`,
@@ -39,7 +44,11 @@ use windows::Win32::Security::Cryptography::Catalog::{
     CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
 };
 use windows::Win32::Security::Cryptography::{
-    BCRYPT_SHA256_ALGORITHM, CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
+    BCRYPT_SHA256_ALGORITHM, CERT_CONTEXT, CERT_FIND_EXISTING, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+    CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE, CERT_STORE_OPEN_EXISTING_FLAG,
+    CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_LOCAL_MACHINE,
+    CertCloseStore, CertFindCertificateInStore, CertFreeCertificateContext, CertGetNameStringW,
+    CertOpenStore, HCERTSTORE, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
 };
 use windows::Win32::Security::WinTrust::{
     DRIVER_ACTION_VERIFY, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA,
@@ -49,7 +58,7 @@ use windows::Win32::Security::WinTrust::{
     WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
 };
 use windows::Win32::Storage::FileSystem::{FILE_BEGIN, GetFileSizeEx, SetFilePointerEx};
-use windows::core::{HRESULT, PCWSTR};
+use windows::core::{HRESULT, PCWSTR, w};
 
 use crate::files::OwnedHandle;
 use crate::{clean_text, pe};
@@ -121,6 +130,84 @@ struct TrustState<'a> {
     data: &'a mut WINTRUST_DATA,
 }
 
+/// Lo más que se mira de una cadena: cadenas simples y certificados en cada una.
+const MAX_CHAINS: usize = 16;
+const MAX_ELEMENTS: usize = 32;
+
+/// Por qué no vale una firma cuya raíz no es del equipo.
+const USER_ROOT: &str = "la raíz de su cadena de certificados no está en el almacén del equipo \
+                         (LocalMachine\\Root): solo la admite el usuario";
+
+/// Por qué no se sabe, si Windows dio la firma por buena pero no dejó su cadena.
+const NO_CHAIN: &str = "no se pudo leer la cadena de certificados de la firma";
+
+impl TrustState<'_> {
+    /// Las cadenas que construyó Windows para el primer firmante, cada una del certificado a
+    /// aquel en el que confía: la primera, del que firma a su raíz. Viven lo que el estado.
+    fn signer_chains(&self) -> Option<Vec<Vec<&CERT_CONTEXT>>> {
+        let state = self.data.hWVTStateData;
+        if state.is_invalid() {
+            return None;
+        }
+        // SAFETY: `state` es el `hWVTStateData` de una verificación que aún no se ha cerrado (se
+        // cierra al soltar `self`, que está prestado).
+        let provider = unsafe { WTHelperProvDataFromStateData(state) };
+        if provider.is_null() {
+            return None;
+        }
+        // SAFETY: `provider` lo acaba de dar Windows para ese estado, que sigue abierto.
+        let signer = unsafe { WTHelperGetProvSignerFromChain(provider, 0, false, 0) };
+        if signer.is_null() {
+            return None;
+        }
+        // SAFETY: `signer` no es nulo y pertenece al estado, que sigue abierto.
+        let context = unsafe { (*signer).pChainContext };
+        if context.is_null() {
+            return None;
+        }
+        // SAFETY: la cadena es del firmante, no es nula y vive lo que el estado.
+        let context = unsafe { &*context };
+        // SAFETY: `rgpChain` tiene `cChain` punteros a cadenas simples del mismo estado.
+        let chains = unsafe { pointers(context.rgpChain, context.cChain, MAX_CHAINS) }?;
+        chains
+            .into_iter()
+            .map(|chain| {
+                // SAFETY: `rgpElement` tiene `cElement` punteros a elementos del mismo estado.
+                let elements = unsafe { pointers(chain.rgpElement, chain.cElement, MAX_ELEMENTS) }?;
+                elements
+                    .into_iter()
+                    .map(|element| {
+                        let cert = element.pCertContext;
+                        // SAFETY: si no es nulo, es el certificado del elemento, del mismo estado.
+                        (!cert.is_null()).then(|| unsafe { &*cert })
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+/// Los `count` elementos a los que apunta un array de punteros de Windows. `None` si no hay
+/// ninguno, si son más de `max` o si alguno es nulo.
+///
+/// # Safety
+///
+/// Si `array` no es nulo, tiene que apuntar a `count` punteros que, si no son nulos, apuntan a
+/// valores `T` válidos durante `'a`.
+unsafe fn pointers<'a, T>(array: *mut *mut T, count: u32, max: usize) -> Option<Vec<&'a T>> {
+    let count = usize::try_from(count).ok()?;
+    if array.is_null() || count == 0 || count > max {
+        return None;
+    }
+    // SAFETY: lo garantiza quien llama: `array` apunta a `count` punteros.
+    let items = unsafe { std::slice::from_raw_parts(array, count) };
+    items
+        .iter()
+        // SAFETY: lo garantiza quien llama: los punteros no nulos apuntan a valores válidos.
+        .map(|&item| (!item.is_null()).then(|| unsafe { &*item }))
+        .collect()
+}
+
 impl Drop for TrustState<'_> {
     fn drop(&mut self) {
         self.data.dwStateAction = WTD_STATEACTION_CLOSE;
@@ -140,7 +227,7 @@ impl Drop for TrustState<'_> {
 /// Verifica una firma sin interfaz ni red. `choice` y `subject` dicen qué se verifica (un
 /// archivo o un miembro de un catálogo); lo que apunta `subject` tiene que vivir hasta que
 /// vuelva la función.
-fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0) -> Outcome {
+fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0, roots: &Roots) -> Outcome {
     let mut data = WINTRUST_DATA {
         cbStruct: struct_size::<WINTRUST_DATA>(),
         dwUIChoice: WTD_UI_NONE,
@@ -165,10 +252,24 @@ fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0) -> Outco
     });
     let state = TrustState { data: &mut data };
     match classify(status) {
-        Ok(()) => Outcome::Signed {
-            signer: signer_name(state.data.hWVTStateData),
-            result: Ok(()),
-        },
+        Ok(()) => {
+            let signer = signer_name(state.data.hWVTStateData);
+            // Windows también acepta las raíces del usuario (F-49de038701): cada cadena tiene
+            // que acabar en una del equipo.
+            match state.signer_chains() {
+                None => Outcome::Error(NO_CHAIN.to_owned()),
+                Some(chains) if chains.iter().all(|chain| roots.contains_root_of(chain)) => {
+                    Outcome::Signed {
+                        signer,
+                        result: Ok(()),
+                    }
+                }
+                Some(_) => Outcome::Signed {
+                    signer,
+                    result: Err(USER_ROOT.to_owned()),
+                },
+            }
+        }
         Err(Classified::Invalid) => Outcome::Signed {
             signer: signer_name(state.data.hWVTStateData),
             result: Err(hresult_message(status)),
@@ -235,7 +336,7 @@ fn rewind(file: &OwnedHandle) -> Result<(), String> {
 }
 
 /// La firma incrustada en el archivo. `name` solo lo nombra: se lee de `file`.
-fn embedded(name: PCWSTR, file: &OwnedHandle) -> Outcome {
+fn embedded(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Outcome {
     if let Err(reason) = rewind(file) {
         return Outcome::Error(reason);
     }
@@ -245,7 +346,90 @@ fn embedded(name: PCWSTR, file: &OwnedHandle) -> Outcome {
         hFile: file.raw(),
         pgKnownSubject: std::ptr::null_mut(),
     };
-    verify(WTD_CHOICE_FILE, WINTRUST_DATA_0 { pFile: &mut info })
+    verify(WTD_CHOICE_FILE, WINTRUST_DATA_0 { pFile: &mut info }, roots)
+}
+
+/// Un almacén de certificados abierto para leer; se cierra al soltarlo.
+struct Roots(HCERTSTORE);
+
+impl Roots {
+    /// Las raíces en las que confía el equipo: el almacén `Root` de la máquina
+    /// (`LocalMachine\Root`). Trae también las de directiva de grupo, las de empresa y las de
+    /// terceros (`AuthRoot`), que solo cambia un administrador; no las de `CurrentUser\Root`.
+    fn machine() -> Result<Self, String> {
+        let flags = CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_LOCAL_MACHINE)
+            | CERT_STORE_READONLY_FLAG
+            | CERT_STORE_OPEN_EXISTING_FLAG;
+        let name = w!("Root");
+        // SAFETY: proveedor de sistema con el nombre del almacén, una cadena constante terminada
+        // en cero; solo para leer. El almacén pasa enseguida a `Roots`, que lo cierra.
+        unsafe {
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_W,
+                CERT_QUERY_ENCODING_TYPE(0),
+                None,
+                flags,
+                Some(name.as_ptr().cast()),
+            )
+        }
+        .map(Self)
+        .map_err(|e| {
+            format!(
+                "no se pudo abrir el almacén de raíces del equipo: {}",
+                hresult_message(e.code())
+            )
+        })
+    }
+
+    /// `true` si el último certificado de la cadena (aquel en el que confía Windows) está en
+    /// este almacén.
+    fn contains_root_of(&self, chain: &[&CERT_CONTEXT]) -> bool {
+        let Some(root) = chain.last() else {
+            return false;
+        };
+        // SAFETY: el almacén es válido mientras viva `self`; `root` es un certificado válido
+        // (prestado). Se busca una copia idéntica, sin buscar después de otra.
+        let found = unsafe {
+            CertFindCertificateInStore(
+                self.0,
+                X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                0,
+                CERT_FIND_EXISTING,
+                Some(std::ptr::from_ref::<CERT_CONTEXT>(root).cast()),
+                None,
+            )
+        };
+        if found.is_null() {
+            return false;
+        }
+        // SAFETY: Windows dio este contexto para nosotros; se libera una vez.
+        let _ = unsafe { CertFreeCertificateContext(Some(found)) };
+        true
+    }
+
+    /// Un almacén vacío, en memoria: un equipo que no confía en ninguna raíz.
+    #[cfg(test)]
+    fn empty() -> Self {
+        // SAFETY: almacén en memoria, sin parámetros; pasa enseguida a `Roots`, que lo cierra.
+        unsafe {
+            CertOpenStore(
+                windows::Win32::Security::Cryptography::CERT_STORE_PROV_MEMORY,
+                CERT_QUERY_ENCODING_TYPE(0),
+                None,
+                CERT_OPEN_STORE_FLAGS(0),
+                None,
+            )
+        }
+        .map(Self)
+        .expect("se abre un almacén en memoria")
+    }
+}
+
+impl Drop for Roots {
+    fn drop(&mut self) {
+        // SAFETY: el almacén lo dio CertOpenStore y solo se cierra aquí, una vez.
+        let _ = unsafe { CertCloseStore(Some(self.0), 0) };
+    }
 }
 
 /// Un contexto de administración de catálogos; se libera al soltarlo.
@@ -283,7 +467,7 @@ fn member_tag(hash: &[u8]) -> String {
 
 /// La firma de catálogo: `Ok(None)` si el archivo no está en ningún catálogo del sistema.
 /// `name` solo lo nombra: se lee de `file`.
-fn catalog(name: PCWSTR, file: &OwnedHandle) -> Result<Option<Outcome>, String> {
+fn catalog(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Result<Option<Outcome>, String> {
     // SHA-256 primero; si no está, SHA-1 (`PCWSTR::null()`), que usan los catálogos antiguos.
     for algorithm in [BCRYPT_SHA256_ALGORITHM, PCWSTR::null()] {
         let mut handle = 0isize;
@@ -359,6 +543,7 @@ fn catalog(name: PCWSTR, file: &OwnedHandle) -> Result<Option<Outcome>, String> 
             WINTRUST_DATA_0 {
                 pCatalog: &mut member,
             },
+            roots,
         );
         drop(info);
         return Ok(Some(outcome));
@@ -369,6 +554,14 @@ fn catalog(name: PCWSTR, file: &OwnedHandle) -> Result<Option<Outcome>, String> 
 /// La firma de un archivo ya abierto (para leer) sin seguir enlaces: incrustada y, si no
 /// tiene, de catálogo. `name` es su ruta, solo para nombrarlo: no se vuelve a abrir.
 pub(crate) fn signature(name: PCWSTR, file: &OwnedHandle) -> Signature {
+    match Roots::machine() {
+        Ok(roots) => signature_with(name, file, &roots),
+        Err(reason) => Signature::Unknown { reason },
+    }
+}
+
+/// Como [`signature`], con `roots` como las raíces en las que confía el equipo.
+fn signature_with(name: PCWSTR, file: &OwnedHandle, roots: &Roots) -> Signature {
     let mut size = 0i64;
     // SAFETY: el handle es válido mientras viva `file`; `size` es nuestro.
     if let Err(e) = unsafe { GetFileSizeEx(file.raw(), &mut size) } {
@@ -392,10 +585,10 @@ pub(crate) fn signature(name: PCWSTR, file: &OwnedHandle) -> Signature {
             reason: "no es un ejecutable (PE): no se comprueba su firma".to_owned(),
         };
     }
-    match embedded(name, file) {
+    match embedded(name, file, roots) {
         Outcome::Signed { signer, result } => signed(signer, SignatureSource::Embedded, result),
         Outcome::Error(reason) => Signature::Unknown { reason },
-        Outcome::NoSignature => match catalog(name, file) {
+        Outcome::NoSignature => match catalog(name, file, roots) {
             Ok(Some(Outcome::Signed { signer, result })) => {
                 signed(signer, SignatureSource::Catalog, result)
             }
@@ -623,6 +816,45 @@ mod tests {
             Signature::Valid { source: got, .. } => assert_eq!(got, source, "{program}"),
             other => panic!("{program} tiene firma válida: {other:?}"),
         }
+    }
+
+    // --- Raíces del almacén del usuario (hallazgo F-49de038701) -----------------------------
+    //
+    // WinVerifyTrust acepta cadenas que acaban en una raíz de `CurrentUser\Root`, y ese almacén
+    // lo cambia cualquier programa de la cuenta (tras un aviso que él mismo puede pulsar). Una
+    // firma solo es válida si su raíz está en el almacén de la máquina. Aquí, la máquina es un
+    // almacén vacío: las firmas de Microsoft, que Windows acepta, acaban en una raíz que no está.
+
+    /// Firmado, pero no válido, porque la raíz no es de las del equipo.
+    fn assert_root_not_trusted(what: &str, signature: &Signature, expected: SignatureSource) {
+        match signature {
+            Signature::Invalid {
+                signer: Some(signer),
+                source,
+                reason,
+            } => {
+                assert!(signer.contains("Microsoft"), "{what}: {signer}");
+                assert_eq!(*source, expected, "{what}");
+                assert!(reason.contains("raíz"), "{what}: {reason}");
+            }
+            other => panic!("{what}: su raíz no está en el almacén del equipo: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn una_firma_incrustada_cuya_raiz_no_es_del_equipo_no_es_valida() {
+        let file = open_windows_file(r"System32\curl.exe");
+        let name = missing_name();
+        let signature = signature_with(PCWSTR(name.as_ptr()), file.file(), &Roots::empty());
+        assert_root_not_trusted("curl.exe", &signature, SignatureSource::Embedded);
+    }
+
+    #[test]
+    fn una_firma_de_catalogo_cuya_raiz_no_es_del_equipo_no_es_valida() {
+        let file = open_windows_file(r"System32\cmd.exe");
+        let name = missing_name();
+        let signature = signature_with(PCWSTR(name.as_ptr()), file.file(), &Roots::empty());
+        assert_root_not_trusted("cmd.exe", &signature, SignatureSource::Catalog);
     }
 
     #[test]
