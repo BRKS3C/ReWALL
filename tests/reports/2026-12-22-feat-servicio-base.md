@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-22
 - **Rama**: `feat/servicio-base`
-- **Commit probado**: `ebf5d0d`
+- **Commit probado**: `ef2cc1f`
 - **Qué cambia**: el servicio de Windows (`rewall-service`), que de momento arranca, espera y se para; las órdenes
   `rewall service install` y `uninstall`, y clippy prohíbe `unwrap()` y `expect()` fuera de los tests.
 
