@@ -18,6 +18,26 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 | # | Prompt | Estado |
 | --- | --- | --- |
 | 15 | [Plan de la fase 2: desglose y prompts](15-plan-fase2.md) | pendiente |
+| 16 | [Prototipo de interfaz (1/2): Slint y egui](16-prototipo-ui-slint-egui.md) | pendiente |
+| 17 | [Prototipo de interfaz (2/2): Win32, medición y elección (D1)](17-prototipo-ui-win32-eleccion.md) | pendiente |
+| 18 | [Textos en español e inglés (1/2): idioma y motor de diagnóstico](18-textos-diagnostico.md) | pendiente |
+| 19 | [Textos en español e inglés (2/2): `status`, CLI y errores](19-textos-cli.md) | pendiente |
+| 20 | [Diagnóstico: regla que no casa por las letras y bloques repetidos](20-diag-mayusculas-y-grupos.md) | pendiente |
+| 21 | [`rewall-ipc`: protocolo del named pipe](21-ipc-protocolo.md) | pendiente |
+| 22 | [Named pipe en `rewall-sys`: servidor, cliente y verificación](22-pipe-sys.md) | pendiente |
+| 23 | [Named pipe: tests de administrador, revisión y fusión](23-pipe-tests-y-fusion.md) | pendiente |
+| 24 | [`rewall-service`: arrancar, parar, instalar y quitar](24-servicio-base.md) | pendiente |
+| 25 | [Servicio: recibir los descartes y explicarlos](25-servicio-descartes.md) | pendiente |
+| 26 | [Servicio: historial propio](26-servicio-historial.md) | pendiente |
+| 27 | [Servicio: cuándo avisar](27-servicio-politica-avisos.md) | pendiente |
+| 28 | [Servicio: atender el named pipe](28-servicio-pipe.md) | pendiente |
+| 29 | [`rewall log`, tests del servicio con el pipe y fusión](29-cli-log-y-fusion.md) | pendiente |
+| 30 | [`rewall-ui`: icono de bandeja](30-bandeja.md) | pendiente |
+| 31 | [Avisos *toast*](31-avisos-toast.md) | pendiente |
+| 32 | [Ventana mínima: "Por qué" y lista de bloqueos](32-ventana-por-que.md) | pendiente |
+| 33 | [Aceptación de la fase 2 (con Windows 10 en máquina virtual)](33-aceptacion-fase2.md) | pendiente |
+| 34 | [Auditoría completa de la fase 2](34-auditoria-fase2.md) | pendiente |
+| 35 | [Cierre de la fase 2](35-cierre-fase2.md) | pendiente |
 
 `especificacion.md` **no es un prompt**: es la especificación de partida que leen los
 prompts, cada uno solo en las secciones que necesita.
