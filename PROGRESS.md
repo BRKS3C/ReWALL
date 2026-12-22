@@ -107,7 +107,11 @@ CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+20
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14c6-appid-comparacion.md`.
+- **Siguiente paso**: `prompts/14c6-appid-comparacion.md`. Después, a petición del usuario,
+  `prompts/14c7-revisar-decisiones.md`: el usuario decide las tres decisiones del 14c5 que
+  tomó Claude solo (cómo se reprodujo el fallo de las raíces del usuario, solo PE sin nombre
+  imposible de abrir, y DN y raíz para el `.mui`) y las propuestas sin escribir y las
+  invariantes `(assumed)` de `THREAT-MODEL.md`. Luego, el 14d.
 
 ## Historial
 
