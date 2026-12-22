@@ -62,7 +62,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/22-pipe-sys.md`.
+- **Siguiente paso**: `prompts/23-pipe-tests-y-fusion.md`, en la rama `feat/pipe` (prompt 22 hecho,
+  sin fusionar).
 
 ## Historial
 
