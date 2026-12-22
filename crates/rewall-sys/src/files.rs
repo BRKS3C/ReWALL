@@ -24,6 +24,9 @@
 //!    abriría otra vez por su nombre.
 //! 4. Con `FILE_OPEN_NO_RECALL`: abrir un archivo de la nube o de un almacenamiento jerárquico no
 //!    trae sus datos antes de que se compruebe que no está entero en el disco.
+//! 5. Con `FILE_COMPLETE_IF_OPLOCKED`: si otro programa tiene un *oplock* sobre el elemento y
+//!    abrirlo lo rompe, Windows no espera a que su dueño confirme la ruptura (podría no hacerlo
+//!    nunca y colgar a ReWALL); se cierra y la respuesta es "no se sabe" ([`OpenError::Oplock`]).
 //!
 //! De paso, como los nombres se abren tal cual dentro de su carpeta, `COM1.exe` es el archivo y
 //! no el puerto serie, y `..` o `:` (flujos de datos alternativos) no se aceptan.
@@ -34,13 +37,13 @@ use std::path::{Path, PathBuf};
 use rewall_model::ProbeError;
 use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{
-    FILE_OPEN, FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
-    NtCreateFile,
+    FILE_COMPLETE_IF_OPLOCKED, FILE_OPEN, FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT,
+    FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
 };
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
     STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND,
-    STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING, WIN32_ERROR,
+    STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OPLOCK_BREAK_IN_PROGRESS, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
@@ -106,6 +109,9 @@ pub(crate) enum OpenError {
     Offline,
     /// Un elemento es otro tipo de punto de reanálisis (con su etiqueta): no se sigue.
     Reparse(u32),
+    /// Otro programa tiene un *oplock* sobre el elemento y abrirlo lo rompe: no se espera a que
+    /// su dueño lo suelte.
+    Oplock,
     /// El último elemento es una carpeta y se pedía un archivo.
     IsDirectory,
     /// Un elemento no es un nombre que se pueda abrir tal cual: `.`, `..` o con `:`.
@@ -128,6 +134,9 @@ impl OpenError {
             Self::Reparse(tag) => format!(
                 "la ruta pasa por un punto de reanálisis (etiqueta 0x{tag:08X}) y ReWALL no lo sigue"
             ),
+            Self::Oplock => "otro programa tiene reservado el archivo (oplock) y ReWALL no espera \
+                             a que lo suelte"
+                .into(),
             Self::IsDirectory => "es una carpeta, no un programa".into(),
             Self::BadName => {
                 "la ruta lleva un elemento que no es un nombre de archivo (., .. o :)".into()
@@ -333,7 +342,8 @@ pub(crate) fn open_in(
 
 /// Abre el elemento `name` de la carpeta `parent`, sin seguir un enlace aunque lo sea
 /// (`FILE_OPEN_REPARSE_POINT`), sin traer sus datos si no están en el disco
-/// (`FILE_OPEN_NO_RECALL`) y sin distinguir mayúsculas, como Win32.
+/// (`FILE_OPEN_NO_RECALL`), sin esperar al dueño de un oplock (`FILE_COMPLETE_IF_OPLOCKED`) y
+/// sin distinguir mayúsculas, como Win32.
 ///
 /// Sin `FILE_DIRECTORY_FILE` ni `FILE_NON_DIRECTORY_FILE`: Windows no acepta
 /// `FILE_OPEN_NO_RECALL` con el primero (`STATUS_INVALID_PARAMETER`), así que el tipo se mira
@@ -374,13 +384,22 @@ fn open_child(
             FILE_FLAGS_AND_ATTRIBUTES(0),
             SHARE_ALL,
             FILE_OPEN,
-            FILE_OPEN_REPARSE_POINT | FILE_OPEN_NO_RECALL | FILE_SYNCHRONOUS_IO_NONALERT,
+            FILE_OPEN_REPARSE_POINT
+                | FILE_OPEN_NO_RECALL
+                | FILE_COMPLETE_IF_OPLOCKED
+                | FILE_SYNCHRONOUS_IO_NONALERT,
             None,
             0,
         )
     };
     if status.is_ok() && !handle.is_invalid() {
-        return Ok(OwnedHandle(handle));
+        let handle = OwnedHandle(handle);
+        // Un código de éxito, pero el oplock de otro programa se está rompiendo: leer del handle
+        // podría quedarse esperando a su dueño. Se cierra (al soltar `handle`) y no se sabe.
+        if status == STATUS_OPLOCK_BREAK_IN_PROGRESS {
+            return Err(OpenError::Oplock);
+        }
+        return Ok(handle);
     }
     Err(open_status(status))
 }

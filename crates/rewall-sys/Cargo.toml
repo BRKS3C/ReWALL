@@ -8,10 +8,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Apoyo a los tests de administrador (wfp::test_support): una sesion WFP dinamica con el
-# proveedor, la subcapa y un filtro de bloqueo de los tests. Nunca entra en ReWALL: solo la
-# activa la feature `admin-tests` de rewall-tests.
-test-support = []
+# Apoyo a los tests: wfp::test_support (una sesion WFP dinamica con el proveedor, la subcapa y
+# un filtro de bloqueo de los tests) y test_support (un oplock sobre un archivo). Nunca entra en
+# ReWALL: solo la activa la feature `admin-tests` de rewall-tests.
+test-support = ["windows/Win32_System_Ioctl"]
 
 [dependencies]
 rewall-model.workspace = true
@@ -38,3 +38,7 @@ windows = { workspace = true, features = [
     "Win32_System_Services",
     "Win32_System_Threading",
 ] }
+
+# Los tests de este crate usan test_support (el oplock), que necesita FSCTL_REQUEST_OPLOCK.
+[dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_Ioctl"] }

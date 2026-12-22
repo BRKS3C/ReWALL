@@ -69,6 +69,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::test_support::{Oplock, query_with_oplock};
 
     /// Una carpeta temporal con `Programa.EXE` (una copia de `cmd.exe`) y, si se pide, su
     /// traducción `<idioma>\Programa.EXE.mui`. Se borra al soltarla.
@@ -162,5 +163,37 @@ mod tests {
             .version
             .and_then(|v| v.description);
         assert_eq!(tree.description(), expected);
+    }
+
+    // --- Oplocks (hallazgos F-97d430c466 y F-a32c9b1cf1) ----------------------------------
+    //
+    // El dueño de un archivo puede ponerle un oplock y no confirmar nunca su ruptura. Quien lo
+    // abra para leerlo sin `FILE_COMPLETE_IF_OPLOCKED` se queda esperando: `rewall why`, `--watch`
+    // y, en la fase 2, el servicio. La consulta corre en otro hilo con tiempo límite.
+
+    #[test]
+    fn un_oplock_sobre_el_programa_no_cuelga_la_identidad() {
+        let tree = MuiTree::new("oplock", None);
+        let oplock = Oplock::read_write_handle(&tree.program).expect("se concede el oplock");
+        let program = tree.program.clone();
+        let error = query_with_oplock(oplock, move || program_identity(&program))
+            .expect_err("con el oplock de otro, no se sabe");
+        assert!(error.reason.contains("oplock"), "{error}");
+    }
+
+    #[test]
+    fn un_oplock_sobre_el_mui_no_cuelga_la_identidad() {
+        let tree = MuiTree::new("oplock-mui", Some(windows_mui("cmd.exe")));
+        let mui = tree.root.join(language()).join("Programa.EXE.mui");
+        let oplock = Oplock::read_write_handle(&mui).expect("se concede el oplock");
+        let program = tree.program.clone();
+        let identity = query_with_oplock(oplock, move || program_identity(&program))
+            .expect("el programa se lee")
+            .expect("existe");
+        // El `.mui` no se usa: salen los textos del propio programa.
+        assert_eq!(
+            identity.version.and_then(|v| v.description).as_deref(),
+            Some(OWN)
+        );
     }
 }
