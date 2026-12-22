@@ -1369,16 +1369,17 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     cada commit viejo con el nuevo por su fecha de autor y su asunto (prompt 14d).
   - GitHub sigue sirviendo los commits huérfanos a quien conozca su SHA hasta su limpieza
     interna. Para borrarlos en el acto: soporte de GitHub o recrear el repositorio.
-  - Con `-- main` reescribe todo el historial, y con 207 commits tarda unos minutos: lanzarlo en
-    segundo plano. ⚠️ Sin probar: `-- <primer commit que tocó el prompt>^..main` haría solo
-    los que cambian.
+  - Con `-- main` reescribe todo el historial, y con 207 commits tarda unos minutos. Mejor solo
+    los que cambian: `F=$(git log --diff-filter=A --format=%H -- "$P" | tail -1)` y
+    `-- $F^..main` (3 s para 7 commits, y los anteriores conservan su SHA).
   - `git filter-repo` no está instalado; `filter-branch` basta para repositorios pequeños.
   - **Otras ramas**: si una rama viva contiene el prompt en
     su historial (`git log --all --oneline -- "$P"`), después de subir `main` se reescribe
     también: el mismo `filter-branch` con `-- <rama>` (antes, `rm -rf .git/refs/original`) y
     `git push --force-with-lease=<rama>:<sha remoto> origin <rama>`. Los commits que comparte
     con `main` salen con los mismos SHA nuevos, porque `filter-branch` es determinista.
-- **Comprobado**: 2026-12-18 (prompt 01 de ReWALL; otras ramas, prompt 03).
+- **Comprobado**: 2026-12-18 (prompt 01 de ReWALL; otras ramas, prompt 03) y 2026-12-22 (solo
+  los commits que cambian, prompt 15).
 
 ### Fusionar una rama con un mensaje largo, sin borrarla antes de tiempo
 - **Cuándo**: al fusionar una rama de trabajo en `main` (`--no-ff`, con el mensaje
