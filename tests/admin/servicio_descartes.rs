@@ -168,7 +168,7 @@ fn la_recogida_encendida_sigue_encendida_al_quitarlo() {
 }
 
 /// La RAM privada en uso (la del Administrador de tareas), en bytes, y la CPU gastada desde que arrancó.
-fn usage(process: u32) -> (u64, Duration) {
+pub(crate) fn usage(process: u32) -> (u64, Duration) {
     let query = format!(
         "$p = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess={process}'; \
          \"$($p.WorkingSetPrivate) $($p.PercentProcessorTime)\""

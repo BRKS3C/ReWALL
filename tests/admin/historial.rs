@@ -10,19 +10,22 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use rewall_diag::{HistoryProblem, HistoryStatus};
+use rewall_diag::{DropGroups, EventClass, HistoryProblem, HistoryStatus, explain_event};
 use rewall_ipc::{BlockEntry, PageLimit};
-use rewall_model::FolderProblem;
 use rewall_model::identity::TEST_PROVIDER;
+use rewall_model::{
+    Direction, FolderProblem, NetEvent, NetEventKind, SnapshotParts, UtcTime, WfpSnapshot,
+};
 use rewall_service::history::Viewer;
 use rewall_service::history_of;
+use rewall_sys::LiveProbe;
 use rewall_sys::test_support::unelevated::Unelevated;
 use rewall_sys::wfp::test_support::TestBlockSession;
 
 use crate::servicio::{PLENTY, Trial};
-use crate::servicio_descartes::connect_blocked;
+use crate::servicio_descartes::{connect_blocked, usage};
 use crate::{TempDir, require_admin};
 
 /// Los descartes llegan por lotes de un segundo, y hay que explicarlos.
@@ -327,6 +330,15 @@ fn con_otros_permisos_no_se_usa_pero_al_quitarlo_se_borra() {
     trial.assert_nothing_left();
 }
 
+/// Una carpeta que se borra al soltarla, también si el test falla.
+struct Cleanup(PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Revisión de seguridad del prompt 26: muchos programas dejan que cualquiera modifique su carpeta de
 /// `%ProgramData%`, aunque protejan algo de dentro. Un usuario le ponía el nombre de la de ReWALL, y al
 /// desinstalar se borraba entera, con lo que él no podía borrar.
@@ -335,6 +347,7 @@ fn regresion_la_carpeta_de_otro_programa_no_se_borra_al_desinstalar() {
     require_admin();
     let trial = Trial::new();
     let vendor = PathBuf::from(format!("{}-de-otro", trial.data.display()));
+    let _cleanup = Cleanup(vendor.clone());
     let protected = vendor.join("protegida");
     fs::create_dir_all(&protected).expect("se crea");
     fs::write(protected.join("licencia"), b"x").expect("se escribe");
@@ -375,6 +388,72 @@ fn regresion_la_carpeta_de_otro_programa_no_se_borra_al_desinstalar() {
         "no hay nada de ReWALL"
     );
     fs::remove_dir_all(&trial.data).expect("se quita");
+    trial.assert_nothing_left();
+}
+
+/// R35 y D21: con los 10 MB llenos, el servicio arranca enseguida y no se queda con ellos en memoria.
+#[test]
+fn con_el_historial_lleno_gasta_poco() {
+    require_admin();
+    let trial = Trial::new();
+    let mut history = history_of(&trial.name);
+    let nothing = WfpSnapshot::new(SnapshotParts::default());
+    for number in 0..12_000 {
+        let event = NetEvent {
+            time: UtcTime::from_system_time(SystemTime::now()),
+            kind: NetEventKind::ClassifyDrop {
+                filter_id: 1,
+                layer_id: 48,
+                direction: Direction::Outbound,
+                is_loopback: false,
+                reauth_reason: 0,
+                original_profile: 0,
+                current_profile: 0,
+            },
+            ip_protocol: Some(6),
+            local_addr: None,
+            remote_addr: Some([192, 0, 2, 1].into()),
+            local_port: None,
+            remote_port: Some(443),
+            // Sin letra de unidad: no se mira en el disco.
+            app_id: Some(format!(
+                r"\device\no-existe\{}\{number}.exe",
+                "x".repeat(300)
+            )),
+            user_sid: Some("S-1-5-21-1-2-3-1001".to_owned()),
+            package_sid: None,
+        };
+        let diagnosis = explain_event(&nothing, &event, &LiveProbe);
+        let mut groups = DropGroups::new();
+        groups.add_classified(event, EventClass::Relevant, true);
+        history.record(&groups.groups()[0], &diagnosis);
+        history.tick();
+    }
+    history.close();
+    assert_eq!(history.status(), HistoryStatus::default());
+    drop(history);
+    let sizes = || -> u64 {
+        let entries = fs::read_dir(&trial.data).expect("se lee");
+        entries
+            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .sum()
+    };
+    let bytes = sizes();
+    assert!((7_000_000..=10_000_000).contains(&bytes), "{bytes}");
+
+    trial.install().expect("se instala");
+    let process = trial.service().status().expect("se consulta").process;
+    thread::sleep(Duration::from_secs(5));
+    let (ram, cpu) = usage(process);
+    println!(
+        "historial: {:.1} MB en el disco; el servicio, {:.1} MB de RAM y {cpu:?} de CPU al arrancar",
+        bytes as f64 / 1e6,
+        ram as f64 / 1e6
+    );
+    assert!(ram < 20_000_000, "{ram}");
+    trial.service().stop(PLENTY).expect("se para");
+    assert!(sizes() <= 10_000_000);
+    assert!(trial.uninstall().expect("se quita"));
     trial.assert_nothing_left();
 }
 

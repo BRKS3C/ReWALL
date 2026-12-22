@@ -458,8 +458,8 @@ fn child(
     let mut io_status = IO_STATUS_BLOCK::default();
     // SAFETY: `handle` e `io_status` son nuestros; `attributes` apunta a `object_name`, que apunta
     // a `name` con su longitud en bytes, y a `security`, si lo hay, y todo vive durante la llamada;
-    // `parent` es una carpeta abierta. Sin tamaño inicial ni atributos extendidos. Si falla, Windows no deja ningún
-    // handle; si no, pasa enseguida a `OwnedHandle`, que lo cierra.
+    // `parent` es una carpeta abierta. Sin tamaño inicial ni atributos extendidos. Si falla, Windows
+    // no deja ningún handle; si no, pasa enseguida a `OwnedHandle`, que lo cierra.
     let status = unsafe {
         NtCreateFile(
             &mut handle,
