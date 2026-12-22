@@ -1,6 +1,7 @@
 //! Los argumentos de `rewall`, con un analizador hecho a mano: la gramática es pequeña, los
-//! mensajes salen en español y no añade dependencias ni tamaño (`PLANS.md`, "Decisiones
-//! tomadas": `clap` sumaba unos 450 KiB al binario y sus mensajes están en inglés).
+//! errores son datos ([`UsageError`]) que se redactan en el idioma de Windows y no añade
+//! dependencias ni tamaño (`PLANS.md`, "Decisiones tomadas": `clap` sumaba unos 450 KiB al binario
+//! y sus mensajes están solo en inglés).
 //!
 //! Las opciones pueden ir en cualquier orden después de la orden, como `--opción valor` o
 //! `--opción=valor`; tras `--`, todo es el programa.
@@ -59,12 +60,51 @@ pub(crate) struct StatusArgs {
     pub json: bool,
 }
 
-/// Un error de uso, con el mensaje para el usuario.
+/// Un error de uso. Lo que escribió el usuario va tal cual; se redacta en `texts/usage.rs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UsageError(pub String);
+pub(crate) enum UsageError {
+    UnknownCommand(String),
+    /// Con sus dos guiones.
+    UnknownOption(String),
+    /// Con un solo guion: puede ser un programa que se llama así.
+    UnknownShortOption(String),
+    /// A la opción le falta el valor, o está vacío.
+    MissingValue {
+        option: String,
+        needs: Needs,
+    },
+    /// La opción no lleva valor y se le dio uno.
+    UnexpectedValue {
+        option: String,
+    },
+    /// Lo que se dio a `--to` no es una IP.
+    BadAddress(String),
+    /// Dos opciones que no van juntas.
+    Exclusive(&'static str, &'static str),
+    /// Un segundo programa.
+    ExtraProgram(String),
+    MissingProgram,
+    /// `--last` o `--watch` con `--state`.
+    EventsFromCopy {
+        option: &'static str,
+    },
+    /// `--last` o `--watch` con `--to`, `--tcp` o `--udp`.
+    EventsWithTarget {
+        option: &'static str,
+    },
+    /// `status` con un programa.
+    StatusWithProgram(String),
+    /// Una opción de `why` con `status`.
+    NotForStatus {
+        option: &'static str,
+    },
+}
 
-fn usage(text: impl Into<String>) -> UsageError {
-    UsageError(text.into())
+/// El valor que necesita una opción.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Needs {
+    Address,
+    CopyPath,
 }
 
 /// Todo lo que puede aparecer, antes de saber qué orden es.
@@ -101,10 +141,9 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, UsageError> {
         Some("status") => status(&raw, &rest),
         Some("help") => Ok(Command::Help),
         Some("version") => Ok(Command::Version),
-        _ => Err(usage(format!(
-            "orden desconocida: «{}». Las órdenes son why y status",
-            command.to_string_lossy()
-        ))),
+        _ => Err(UsageError::UnknownCommand(
+            command.to_string_lossy().into_owned(),
+        )),
     }
 }
 
@@ -149,19 +188,21 @@ fn scan(args: &[OsString]) -> Result<Raw, UsageError> {
                 Some((name, value)) => (name, Some(value)),
                 None => (long, None),
             };
-            let mut value = |what: &str| -> Result<OsString, UsageError> {
+            let option = || format!("--{name}");
+            let mut value = |needs: Needs| -> Result<OsString, UsageError> {
                 match inline {
-                    Some(v) if !v.is_empty() => Ok(OsString::from(v)),
-                    Some(_) => Err(usage(format!("--{name} necesita {what}"))),
-                    None => iter
-                        .next()
-                        .cloned()
-                        .ok_or_else(|| usage(format!("--{name} necesita {what}"))),
+                    Some(v) => Some(OsString::from(v)),
+                    None => iter.next().cloned(),
                 }
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| UsageError::MissingValue {
+                    option: option(),
+                    needs,
+                })
             };
             let flag = |set: &mut bool| -> Result<(), UsageError> {
                 if inline.is_some() {
-                    return Err(usage(format!("--{name} no lleva valor")));
+                    return Err(UsageError::UnexpectedValue { option: option() });
                 }
                 *set = true;
                 Ok(())
@@ -182,28 +223,26 @@ fn scan(args: &[OsString]) -> Result<Raw, UsageError> {
                         Protocol::Udp
                     };
                     if raw.protocol.is_some_and(|p| p != protocol) {
-                        return Err(usage("--tcp y --udp no van juntos: elige uno"));
+                        return Err(UsageError::Exclusive("--tcp", "--udp"));
                     }
                     raw.protocol = Some(protocol);
                 }
                 "to" => {
-                    let text = value("una IP, con o sin puerto")?;
+                    let text = value(Needs::Address)?;
                     raw.to = Some(parse_target(&text.to_string_lossy())?);
                 }
                 "state" => {
-                    let path = value("la ruta de una copia de netsh wfp show state")?;
+                    let path = value(Needs::CopyPath)?;
                     raw.state = Some(PathBuf::from(path));
                 }
-                _ => return Err(usage(format!("opción desconocida: --{name}"))),
+                _ => return Err(UsageError::UnknownOption(option())),
             }
         } else if matches!(text, "-h" | "-?" | "/?") {
             raw.help = true;
         } else if text == "-V" {
             raw.version = true;
         } else if text.len() > 1 && text.starts_with('-') {
-            return Err(usage(format!(
-                "opción desconocida: {text}. Si es el nombre del programa, ponlo después de --"
-            )));
+            return Err(UsageError::UnknownShortOption(text.to_owned()));
         } else {
             raw.positional.push(arg.clone());
         }
@@ -227,32 +266,25 @@ fn parse_target(text: &str) -> Result<Target, UsageError> {
     if let Ok(addr) = bare.parse::<IpAddr>() {
         return Ok(Target { addr, port: None });
     }
-    Err(usage(format!(
-        "--to necesita una IP, con o sin puerto (192.0.2.1, 192.0.2.1:443 o \
-         [2001:db8::1]:443), y no «{text}». ReWALL no resuelve nombres: no consulta la red"
-    )))
+    Err(UsageError::BadAddress(text.to_owned()))
 }
 
 fn why(raw: Raw, rest: Vec<OsString>) -> Result<Command, UsageError> {
     let mut rest = rest.into_iter();
     let program = rest.next();
     if let Some(extra) = rest.next() {
-        return Err(usage(format!(
-            "sobra «{}»: why explica un programa cada vez. Si su ruta tiene espacios, ponla \
-             entre comillas",
-            extra.to_string_lossy()
-        )));
+        return Err(UsageError::ExtraProgram(
+            extra.to_string_lossy().into_owned(),
+        ));
     }
     let mode = match (raw.last, raw.watch) {
-        (true, true) => return Err(usage("--last y --watch no van juntos: elige uno")),
+        (true, true) => return Err(UsageError::Exclusive("--last", "--watch")),
         (true, false) => WhyMode::Last,
         (false, true) => WhyMode::Watch,
         (false, false) => WhyMode::Program,
     };
     if mode == WhyMode::Program && program.is_none() {
-        return Err(usage(
-            "falta el programa: rewall why <programa>, rewall why --last o rewall why --watch",
-        ));
+        return Err(UsageError::MissingProgram);
     }
     if mode != WhyMode::Program {
         let option = if mode == WhyMode::Last {
@@ -261,16 +293,10 @@ fn why(raw: Raw, rest: Vec<OsString>) -> Result<Command, UsageError> {
             "--watch"
         };
         if raw.state.is_some() {
-            return Err(usage(format!(
-                "{option} lee los eventos de este PC y no admite --state: una copia de netsh no \
-                 trae descartes"
-            )));
+            return Err(UsageError::EventsFromCopy { option });
         }
         if raw.to.is_some() || raw.protocol.is_some() {
-            return Err(usage(format!(
-                "--to, --tcp y --udp son para rewall why <programa>, no para {option}: los \
-                 descartes ya dicen su conexión"
-            )));
+            return Err(UsageError::EventsWithTarget { option });
         }
     }
     Ok(Command::Why(WhyArgs {
@@ -286,10 +312,9 @@ fn why(raw: Raw, rest: Vec<OsString>) -> Result<Command, UsageError> {
 
 fn status(raw: &Raw, rest: &[OsString]) -> Result<Command, UsageError> {
     if let Some(extra) = rest.first() {
-        return Err(usage(format!(
-            "status no lleva programa (sobra «{}»)",
-            extra.to_string_lossy()
-        )));
+        return Err(UsageError::StatusWithProgram(
+            extra.to_string_lossy().into_owned(),
+        ));
     }
     let misplaced = [
         (raw.last, "--last"),
@@ -300,7 +325,7 @@ fn status(raw: &Raw, rest: &[OsString]) -> Result<Command, UsageError> {
         (raw.protocol == Some(Protocol::Udp), "--udp"),
     ];
     if let Some((_, option)) = misplaced.iter().find(|(set, _)| *set) {
-        return Err(usage(format!("{option} es para why, no para status")));
+        return Err(UsageError::NotForStatus { option });
     }
     Ok(Command::Status(StatusArgs {
         state: raw.state.clone(),
@@ -310,6 +335,8 @@ fn status(raw: &Raw, rest: &[OsString]) -> Result<Command, UsageError> {
 
 #[cfg(test)]
 mod tests {
+    use rewall_model::Lang;
+
     use super::*;
 
     fn args(list: &[&str]) -> Vec<OsString> {
@@ -325,7 +352,7 @@ mod tests {
 
     fn error(list: &[&str]) -> String {
         match parse(&args(list)) {
-            Err(UsageError(text)) => text,
+            Err(error) => error.text(Lang::Es),
             other => panic!("{list:?} debería fallar: {other:?}"),
         }
     }

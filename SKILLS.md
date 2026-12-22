@@ -857,13 +857,19 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - `rewall_model::Lang` (`Es`, `En`) se pasa como parámetro, nunca es global. Un texto fijo es
     `lang.pick("…", "…")` y uno con valores, `tr!(lang, "… {x} …", "… {x} …")`: primero en español.
     Sin una de las dos traducciones no compila. Los valores son variables (`{x}`), no expresiones.
-  - Los del diagnóstico están juntos en `crates/rewall-diag/src/texts.rs` y `texts/`; `render.rs` y
-    `json.rs` solo eligen qué se dice y lo colocan. Los motivos de un fallo, en
-    `crates/rewall-model/src/probe_error.rs`.
-  - **Lo que viaja son datos**: una nota nueva es una variante de `Note`, y un motivo, de
-    `ProbeReason`. El texto que da Windows se guarda como venga (`WindowsError`).
+  - Los del diagnóstico y `status` están juntos en `crates/rewall-diag/src/texts.rs` y `texts/`;
+    `render.rs`, `status.rs` y `json.rs` solo eligen qué se dice y lo colocan. Los de la CLI (ayuda,
+    errores de uso, `--last`, `--watch`), en `crates/rewall-cli/src/texts.rs` y `texts/`. Los motivos
+    de un fallo, en `rewall-model` (`probe_error.rs`, y `wfp_reason.rs` los de leer WFP) y en
+    `crates/rewall-netsh/src/error.rs`.
+  - **Lo que viaja son datos**: una nota nueva es una variante de `Note`; un motivo, de
+    `ProbeReason` o `WfpReason`, y un error de uso, de `UsageError`. El texto que da Windows se guarda
+    como venga (`WindowsError`). Un error enseña al usuario `text(lang)`; su `Display` va en español y
+    es para los tests y el desarrollo.
   - El idioma lo elige quien enseña el texto: `rewall_sys::ui_lang()` da el de la interfaz de
-    Windows del usuario. El servicio no la llama: es LocalSystem.
+    Windows del usuario. El servicio no la llama: es LocalSystem. En la CLI lo da `System::lang`.
+  - **Leerlo a mano en un idioma**, sin cambiar el de Windows:
+    `cargo run -q -p rewall-cli --example rewall_lang -- en why --last`.
   - Un JSON para personas o scripts sale de `DiagnosisJson`; el del pipe, de `serde` con el propio
     `Diagnosis`. El primero no se puede leer como `Diagnosis`: los tests usan
     `tests/integration/cli_json.rs`.
@@ -873,15 +879,23 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - `flat_text` de los tests de `rewall-diag` comprueba de paso cada diagnóstico en inglés: que no
     quede español, que quepa en 76 columnas y que vaya y vuelva como datos.
   - El inglés lleva comillas “ ” y las del español son « ».
-- **Comprobado**: 2026-12-22 (prompt 18): 215 órdenes sobre la copia real, con el `rewall` de antes y
-  el nuevo, sin un byte distinto en español.
+  - `tests/integration/textos.rs` lee los textos **del código fuente**, así que un texto nuevo pasa por
+    él sin apuntarlo en ninguna lista. Falla si el inglés es igual que el español (excepciones con su
+    motivo, en `SAME_IN_BOTH`), si le queda español, si los `{valores}` no son los mismos o si hay un
+    texto en español fuera de una pareja en los archivos de `USER_FACING`. Un crate o un archivo nuevo
+    que enseñe textos se añade ahí. Los dos textos se escriben en la propia llamada a `pick` o `tr!`,
+    no en constantes.
+  - Los tests no dependen del idioma del PC (R41): los del mismo proceso usan
+    `LiveSystem::with_lang`, y los que lanzan `rewall.exe` esperan el de `rewall_sys::ui_lang()`.
+- **Comprobado**: 2026-12-22 (prompts 18 y 19): 215 y 325 órdenes sobre la copia real, con el `rewall`
+  de antes y el nuevo, sin un byte distinto en español.
 
 ### CLI `rewall`: estructura, tests y prueba a mano
 - **Cuándo**: para cambiar `rewall why` o `rewall status`, o probarlos.
 - **Cómo**:
   - La lógica está en la biblioteca: `rewall_cli::run(args, &mut out, &mut err, &sistema)`
     devuelve el código de salida (`rewall_cli::exit`). El sistema es el *trait* `System`
-    (WFP, eventos, `PATH`, App Paths, rutas NT, Ctrl+C); `LiveSystem` es el de verdad.
+    (idioma, WFP, eventos, `PATH`, App Paths, rutas NT, Ctrl+C); `LiveSystem` es el de verdad.
   - Tests de integración: `tests/integration/cli.rs`, con un `FakeSystem` que reutiliza el PC
     falso de `diag_amwall` (`AfterUninstall`, `pub(crate)`) y el fixture con la ruta
     **relativa** `fixtures/wfp/2026-12-18-amwall/state.xml` (`cargo test` ejecuta en `tests/`):

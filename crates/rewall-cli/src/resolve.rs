@@ -39,43 +39,10 @@ pub(crate) enum Origin {
 }
 
 impl Origin {
-    /// "del PATH", "de las reglas de WFP"…
-    pub(crate) fn source_text(self) -> &'static str {
-        match self {
-            Self::Given => "de la ruta indicada",
-            Self::Path => "del PATH",
-            Self::AppPaths => "de App Paths",
-            Self::Rules => "de las reglas de WFP",
-            Self::RecentDrops => "de los descartes recientes",
-        }
-    }
-
-    /// "el PATH", "las reglas de WFP"…
-    pub(crate) fn name_text(self) -> &'static str {
-        match self {
-            Self::Given => "la ruta indicada",
-            Self::Path => "el PATH",
-            Self::AppPaths => "App Paths",
-            Self::Rules => "las reglas de WFP",
-            Self::RecentDrops => "los descartes recientes",
-        }
-    }
-
     /// `true` si el origen lo controla otro: las reglas de WFP (otros programas) o los
     /// descartes recientes (cualquier programa que intente conectarse).
     pub(crate) fn is_foreign(self) -> bool {
         matches!(self, Self::Rules | Self::RecentDrops)
-    }
-
-    /// "en el PATH", "en las reglas de WFP"…
-    pub(crate) fn in_text(self) -> &'static str {
-        match self {
-            Self::Given => "en la ruta indicada",
-            Self::Path => "en el PATH",
-            Self::AppPaths => "en App Paths",
-            Self::Rules => "en las reglas de WFP",
-            Self::RecentDrops => "en los descartes recientes",
-        }
     }
 }
 
@@ -455,7 +422,7 @@ mod tests {
 
     use rewall_model::{
         ActionType, Condition, ConditionValue, EventCollectionStatus, Filter, FilterAction, Flags,
-        Guid, Key, KnownFolder, MatchType, ProbeError, ProgramIdentity, RequestedWeight,
+        Guid, Key, KnownFolder, Lang, MatchType, ProbeError, ProgramIdentity, RequestedWeight,
         ServiceState, SnapshotParts, SystemProbe, UninstallEntry,
     };
 
@@ -495,6 +462,9 @@ mod tests {
     }
 
     impl System for Sys {
+        fn lang(&self) -> Lang {
+            Lang::Es
+        }
         fn probe(&self) -> &dyn SystemProbe {
             &self.probe
         }

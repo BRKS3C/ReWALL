@@ -28,7 +28,9 @@ Detalle en `CLAUDE.md`, "Se adapta el programa a los tests, no los tests al prog
 | `reports/` | Un informe por cada ejecución de tests previa a una fusión, a partir de `reports/_PLANTILLA.md` | se escriben a mano o con un script |
 
 Los **tests unitarios** no van aquí. En Rust viven junto al código que prueban, en un módulo
-`#[cfg(test)] mod tests` dentro del mismo archivo, y nunca necesitan administrador.
+`#[cfg(test)] mod tests` dentro del mismo archivo, y nunca necesitan administrador. Tampoco va aquí
+`crates/rewall-cli/tests/binario.rs`, que lanza `rewall.exe`: Cargo solo dice dónde está el binario a
+los tests de su propio crate.
 
 Esta carpeta es un crate miembro del workspace, `rewall-tests` (`tests/Cargo.toml`), para que
 `cargo test --workspace` ejecute `integration/` (el test `integration`, con su raíz en

@@ -2,12 +2,12 @@
 
 use roxmltree::Node;
 
-use crate::NetshError;
 use crate::error::shorten;
+use crate::{NetshError, Place};
 
-/// Describe dónde se está leyendo (`filtro 90255 (línea 54117)`). Se llama solo si hay un
-/// error: calcular la línea recorre el texto desde el principio.
-pub(crate) type Ctx<'c> = &'c dyn Fn() -> String;
+/// Dice dónde se está leyendo (`filtro 90255 (línea 54117)`). Se llama solo si hay un error:
+/// calcular la línea recorre el texto desde el principio.
+pub(crate) type Ctx<'c> = &'c dyn Fn() -> Place;
 
 /// Línea (desde 1) en la que empieza un nodo.
 pub(crate) fn line(node: Node<'_, '_>) -> u32 {
@@ -70,17 +70,13 @@ pub(crate) fn data_text<'a>(node: Node<'a, '_>) -> &'a str {
     data_node(node).map_or("", text)
 }
 
-pub(crate) fn invalid(
-    ctx: Ctx<'_>,
-    element: &'static str,
-    value: &str,
-    reason: &'static str,
-) -> NetshError {
+/// El valor de `element` no es un número de `bits` bits.
+pub(crate) fn invalid(ctx: Ctx<'_>, element: &'static str, value: &str, bits: u32) -> NetshError {
     NetshError::Invalid {
         context: ctx(),
         element,
         value: shorten(value),
-        reason,
+        bits,
     }
 }
 

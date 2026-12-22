@@ -23,14 +23,14 @@ use rewall_model::{
 };
 use roxmltree::{Document, Node, ParsingOptions};
 
-use crate::NetshError;
-use crate::error::{shorten, xml_message};
+use crate::error::{XmlError, shorten};
 use crate::node::{
     Ctx, child, data_text, elements, invalid, items, line, optional_text, parse_uint,
     parse_uint_as, required, required_text, text,
 };
 use crate::scan::{self, MAX_NODES};
 use crate::value::read_value;
+use crate::{NetshError, Place};
 
 /// Nombre de la raíz de `netsh wfp show state`.
 const ROOT: &str = "wfpstate";
@@ -46,7 +46,7 @@ pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
     };
     let doc = Document::parse_with_options(xml, options).map_err(|e| match e {
         roxmltree::Error::NodesLimitReached => NetshError::TooManyNodes { max: MAX_NODES },
-        e => NetshError::Xml(xml_message(e)),
+        e => NetshError::Xml(XmlError::new(e)),
     })?;
     let root = doc.root_element();
     let found = root.tag_name().name();
@@ -82,7 +82,7 @@ pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
 }
 
 fn read_provider(item: Node<'_, '_>) -> Result<Provider, NetshError> {
-    let ctx = || format!("proveedor (línea {})", line(item));
+    let ctx = || Place::Provider { line: line(item) };
     let key = Key::parse(required_text(item, "providerKey", &ctx)?);
     let (name, description) = display_data(item);
     Ok(Provider {
@@ -95,13 +95,17 @@ fn read_provider(item: Node<'_, '_>) -> Result<Provider, NetshError> {
 }
 
 fn read_sublayer(item: Node<'_, '_>) -> Result<SubLayer, NetshError> {
-    let key_text = required_text(item, "subLayerKey", &|| {
-        format!("subcapa (línea {})", line(item))
+    let key_text = required_text(item, "subLayerKey", &|| Place::SubLayer {
+        key: None,
+        line: line(item),
     })?;
-    let ctx = || format!("subcapa {} (línea {})", shorten(key_text), line(item));
+    let ctx = || Place::SubLayer {
+        key: Some(shorten(key_text)),
+        line: line(item),
+    };
     let weight_text = required_text(item, "weight", &ctx)?;
-    let weight = parse_uint_as(weight_text)
-        .ok_or_else(|| invalid(&ctx, "weight", weight_text, "no es un número de 16 bits"))?;
+    let weight =
+        parse_uint_as(weight_text).ok_or_else(|| invalid(&ctx, "weight", weight_text, 16))?;
     let (name, description) = display_data(item);
     Ok(SubLayer {
         key: Key::parse(key_text),
@@ -115,14 +119,20 @@ fn read_sublayer(item: Node<'_, '_>) -> Result<SubLayer, NetshError> {
 
 /// Un `<item>` de `<layers>`: la capa y sus filtros.
 fn read_layer_item(item: Node<'_, '_>, parts: &mut SnapshotParts) -> Result<(), NetshError> {
-    let layer = required(item, "layer", &|| format!("capa (línea {})", line(item)))?;
-    let key_text = required_text(layer, "layerKey", &|| {
-        format!("capa (línea {})", line(layer))
+    let layer = required(item, "layer", &|| Place::Layer {
+        key: None,
+        line: line(item),
     })?;
-    let ctx = || format!("capa {} (línea {})", shorten(key_text), line(layer));
+    let key_text = required_text(layer, "layerKey", &|| Place::Layer {
+        key: None,
+        line: line(layer),
+    })?;
+    let ctx = || Place::Layer {
+        key: Some(shorten(key_text)),
+        line: line(layer),
+    };
     let id_text = required_text(layer, "layerId", &ctx)?;
-    let layer_id = parse_uint_as(id_text)
-        .ok_or_else(|| invalid(&ctx, "layerId", id_text, "no es un número de 16 bits"))?;
+    let layer_id = parse_uint_as(id_text).ok_or_else(|| invalid(&ctx, "layerId", id_text, 16))?;
     let key = Key::parse(key_text);
     let (name, _) = display_data(layer);
     parts.layers.push(LayerInfo {
@@ -141,11 +151,16 @@ fn read_layer_item(item: Node<'_, '_>, parts: &mut SnapshotParts) -> Result<(), 
 
 /// Un filtro. `layer_key` es la capa en la que aparece, por si el filtro no trae la suya.
 fn read_filter(item: Node<'_, '_>, layer_key: &Key) -> Result<Filter, NetshError> {
-    let no_id = || format!("filtro (línea {})", line(item));
+    let no_id = || Place::Filter {
+        id: None,
+        line: line(item),
+    };
     let id_text = required_text(item, "filterId", &no_id)?;
-    let filter_id = parse_uint(id_text)
-        .ok_or_else(|| invalid(&no_id, "filterId", id_text, "no es un número de 64 bits"))?;
-    let ctx = || format!("filtro {filter_id} (línea {})", line(item));
+    let filter_id = parse_uint(id_text).ok_or_else(|| invalid(&no_id, "filterId", id_text, 64))?;
+    let ctx = || Place::Filter {
+        id: Some(filter_id),
+        line: line(item),
+    };
     let ctx: Ctx<'_> = &ctx;
 
     let key = Key::parse(required_text(item, "filterKey", ctx)?);
@@ -185,13 +200,11 @@ fn read_weight(weight: Node<'_, '_>, ctx: Ctx<'_>) -> Result<RequestedWeight, Ne
     Ok(match data_type {
         "FWP_EMPTY" => RequestedWeight::Auto,
         "FWP_UINT8" => RequestedWeight::Range(
-            parse_uint_as(raw)
-                .ok_or_else(|| invalid(ctx, "weight", raw, "no es un número de 8 bits"))?,
+            parse_uint_as(raw).ok_or_else(|| invalid(ctx, "weight", raw, 8))?,
         ),
-        "FWP_UINT64" => RequestedWeight::Exact(
-            parse_uint(raw)
-                .ok_or_else(|| invalid(ctx, "weight", raw, "no es un número de 64 bits"))?,
-        ),
+        "FWP_UINT64" => {
+            RequestedWeight::Exact(parse_uint(raw).ok_or_else(|| invalid(ctx, "weight", raw, 64))?)
+        }
         other if raw.is_empty() => RequestedWeight::Unknown(other.to_owned()),
         other => RequestedWeight::Unknown(format!("{other} {raw}")),
     })
@@ -200,8 +213,7 @@ fn read_weight(weight: Node<'_, '_>, ctx: Ctx<'_>) -> Result<RequestedWeight, Ne
 /// `<effectiveWeight>`: un `FWP_UINT64` que netsh escribe en decimal.
 fn read_effective_weight(node: Node<'_, '_>, ctx: Ctx<'_>) -> Result<u64, NetshError> {
     let raw = data_text(node);
-    parse_uint(raw)
-        .ok_or_else(|| invalid(ctx, "effectiveWeight", raw, "no es un número de 64 bits"))
+    parse_uint(raw).ok_or_else(|| invalid(ctx, "effectiveWeight", raw, 64))
 }
 
 /// `<action>`: el tipo y, en las de callout, la clave del callout, que netsh escribe en
@@ -221,7 +233,10 @@ fn read_action(action: Node<'_, '_>, ctx: Ctx<'_>) -> Result<FilterAction, Netsh
 }
 
 fn read_condition(item: Node<'_, '_>, filter_ctx: Ctx<'_>) -> Result<Condition, NetshError> {
-    let ctx = || format!("{}, condición de la línea {}", filter_ctx(), line(item));
+    let ctx = || Place::Condition {
+        filter: Box::new(filter_ctx()),
+        line: line(item),
+    };
     let field = Key::parse(required_text(item, "fieldKey", &ctx)?);
     let match_type = MatchType::from_name(required_text(item, "matchType", &ctx)?);
     let value = read_value(required(item, "conditionValue", &ctx)?, &ctx)?;

@@ -1,0 +1,57 @@
+Java(TM) Platform SE binary (java.exe) has no internet access.
+
+  Program       Java(TM) Platform SE binary · Oracle Corporation (signed by
+                Oracle America, Inc.)
+                C:\Program Files\Java\jdk-21\bin\java.exe
+  Connection    outbound TCP to any address. No event: ReWALL works it out
+                from the WFP rules.
+  Result        IPv4 and IPv6: blocked by “amwall default-catch-all”.
+  Blocked by    the filter “amwall default-catch-all”, from the firewall
+                amwall, which is NOT installed (it has no service, its
+                folder no longer exists and it is not listed among the
+                installed programs): it is a leftover from when it was
+                uninstalled.
+  Why it wins   Windows checks the groups of filters (sublayers) from
+                highest to lowest weight, and no group with a lower weight
+                can override a hard block like this one. This filter is in
+                the sublayer “amwall sublayer”, with weight 0xFFFE, above
+                all the Windows ones (the highest weighs 0xC000): no filter
+                with a lower weight, whether from another firewall or from
+                Windows, can let it through.
+  Others        In the same sublayer there are permits with a higher weight
+                than this block for 45 other programs (amwall.exe,
+                bcuninstaller.exe, brave.exe…): that is why those do have
+                internet access. None of them is for java.exe.
+  Exceptions    IPv4 and IPv6, depending on the destination: 4 filters would
+                let it through (“WS-Discovery [events]”, “UPnP”…).
+                IPv4 and IPv6, depending on the user or service that runs
+                it: 2 filters would let it through (“Cryptographic service”,
+                “NCSI”).
+                IPv4 and IPv6, if Windows first checks a filter with the
+                same weight: 1 filter would leave the outcome up to a driver
+                (“amwall block-connection-tcp-templates”).
+  ReWALL        will put its permits in a sublayer with weight 0xFFFF,
+                higher than this one, so a hard permit from ReWALL could
+                override it.
+
+  What you can do
+    1. Delete what amwall left behind: 472 filters, 1 sublayer and its
+       provider, with a prior backup (coming in phase 4).
+    2. Delete only the filter “amwall default-catch-all”, with a prior
+       backup (coming in phase 4).
+    3. Let java.exe through with a hard permit from ReWALL, which overrides
+       the block from amwall (coming in phase 4).
+    4. See the details: rewall why java.exe --state
+       fixtures/wfp/2026-12-18-amwall/state.xml --details
+
+  Notes
+    - The filter is persistent: Windows stores it and applies it again at
+      every boot, even if the program that created it is uninstalled.
+    - Some filters weigh the same as the deciding one, and Windows does not
+      document the order in which it checks them: ReWALL goes with the
+      regular filter (that is what happened in the real amwall case) and
+      lists the other one as an exception.
+    - A copy of the WFP state (“state.xml”) was analyzed, not the state of
+      this PC. Who owns each filter and whether it is still installed was
+      checked on this PC: if the copy is from another computer, it may not
+      match.

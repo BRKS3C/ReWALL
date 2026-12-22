@@ -97,9 +97,9 @@ fn los_nombres_con_escapes_y_cambios_de_direccion_salen_limpios() {
 fn status_tambien_limpia_los_nombres() {
     let snap = hostile_snapshot();
     let report = status_report(&snap, &FakeProbe::default(), StateSource::Live);
-    let text = render_status_text(&report);
+    let text = render_status_text(&report, Lang::Es);
     assert_clean(&text);
-    let json = render_status_json(&report).unwrap();
+    let json = render_status_json(&report, Lang::Es).unwrap();
     assert!(
         !json.contains('\u{1b}') && !json.contains('\u{202E}'),
         "{json}"
@@ -215,7 +215,7 @@ fn status_destaca_los_huerfanos_los_pesos_y_los_empates() {
     assert_eq!(report.ties[0].weight, 2);
     assert_eq!(report.ties[0].sublayers.len(), 2);
 
-    let text = render_status_text(&report);
+    let text = render_status_text(&report, Lang::Es);
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("Hay 1 proveedor huérfano"), "{text}");
     assert!(flat.contains("ViejoWall (programa): 3 filtros"), "{text}");
@@ -240,7 +240,7 @@ fn status_destaca_los_huerfanos_los_pesos_y_los_empates() {
 fn status_dice_si_la_recogida_de_eventos_esta_apagada() {
     let mut report = status_report(&orphan_snapshot(), &FakeProbe::default(), StateSource::Live);
     report.events = Some(EventCollection::Off);
-    let text = render_status_text(&report);
+    let text = render_status_text(&report, Lang::Es);
     assert!(text.contains("APAGADA"), "{text}");
     assert!(
         text.contains("netsh wfp set options netevents=on"),
@@ -249,9 +249,9 @@ fn status_dice_si_la_recogida_de_eventos_esta_apagada() {
     report.events = Some(EventCollection::On {
         keywords: Vec::new(),
     });
-    assert!(render_status_text(&report).contains("Activa"));
+    assert!(render_status_text(&report, Lang::Es).contains("Activa"));
     // En vivo no hay nota de copia.
-    assert!(!render_status_text(&report).contains("Notas"));
+    assert!(!render_status_text(&report, Lang::Es).contains("Notas"));
 }
 
 /// Revisión de seguridad del prompt 13 (hallazgo 1): `status` no hace consultas sin límite por
@@ -310,7 +310,7 @@ fn status_no_hace_consultas_sin_limite_con_muchos_proveedores() {
             p.name
         );
     }
-    let text = render_status_text(&report);
+    let text = render_status_text(&report, Lang::Es);
     assert!(text.contains("no se comprobaron"), "{text}");
 }
 
@@ -391,7 +391,7 @@ fn status_no_recorre_toda_la_foto_por_cada_proveedor() {
         .find(|p| p.name == "ViejoWall")
         .unwrap();
     assert!(viejo.orphan, "{:?}", viejo.owner);
-    let text = render_status_text(&report);
+    let text = render_status_text(&report, Lang::Es);
     assert!(text.contains("ViejoWall"), "{text}");
 }
 
@@ -402,15 +402,15 @@ fn status_dice_las_respuestas_que_no_cupieron_en_la_cache() {
     let probe = FakeProbe::with_files(&[JAVA_DOS]);
     let mut report = status_report(&orphan_snapshot(), &probe, StateSource::Live);
     assert_eq!(report.uncached_answers, 0);
-    assert!(!render_status_text(&report).contains("no cupieron"));
+    assert!(!render_status_text(&report, Lang::Es).contains("no cupieron"));
     report.uncached_answers = 3;
-    let text = render_status_text(&report).replace('\n', " ");
+    let text = render_status_text(&report, Lang::Es).replace('\n', " ");
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         text.contains("3 respuestas del sistema no cupieron en la memoria del informe"),
         "{text}"
     );
-    let json = render_status_json(&report).unwrap();
+    let json = render_status_json(&report, Lang::Es).unwrap();
     assert!(json.contains("\"uncached_answers\": 3"), "{json}");
 }
 

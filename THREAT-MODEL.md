@@ -147,7 +147,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `read_flags`.
   - I5 Los textos de fuera se recortan en los mensajes de error, también los nombres que traen los
     errores de `roxmltree`. Enforced: `crates/rewall-netsh/src/error.rs` `shorten`,
-    `xml_message`.
+    `XmlError`.
   - I39 Antes de analizar el XML se rechaza el texto con más de `MAX_NODES` (2²⁴) nodos, con
     `xmlns`, con una etiqueta de más de `MAX_ATTRIBUTES` (16) atributos o con más de
     `MAX_EQUALS_SIGNS` (2²⁰) signos `=`; el `nodes_limit` de `roxmltree` queda como segunda
@@ -320,6 +320,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `File::open` ni con `read_state_file`, que queda para rutas de confianza. Enforced:
     `crates/rewall-cli/src/lib.rs` `read_copy`.
 - sinks: el archivo de `--state` (S1), las consultas en vivo (S2) y la consola.
+- additions (prompt 19) (assumed): los textos salen en el idioma que da `LiveSystem` (`ui_lang`, S2;
+  P2 lo controla por `HKCU`). Solo cambia la redacción: ni los códigos de salida, ni las acciones que
+  se ofrecen, ni ninguna comprobación dependen de él.
 
 ### S5 Ejecutor de administrador y tests de administrador (no se publican)
 - paths: `scripts/claude-admin/**`, `tests/admin/**`

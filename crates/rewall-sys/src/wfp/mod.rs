@@ -36,7 +36,7 @@ use std::fmt;
 use std::ptr::null_mut;
 
 use convert::{Budget, OverBudget};
-use rewall_model::{Filter, LayerInfo, Provider, SnapshotParts, SubLayer, WfpSnapshot};
+use rewall_model::{Filter, LayerInfo, Provider, SnapshotParts, SubLayer, WfpReason, WfpSnapshot};
 use windows::Win32::Foundation::{
     E_ACCESSDENIED, ERROR_ACCESS_DENIED, FWP_E_FILTER_NOT_FOUND, FWP_E_NET_EVENTS_DISABLED, HANDLE,
     WIN32_ERROR,
@@ -62,7 +62,8 @@ pub use token::is_elevated;
 /// textos y blobs; el estado de este PC (622 filtros) se queda muy lejos.
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
 
-/// Error al leer WFP.
+/// Error al leer WFP. Al usuario se le enseña su motivo ([`Self::reason`]), que se redacta en su
+/// idioma.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WfpError {
     /// Una llamada a la API falló.
@@ -89,43 +90,60 @@ impl WfpError {
     pub fn is_net_events_disabled(&self) -> bool {
         matches!(self, Self::Api { code, .. } if *code == FWP_E_NET_EVENTS_DISABLED.0 as u32)
     }
+
+    /// El motivo, como datos: con el mensaje que da Windows para el código, si da alguno.
+    pub fn reason(&self) -> WfpReason {
+        match self {
+            _ if self.is_access_denied() => WfpReason::AccessDenied,
+            _ if self.is_net_events_disabled() => WfpReason::EventsDisabled,
+            Self::Api { call, code } => WfpReason::Api {
+                call: (*call).to_owned(),
+                code: *code,
+                message: windows_message(*code),
+            },
+            Self::TooLarge { limit } => WfpReason::TooLarge {
+                max_mib: (limit / (1024 * 1024)) as u64,
+            },
+        }
+    }
 }
 
+/// Lo que dice Windows de un código de WFP. Vacío si no dice nada.
+fn windows_message(code: u32) -> String {
+    // Los errores de Win32 son números pequeños; los demás ya son un HRESULT.
+    let hresult = match u16::try_from(code) {
+        Ok(_) => WIN32_ERROR(code).to_hresult(),
+        Err(_) => HRESULT(code as i32),
+    };
+    hresult.message().trim().to_owned()
+}
+
+/// En español, para los tests y el desarrollo, y siempre con la función y el código.
 impl fmt::Display for WfpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (call, code) = match self {
-            Self::Api { call, code } => (call, *code),
-            Self::TooLarge { limit } => {
-                return write!(
-                    f,
-                    "el estado de WFP pasa de {} MiB y no se lee entero (MAX_SNAPSHOT_BYTES)",
-                    limit / (1024 * 1024)
-                );
+        let reason = self.reason();
+        match (self, &reason) {
+            (Self::Api { call, code }, WfpReason::AccessDenied | WfpReason::EventsDisabled) => {
+                WfpReason::Api {
+                    call: (*call).to_owned(),
+                    code: *code,
+                    message: reason.to_string(),
+                }
+                .fmt(f)
             }
-        };
-        write!(f, "{call} devolvió 0x{code:08X}")?;
-        if self.is_access_denied() {
-            return f.write_str(" (acceso denegado: leer WFP exige ser administrador)");
-        }
-        if self.is_net_events_disabled() {
-            return f.write_str(" (la recogida de eventos de red de WFP está apagada)");
-        }
-        // Los errores de Win32 son números pequeños; los demás ya son un HRESULT.
-        let hresult = match u16::try_from(code) {
-            Ok(_) => WIN32_ERROR(code).to_hresult(),
-            Err(_) => HRESULT(code as i32),
-        };
-        let message = hresult.message();
-        let message = message.trim();
-        if message.is_empty() {
-            Ok(())
-        } else {
-            write!(f, " ({message})")
+            _ => reason.fmt(f),
         }
     }
 }
 
 impl std::error::Error for WfpError {}
+
+/// Para propagarlo con `?` hacia quien lo enseña.
+impl From<WfpError> for WfpReason {
+    fn from(error: WfpError) -> Self {
+        error.reason()
+    }
+}
 
 impl From<OverBudget> for WfpError {
     fn from(_: OverBudget) -> Self {

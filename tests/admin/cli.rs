@@ -4,6 +4,9 @@
 //! suscripción y sale con 0 (el prompt 13 pide que Ctrl+C cierre limpio).
 //!
 //! `why --watch` necesita `target\debug\rewall.exe`: `run-admin-tests.ps1` lo compila antes.
+//!
+//! No dependen del idioma de este PC (R41): los del mismo proceso lo fijan, y el de `rewall.exe`
+//! espera el que da Windows.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
@@ -17,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use rewall_cli::{LiveSystem, exit, run};
 use rewall_diag::Diagnosis;
+use rewall_model::Lang;
 use rewall_sys::console::send_ctrl_break;
 use rewall_sys::wfp::test_support::{TEST_BLOCK_ADDR, TEST_BLOCK_PORT, TestBlockSession};
 
@@ -28,14 +32,19 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 /// Lo más que se espera a cada paso de `why --watch`.
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// En español, sea cual sea el idioma de Windows.
 fn rewall(args: &[&str]) -> (u8, String, String) {
+    rewall_in(Lang::Es, args)
+}
+
+fn rewall_in(lang: Lang, args: &[&str]) -> (u8, String, String) {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = run(
         args.iter().map(OsString::from),
         &mut out,
         &mut err,
-        &LiveSystem::new(),
+        &LiveSystem::with_lang(lang),
     );
     (
         code,
@@ -65,6 +74,28 @@ fn status_en_vivo_dice_la_recogida_de_eventos() {
         report.providers.iter().filter(|p| p.orphan).count(),
         report.ties.len()
     );
+}
+
+/// Las tres órdenes sobre la WFP real, también en inglés. Se mira la primera línea: lo demás lleva
+/// nombres que pone cada programa, en su idioma.
+#[test]
+fn en_vivo_tambien_sale_en_ingles() {
+    require_admin();
+    let curl = std::env::var("SystemRoot").expect("SystemRoot") + r"\System32\curl.exe";
+    for (args, wanted) in [
+        (&["status"][..], "WFP state on this PC."),
+        (&["why", &curl], "internet access"),
+        (&["why", "--last"], "WFP log: "),
+    ] {
+        let (code, out, err) = rewall_in(Lang::En, args);
+        if code == exit::ERROR && err.contains("event collection is off") {
+            println!("{args:?}: la recogida de eventos está apagada");
+            continue;
+        }
+        assert_eq!(code, exit::OK, "{args:?}: {err}");
+        let first = out.lines().next().unwrap_or_default();
+        assert!(first.contains(wanted), "{args:?}: {first}");
+    }
 }
 
 #[test]
@@ -387,10 +418,13 @@ fn why_watch_explica_un_descarte_real_y_ctrl_break_cancela_la_suscripcion() {
     let err = lines(child.stderr.take().expect("stderr"));
     let (mut out_seen, mut err_seen) = (Vec::new(), Vec::new());
 
+    // `rewall.exe` sale en el idioma de Windows, sea cual sea.
+    let lang = rewall_sys::ui_lang();
+    let watching = lang.pick("Vigilando los descartes", "Watching for drops");
+    let canceled = lang.pick("Suscripción cancelada", "Subscription canceled");
+
     // Suscrito y vigilando Ctrl+C.
-    let ready = wait_line(&err, &mut err_seen, STEP_TIMEOUT, |l| {
-        l.contains("Vigilando los descartes")
-    });
+    let ready = wait_line(&err, &mut err_seen, STEP_TIMEOUT, |l| l.contains(watching));
     if ready.is_none() {
         let _ = child.kill();
         panic!("rewall why --watch no empezó a vigilar: {err_seen:?}");
@@ -436,14 +470,14 @@ fn why_watch_explica_un_descarte_real_y_ctrl_break_cancela_la_suscripcion() {
         thread::sleep(Duration::from_millis(100));
     };
     let _ = wait_line(&err, &mut err_seen, Duration::from_secs(5), |l| {
-        l.contains("Suscripción cancelada")
+        l.contains(canceled)
     });
     assert!(
         status.success(),
         "código de salida {status:?}: {err_seen:?}"
     );
     assert!(
-        err_seen.iter().any(|l| l.contains("Suscripción cancelada")),
+        err_seen.iter().any(|l| l.contains(canceled)),
         "{err_seen:?}"
     );
     println!(

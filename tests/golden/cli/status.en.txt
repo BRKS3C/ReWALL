@@ -1,0 +1,57 @@
+WFP state in the copy “state.xml”.
+
+  Warning! There is 1 orphaned provider: its rules are still active although
+  its program is gone, and they can leave any program without internet
+  access. To find out whether they block one: rewall why <program>.
+    - amwall (firewall): 472 filters (456 persistent) in the sublayer
+      “amwall sublayer”, with weight 0xFFFE, above all the Windows ones. Its
+      program is NOT installed (it has no service, its folder no longer
+      exists and it is not listed among the installed programs).
+
+  Sublayers, heaviest first (Windows checks them in this order)
+    Weight  Filters  Sublayer                          Owner
+  ! 0xFFFE      472  amwall sublayer                   amwall: NOT installed
+    0xC000        0  Subnivel de auditoría integrado…  Windows
+    0xA001        0  Microsoft Corporation             Windows Firewall
+    0xA000        0  Subnivel de túnel IPsec integra…  Windows
+    0x9000        0  Subnivel de túnel de salida de…   Windows
+    0x8800        0  Subnivel de Protección IPsec co…  Windows
+    0x8000        0  Subnivel universal integrado de…  Windows
+    0x7FFF        0  Subnivel de IPsec heredado inte…  Windows
+    0x4000        0  Subcapa de sockets seguros inte…  Windows
+    0x3000        0  Subnivel de dominio kerberos de…  Windows
+    0x2200        0  Subnivel de plantillas TCP inte…  Windows
+    0x2000        0  Subnivel de descarga TCP Chimne…  Windows
+    0x0008        1  Edge traversal Teredo Authoriza…  Windows
+    0x0007       26  Subcapa de aislamiento de aplic…  Windows Firewall
+    0x0006        0  Subcapa de restricciones de esp…  Windows Firewall
+    0x0005        0  Subnivel de protección de datos…  Windows Firewall
+    0x0004       22  Subnivel de cuarentena MPSSVC i…  Windows Firewall
+    0x0003      156  Subnivel de refuerzo de servici…  Windows Firewall
+    0x0002      315  Subnivel de Firewall de Windows…  Windows Firewall
+    0x0001       96  Subnivel de cruce seguro del pe…  Windows
+    0x0000        6  Subnivel de inspección integrad…  Windows
+
+    The heaviest Windows sublayer weighs 0xC000. Above it: “amwall sublayer”
+    (0xFFFE). No Windows rule can override a hard block in it.
+
+  Providers from other programs, by the weight of their heaviest sublayer
+    Filters  Provider                          What it is; still installed?
+  !     472  amwall                            firewall: NOT installed
+
+    Plus 14 providers from Windows and Windows Firewall, with 622 filters.
+
+    ! = orphaned: from a program that is no longer installed (or probably
+    not).
+
+  Weight ties
+    None: each sublayer has a different weight.
+
+  Event collection
+    Not checked in a copy: it is a setting of this PC. Run rewall status
+    without --state in an administrator console.
+
+  Notes
+    - This is a copy, not the state of this PC: whether the owners are still
+      installed was checked on this PC, so if the copy is from another
+      computer, it may not match.

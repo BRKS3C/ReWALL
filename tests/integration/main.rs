@@ -2,12 +2,14 @@
 //! `tests/README.md`). Los prompts siguientes añaden aquí sus módulos.
 
 mod cli;
+mod cli_idiomas;
 mod cli_json;
 mod diag_amwall;
 mod golden;
 mod live_probe;
 mod logo;
 mod netsh_amwall;
+mod textos;
 
 use rewall_model::{Guid, Key, layer, wellknown};
 

@@ -35,6 +35,19 @@ impl Lang {
             Self::En => en,
         }
     }
+
+    /// Una lista: "a", "a y b", "a, b y c". No sirve si lo último puede empezar por «i» (en español
+    /// sería "e").
+    pub fn join(self, items: &[String]) -> String {
+        match items {
+            [] => String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => {
+                let and = self.pick("y", "and");
+                format!("{} {and} {last}", rest.join(", "))
+            }
+        }
+    }
 }
 
 /// `true` si el idioma principal de una etiqueta BCP 47 es `es` (`es`, `es-ES`, `es-419`).
@@ -95,6 +108,20 @@ mod tests {
     fn el_espanol_detras_de_otro_idioma_no_cuenta() {
         assert_eq!(Lang::from_preferred(["en-GB", "es-ES"]), Lang::En);
         assert_eq!(Lang::from_preferred(Vec::<String>::new()), Lang::En);
+    }
+
+    #[test]
+    fn una_lista_acaba_en_y_o_en_and() {
+        let items = ["a", "b", "c"].map(str::to_owned);
+        for (n, es, en) in [
+            (0, "", ""),
+            (1, "a", "a"),
+            (2, "a y b", "a and b"),
+            (3, "a, b y c", "a, b and c"),
+        ] {
+            assert_eq!(Lang::Es.join(&items[..n]), es);
+            assert_eq!(Lang::En.join(&items[..n]), en);
+        }
     }
 
     #[test]
