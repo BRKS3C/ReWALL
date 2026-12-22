@@ -10,6 +10,9 @@
 #    verbose=on y netsh wfp show state, y se buscan los GUID del proveedor y de la subcapa de
 #    los tests (CLAUDE.md, "Seguridad"). Tiene que haber cero. La carpeta se borra al acabar:
 #    lleva rutas, SID y el nombre del equipo.
+# 3. Certificados de prueba de tests/admin/firma.rs (certificados-de-prueba.ps1 -Action
+#    Comprobar): en los almacenes del usuario y de la maquina y en el registro. Tiene que haber
+#    cero.
 # El resultado de los restos se anade al final del log. Sale con el codigo de cargo si los tests
 # fallan, con 1 si quedan restos o no se pudieron comprobar, y con 0 si todo va bien.
 #
@@ -64,9 +67,24 @@ else {
     $line = "RESTOS: $found coincidencias del proveedor o la subcapa de los tests: QUEDAN RESTOS"
 }
 Add-Content -Path $log -Value $line -Encoding ASCII
+
+# Certificados de prueba: los quita cada test al acabar; aqui se comprueba que no queda ninguno.
+$certScript = Join-Path $PSScriptRoot 'certificados-de-prueba.ps1'
+$certOut = (& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $certScript -Action Comprobar | Out-String).Trim()
+$certExit = $LASTEXITCODE
+if ($certExit -eq 0) {
+    $certLine = "RESTOS: $certOut"
+}
+else {
+    $certLine = "RESTOS: $certOut (QUEDAN RESTOS o no se pudieron comprobar)"
+}
+Add-Content -Path $log -Value $certLine -Encoding ASCII
+
 Write-Output "cargo test: codigo $testExit (log en target\admin-tests.log)"
 Write-Output $line
+Write-Output $certLine
 
 if ($testExit -ne 0) { exit $testExit }
 if ($found -ne 0) { exit 1 }
+if ($certExit -ne 0) { exit 1 }
 exit 0

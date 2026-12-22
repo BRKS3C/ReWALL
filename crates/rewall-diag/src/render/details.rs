@@ -130,6 +130,10 @@ fn owner_line(owner: &OwnerStatus) -> String {
     let how = match &owner.identified_by {
         CategorySource::Table { key } => format!("por la tabla de proveedores conocidos ({key})"),
         CategorySource::BuiltIn => "por ser un objeto de Windows".to_owned(),
+        CategorySource::Description { sublayer } => format!(
+            "por su nombre y su descripción, los de un proveedor de Windows cuyo GUID cambia en \
+             cada arranque, y porque todos sus filtros están en su subcapa de Windows ({sublayer})"
+        ),
         CategorySource::Keyword { word } => format!("por la palabra «{word}» de su nombre"),
         CategorySource::Unknown => "sin pistas de qué es".to_owned(),
     };

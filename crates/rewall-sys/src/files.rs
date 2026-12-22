@@ -24,6 +24,20 @@
 //!    abriría otra vez por su nombre.
 //! 4. Con `FILE_OPEN_NO_RECALL`: abrir un archivo de la nube o de un almacenamiento jerárquico no
 //!    trae sus datos antes de que se compruebe que no está entero en el disco.
+//! 5. Si se va a leer el contenido del último elemento, se abre sin `FILE_SHARE_WRITE`: nadie
+//!    puede cambiarlo mientras ReWALL lo lee (la firma y la versión salen del mismo contenido),
+//!    y si alguien ya lo tiene abierto para escribir, la respuesta es "no se sabe"
+//!    ([`OpenError::InUse`]).
+//! 6. Ninguna carpeta del camino puede distinguir mayúsculas (`FILE_CASE_SENSITIVE_INFO`, que
+//!    una cuenta sin administrador puede activar en las suyas): WFP da las rutas en minúsculas,
+//!    y en una carpeta así `app.exe` y `App.exe` son dos archivos. La ruta no dice cuál es y la
+//!    respuesta es "no se sabe" ([`OpenError::CaseSensitive`]).
+//! 7. Con `FILE_COMPLETE_IF_OPLOCKED`: si otro programa tiene un *oplock* sobre el elemento y
+//!    abrirlo lo rompe, Windows no espera a que su dueño confirme la ruptura (podría no hacerlo
+//!    nunca y colgar a ReWALL); se cierra y la respuesta es "no se sabe" ([`OpenError::Oplock`]).
+//!
+//! [`read_local_file`] lee así un archivo entero: la copia de `netsh wfp show state` que se
+//! pasa a `--state`, cuya ruta puede estar en una carpeta donde escribe otra cuenta.
 //!
 //! De paso, como los nombres se abren tal cual dentro de su carpeta, `COM1.exe` es el archivo y
 //! no el puerto serie, y `..` o `:` (flujos de datos alternativos) no se aceptan.
@@ -34,23 +48,25 @@ use std::path::{Path, PathBuf};
 use rewall_model::ProbeError;
 use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{
-    FILE_OPEN, FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
-    NtCreateFile,
+    FILE_COMPLETE_IF_OPLOCKED, FILE_OPEN, FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT,
+    FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
-    STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND,
-    STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING, WIN32_ERROR,
+    CloseHandle, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
+    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_FILE_IS_A_DIRECTORY,
+    STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND,
+    STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, GETFINALPATHNAMEBYHANDLE_FLAGS,
-    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
-    SYNCHRONIZE, VOLUME_NAME_DOS,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_CASE_SENSITIVE_INFO,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+    FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FileAttributeTagInfo, FileCaseSensitiveInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetFileSizeEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
+    ReadFile, SYNCHRONIZE, VOLUME_NAME_DOS,
 };
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
@@ -77,6 +93,10 @@ const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
 /// `0x9000_001A` con cualquier valor en los bits 12 a 15.
 const REPARSE_TAG_CLOUD_MASK: u32 = 0xFFFF_0FFF;
 const REPARSE_TAG_CLOUD: u32 = 0x9000_001A;
+
+/// La carpeta distingue mayúsculas (`FILE_CS_FLAG_CASE_SENSITIVE_DIR`, `WinNT.h`). Está en
+/// `Win32_System_SystemServices` del crate `windows`, que no se activa solo por esto.
+const FILE_CS_FLAG_CASE_SENSITIVE_DIR: u32 = 0x1;
 
 /// La raíz (`C:\` y un cero) de una ruta `X:\…` o `X:/…`; `None` si no es de una letra de
 /// unidad.
@@ -106,6 +126,15 @@ pub(crate) enum OpenError {
     Offline,
     /// Un elemento es otro tipo de punto de reanálisis (con su etiqueta): no se sigue.
     Reparse(u32),
+    /// Otro programa tiene un *oplock* sobre el elemento y abrirlo lo rompe: no se espera a que
+    /// su dueño lo suelte.
+    Oplock,
+    /// Se iba a leer el contenido, pero otro programa tiene el archivo abierto para escribirlo
+    /// (o sin dejar leerlo): podría cambiar mientras se lee.
+    InUse,
+    /// Una carpeta del camino distingue mayúsculas: la ruta (WFP la da en minúsculas) puede ser
+    /// la de otro archivo que se llama igual con otras mayúsculas.
+    CaseSensitive,
     /// El último elemento es una carpeta y se pedía un archivo.
     IsDirectory,
     /// Un elemento no es un nombre que se pueda abrir tal cual: `.`, `..` o con `:`.
@@ -128,6 +157,17 @@ impl OpenError {
             Self::Reparse(tag) => format!(
                 "la ruta pasa por un punto de reanálisis (etiqueta 0x{tag:08X}) y ReWALL no lo sigue"
             ),
+            Self::Oplock => "otro programa tiene reservado el archivo (oplock) y ReWALL no espera \
+                             a que lo suelte"
+                .into(),
+            Self::InUse => "otro programa tiene el archivo abierto para escribir en él (o sin \
+                            dejar leerlo), y ReWALL no lee un archivo que puede cambiar mientras lo \
+                            lee"
+                .into(),
+            Self::CaseSensitive => "la ruta pasa por una carpeta que distingue mayúsculas y \
+                                    minúsculas, y en ella la ruta (WFP la da en minúsculas) puede \
+                                    ser la de otro archivo"
+                .into(),
             Self::IsDirectory => "es una carpeta, no un programa".into(),
             Self::BadName => {
                 "la ruta lleva un elemento que no es un nombre de archivo (., .. o :)".into()
@@ -146,11 +186,28 @@ pub(crate) enum Want {
     File,
 }
 
-/// Los elementos se abren compartidos del todo: otros programas pueden leerlos, escribirlos,
-/// renombrarlos y borrarlos mientras ReWALL los mira. No hace falta impedirlo, porque nada vuelve a
-/// abrir la ruta por su nombre: lo que se lee, se lee del handle.
+/// Los elementos de los que solo se miran los atributos se abren compartidos del todo: otros
+/// programas pueden leerlos, escribirlos, renombrarlos y borrarlos mientras ReWALL los mira. No
+/// hace falta impedirlo, porque nada vuelve a abrir la ruta por su nombre: lo que se lee, se lee
+/// del handle.
 const SHARE_ALL: FILE_SHARE_MODE =
     FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
+
+/// Un elemento cuyo contenido se va a leer se abre sin `FILE_SHARE_WRITE`: mientras ReWALL lo
+/// tiene abierto nadie puede escribirlo, y si alguien ya lo tenía abierto para escribir (o con
+/// una sección con escritura), Windows no lo abre (`STATUS_SHARING_VIOLATION`). Así la firma y
+/// la versión, que se leen una detrás de otra, salen del mismo contenido. Renombrarlo o borrarlo
+/// no cambia lo que se lee del handle, así que eso sí se deja.
+const SHARE_NO_WRITE: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
+
+/// Cómo se comparte un elemento abierto con `access`: sin escritura si se lee su contenido.
+fn share_for(access: FILE_ACCESS_RIGHTS) -> FILE_SHARE_MODE {
+    if access.0 & FILE_READ_DATA.0 != 0 {
+        SHARE_NO_WRITE
+    } else {
+        SHARE_ALL
+    }
+}
 
 /// Una ruta normal de una unidad local, ya comprobada: `X:\…` de una letra que no es de red,
 /// sin ceros dentro y de menos de [`MAX_PATH`] caracteres. Es lo único que este crate abre
@@ -301,7 +358,9 @@ fn open_root(root: &[u16]) -> Result<OwnedHandle, OpenError> {
 }
 
 /// Abre `names` dentro de la carpeta `folder`, sin seguir enlaces: cada elemento relativo al
-/// anterior. Las carpetas de en medio pasan a [`OpenedPath::dirs`] (sin `folder`).
+/// anterior. Las carpetas de en medio pasan a [`OpenedPath::dirs`] (sin `folder`) y solo se
+/// abren para leer sus atributos; el último elemento, con `access` (sin dejar que otros lo
+/// escriban si se lee su contenido, [`share_for`]).
 pub(crate) fn open_in(
     folder: &OwnedHandle,
     names: &[&[u16]],
@@ -312,18 +371,26 @@ pub(crate) fn open_in(
         return Err(OpenError::BadName);
     };
     let mut dirs: Vec<OwnedHandle> = Vec::with_capacity(middle.len());
+    // Cada carpeta en la que se busca un nombre, antes de buscarlo.
+    check_case_insensitive(folder)?;
     for name in middle {
         let parent = dirs.last().unwrap_or(folder);
-        let dir = open_child(parent, name, FILE_READ_ATTRIBUTES)?;
+        let dir = open_child(parent, name, FILE_READ_ATTRIBUTES, SHARE_ALL)?;
         // Un archivo en medio de la ruta: lo de detrás no existe.
         if check_attributes(&dir)? & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
             return Err(OpenError::NotFound);
         }
+        check_case_insensitive(&dir)?;
         dirs.push(dir);
     }
     let parent = dirs.last().unwrap_or(folder);
     // Primero se mira si es un enlace y después si es una carpeta.
-    let file = open_child(parent, last, access | FILE_READ_ATTRIBUTES)?;
+    let file = open_child(
+        parent,
+        last,
+        access | FILE_READ_ATTRIBUTES,
+        share_for(access),
+    )?;
     let attributes = check_attributes(&file)?;
     if want == Want::File && attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
         return Err(OpenError::IsDirectory);
@@ -333,7 +400,8 @@ pub(crate) fn open_in(
 
 /// Abre el elemento `name` de la carpeta `parent`, sin seguir un enlace aunque lo sea
 /// (`FILE_OPEN_REPARSE_POINT`), sin traer sus datos si no están en el disco
-/// (`FILE_OPEN_NO_RECALL`) y sin distinguir mayúsculas, como Win32.
+/// (`FILE_OPEN_NO_RECALL`), sin esperar al dueño de un oplock (`FILE_COMPLETE_IF_OPLOCKED`) y
+/// sin distinguir mayúsculas, como Win32.
 ///
 /// Sin `FILE_DIRECTORY_FILE` ni `FILE_NON_DIRECTORY_FILE`: Windows no acepta
 /// `FILE_OPEN_NO_RECALL` con el primero (`STATUS_INVALID_PARAMETER`), así que el tipo se mira
@@ -342,6 +410,7 @@ fn open_child(
     parent: &OwnedHandle,
     name: &[u16],
     access: FILE_ACCESS_RIGHTS,
+    share: FILE_SHARE_MODE,
 ) -> Result<OwnedHandle, OpenError> {
     // Un elemento de una ruta de menos de MAX_PATH caracteres siempre cabe en un UNICODE_STRING.
     let bytes = u16::try_from(name.len() * 2).map_err(|_| OpenError::BadName)?;
@@ -372,15 +441,24 @@ fn open_child(
             &mut io_status,
             None,
             FILE_FLAGS_AND_ATTRIBUTES(0),
-            SHARE_ALL,
+            share,
             FILE_OPEN,
-            FILE_OPEN_REPARSE_POINT | FILE_OPEN_NO_RECALL | FILE_SYNCHRONOUS_IO_NONALERT,
+            FILE_OPEN_REPARSE_POINT
+                | FILE_OPEN_NO_RECALL
+                | FILE_COMPLETE_IF_OPLOCKED
+                | FILE_SYNCHRONOUS_IO_NONALERT,
             None,
             0,
         )
     };
     if status.is_ok() && !handle.is_invalid() {
-        return Ok(OwnedHandle(handle));
+        let handle = OwnedHandle(handle);
+        // Un código de éxito, pero el oplock de otro programa se está rompiendo: leer del handle
+        // podría quedarse esperando a su dueño. Se cierra (al soltar `handle`) y no se sabe.
+        if status == STATUS_OPLOCK_BREAK_IN_PROGRESS {
+            return Err(OpenError::Oplock);
+        }
+        return Ok(handle);
     }
     Err(open_status(status))
 }
@@ -392,6 +470,7 @@ fn open_status(status: NTSTATUS) -> OpenError {
             OpenError::NotFound
         }
         STATUS_FILE_IS_A_DIRECTORY => OpenError::IsDirectory,
+        STATUS_SHARING_VIOLATION => OpenError::InUse,
         // SAFETY: sin punteros; convierte un número en otro.
         other => OpenError::Win32(WIN32_ERROR(unsafe { RtlNtStatusToDosError(other) })),
     }
@@ -413,6 +492,38 @@ fn check_attributes(handle: &OwnedHandle) -> Result<u32, OpenError> {
     .map_err(|e| OpenError::Win32(WIN32_ERROR::from_error(&e).unwrap_or(WIN32_ERROR(0))))?;
     reparse_policy(info.FileAttributes, info.ReparseTag)?;
     Ok(info.FileAttributes)
+}
+
+/// Falla si la carpeta distingue mayúsculas ([`case_policy`]). Un sistema de archivos que no tiene
+/// carpetas así (FAT, exFAT, CDFS…) no sabe responder: entonces no la distingue, y cualquier otro
+/// error es "no se sabe".
+fn check_case_insensitive(folder: &OwnedHandle) -> Result<(), OpenError> {
+    let mut info = FILE_CASE_SENSITIVE_INFO::default();
+    // SAFETY: el handle es válido mientras viva `folder`; `info` es nuestra y se pasa su tamaño.
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            folder.raw(),
+            FileCaseSensitiveInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            u32::try_from(std::mem::size_of::<FILE_CASE_SENSITIVE_INFO>()).unwrap_or(0),
+        )
+    };
+    match result {
+        Ok(()) => case_policy(info.Flags),
+        Err(e) => match WIN32_ERROR::from_error(&e) {
+            Some(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION) => Ok(()),
+            code => Err(OpenError::Win32(code.unwrap_or(WIN32_ERROR(0)))),
+        },
+    }
+}
+
+/// Se busca un nombre en una carpeta solo si no distingue mayúsculas.
+fn case_policy(flags: u32) -> Result<(), OpenError> {
+    if flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0 {
+        Err(OpenError::CaseSensitive)
+    } else {
+        Ok(())
+    }
 }
 
 /// Se sigue con un elemento solo si no es un punto de reanálisis y está entero en el disco.
@@ -490,6 +601,77 @@ pub(crate) fn file_exists(path: &Path) -> Result<bool, ProbeError> {
         // Un enlace, acceso denegado, unidad sin disco…: no se sabe.
         Err(error) => Err(probe_error(what, error)),
     }
+}
+
+/// De cuánto en cuánto se lee un archivo entero ([`read_local_file`]).
+const READ_CHUNK: usize = 256 * 1024;
+
+/// Lee entero un archivo de una unidad local con las reglas de este módulo: solo rutas `X:\…` de
+/// una unidad que no es de red, sin seguir enlaces, sin esperar al dueño de un oplock y sin que
+/// nadie pueda escribirlo mientras se lee. Es para la copia de `netsh wfp show state` que se pasa
+/// a `--state` (hallazgos `X-e3ce282cb3` y `X-ed8fda0091`): un enlace simbólico en una carpeta
+/// donde escribe otra cuenta llevaría a `\\atacante\recurso`, y Windows se autenticaría ante él
+/// con la cuenta de quien ejecuta `rewall`. Una ruta relativa no se acepta: quien llama la
+/// completa antes.
+///
+/// Si ocupa más de `max` bytes, no se lee; si crece mientras se lee (no debería, porque nadie
+/// puede escribirlo), se deja de leer al pasar de `max`.
+pub fn read_local_file(path: &Path, max: u64) -> Result<Vec<u8>, ProbeError> {
+    let what = format!("el contenido de {}", short(&path.to_string_lossy()));
+    let fail = |reason: String| ProbeError {
+        what: what.clone(),
+        reason,
+    };
+    let too_large = |size: u64| fail(format!("ocupa {size} bytes, más de los {max} que se leen"));
+    let local = LocalPath::new(path, &what)?;
+    let opened = match local.open_no_follow(FILE_GENERIC_READ, Want::File) {
+        Ok(opened) => opened,
+        Err(OpenError::IsDirectory) => return Err(fail("es una carpeta, no un archivo".into())),
+        Err(error) => return Err(fail(error.reason())),
+    };
+    let file = opened.file();
+    let mut size = 0i64;
+    // SAFETY: el handle es válido mientras viva `opened`; `size` es nuestro.
+    unsafe { GetFileSizeEx(file.raw(), &mut size) }.map_err(|e| fail(error_message(&e)))?;
+    let size = u64::try_from(size).unwrap_or(u64::MAX);
+    if size > max {
+        return Err(too_large(size));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    let mut chunk = vec![0u8; READ_CHUNK];
+    loop {
+        let mut read = 0u32;
+        // SAFETY: el handle es válido mientras viva `opened` y se abrió para E/S síncrona
+        // (`FILE_SYNCHRONOUS_IO_NONALERT`), así que va sin OVERLAPPED; el crate pasa el puntero
+        // y la longitud de `chunk`, que es nuestro, y Windows escribe como mucho eso y dice
+        // cuánto en `read`.
+        unsafe {
+            ReadFile(
+                file.raw(),
+                Some(chunk.as_mut_slice()),
+                Some(&mut read),
+                None,
+            )
+        }
+        .map_err(|e| fail(error_message(&e)))?;
+        let read = usize::try_from(read).unwrap_or(usize::MAX);
+        let Some(part) = chunk.get(..read) else {
+            return Err(fail("Windows dijo haber leído más de lo que cabe".into()));
+        };
+        if part.is_empty() {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(part);
+        let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if total > max {
+            return Err(too_large(total));
+        }
+    }
+}
+
+/// El mensaje de un error de la API de Windows, con su número.
+fn error_message(error: &windows::core::Error) -> String {
+    WIN32_ERROR::from_error(error).map_or_else(|| error.message(), win32_message)
 }
 
 /// La misma ruta con sus mayúsculas reales (WFP la da en minúsculas), si es de una unidad local
@@ -722,6 +904,16 @@ pub(crate) mod tests {
         assert!(OpenError::Link.reason().contains("enlace"));
     }
 
+    #[test]
+    fn solo_se_impide_escribir_lo_que_se_lee() {
+        use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+        assert_eq!(share_for(FILE_GENERIC_READ), SHARE_NO_WRITE);
+        assert_eq!(share_for(FILE_READ_DATA), SHARE_NO_WRITE);
+        assert_eq!(share_for(FILE_READ_ATTRIBUTES), SHARE_ALL);
+        assert_eq!(SHARE_NO_WRITE.0 & FILE_SHARE_WRITE.0, 0);
+        assert!(OpenError::InUse.reason().contains("escribir"));
+    }
+
     fn local(path: &str) -> LocalPath {
         LocalPath::new(Path::new(path), "test").expect("ruta local")
     }
@@ -785,6 +977,65 @@ pub(crate) mod tests {
         assert_eq!(file_exists(Path::new(&inside)), Ok(false));
     }
 
+    // --- Leer un archivo entero (la copia de `--state`) ------------------------------------
+
+    #[test]
+    fn un_archivo_local_se_lee_entero() {
+        let tree = TempTree::new("leer");
+        let bytes: Vec<u8> = (0..READ_CHUNK * 2 + 7).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&tree.file, &bytes).expect("se escribe el archivo");
+        let max = u64::try_from(bytes.len()).unwrap();
+        assert_eq!(read_local_file(&tree.file, max).as_ref(), Ok(&bytes));
+        // Un byte más que el máximo: no se lee.
+        let error = read_local_file(&tree.file, max - 1).expect_err("pasa del máximo");
+        assert!(error.reason.contains("bytes"), "{error}");
+        // Vacío.
+        std::fs::write(&tree.file, b"").expect("se vacía el archivo");
+        assert_eq!(read_local_file(&tree.file, max), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn un_archivo_que_no_es_local_o_no_existe_no_se_lee() {
+        let tree = TempTree::new("leer-no");
+        let missing = tree.file.with_file_name("no-existe.xml");
+        let error = read_local_file(&missing, 1024).expect_err("no existe");
+        assert!(error.reason.contains("no existe"), "{error}");
+        let dir = tree.file.parent().unwrap();
+        let error = read_local_file(dir, 1024).expect_err("es una carpeta");
+        assert!(error.reason.contains("carpeta"), "{error}");
+        for path in [
+            r"\\192.0.2.1\recurso\state.xml",
+            r"\\?\C:\Windows\win.ini",
+            r"relativa\state.xml",
+        ] {
+            let error = read_local_file(Path::new(path), 1024).expect_err(path);
+            assert!(error.reason.contains("rutas de red"), "{path}: {error}");
+        }
+    }
+
+    #[test]
+    fn un_archivo_que_otro_esta_escribiendo_no_se_lee() {
+        let tree = TempTree::new("leer-escritor");
+        let _writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&tree.file)
+            .expect("se abre para escribir");
+        let error = read_local_file(&tree.file, 1024).expect_err("puede cambiar mientras se lee");
+        assert!(error.reason.contains("escribir"), "{error}");
+    }
+
+    #[test]
+    fn un_archivo_con_un_oplock_no_cuelga_la_lectura() {
+        let tree = TempTree::new("leer-oplock");
+        let oplock = crate::test_support::Oplock::read_write_handle(&tree.file)
+            .expect("se concede el oplock");
+        let path = tree.file.clone();
+        let error =
+            crate::test_support::query_with_oplock(oplock, move || read_local_file(&path, 1024))
+                .expect_err("con el oplock de otro, no se lee");
+        assert!(error.reason.contains("oplock"), "{error}");
+    }
+
     #[test]
     fn el_nombre_de_un_archivo_de_la_misma_carpeta() {
         let path = local(r"C:\Carpeta\Programa.EXE");
@@ -795,5 +1046,109 @@ pub(crate) mod tests {
             String::from_utf16_lossy(&name),
             "C:\\Carpeta\\es-ES\\Programa.EXE.mui\0"
         );
+    }
+
+    // --- Carpetas que distinguen mayúsculas (hallazgos F-cf1309bf8d y F-a7cbc9f7f9) -------
+    //
+    // WFP da las rutas en minúsculas. En una carpeta que distingue mayúsculas (una cuenta sin
+    // administrador puede activarlo en las suyas), `App.exe` y `app.exe` son dos archivos, y la
+    // ruta de WFP no dice cuál generó el tráfico: se abriría el que se llama justo así, que puede
+    // ser una copia de un programa firmado.
+
+    /// Una carpeta temporal con `Sensible`, que distingue mayúsculas y tiene `App.exe` y
+    /// `app.exe` (distintos), y `Sensible\Sub\Programa.EXE`, con `Sub` sin distinguirlas. Se
+    /// borra al soltarla.
+    struct CaseTree {
+        root: PathBuf,
+        dir: PathBuf,
+    }
+
+    impl CaseTree {
+        fn new(tag: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("ReWALL-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let dir = root.join("Sensible");
+            std::fs::create_dir_all(&dir).expect("se crea la carpeta temporal");
+            // Se activa con la carpeta vacía (si no, fsutil no la activa aunque salga con 0), y
+            // `Sub`, que la hereda al crearse, se deja sin ella.
+            set_case_sensitive(&dir, true);
+            let sub = dir.join("Sub");
+            std::fs::create_dir(&sub).expect("se crea Sub");
+            set_case_sensitive(&sub, false);
+            std::fs::write(sub.join("Programa.EXE"), b"MZ").expect("se crea el archivo");
+            std::fs::write(dir.join("App.exe"), b"MZ el del atacante").expect("se crea App.exe");
+            std::fs::write(dir.join("app.exe"), b"MZ la copia firmada").expect("se crea app.exe");
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .expect("se lee la carpeta")
+                .map(|entry| {
+                    entry
+                        .expect("entrada")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            names.sort();
+            assert_eq!(
+                names,
+                ["App.exe", "Sub", "app.exe"],
+                "la carpeta distingue mayúsculas: App.exe y app.exe son dos archivos"
+            );
+            Self { root, dir }
+        }
+
+        /// La ruta de algo de la carpeta, en minúsculas, como la da WFP.
+        fn lower(&self, relative: &str) -> PathBuf {
+            PathBuf::from(self.dir.join(relative).to_string_lossy().to_lowercase())
+        }
+    }
+
+    /// Activa o desactiva la distinción de mayúsculas de una carpeta propia con `fsutil`, que no
+    /// pide administrador.
+    fn set_case_sensitive(dir: &Path, on: bool) {
+        let output = std::process::Command::new("fsutil")
+            .args(["file", "setCaseSensitiveInfo"])
+            .arg(dir)
+            .arg(if on { "enable" } else { "disable" })
+            .output()
+            .expect("se ejecuta fsutil");
+        assert!(
+            output.status.success(),
+            "fsutil cambia la distinción de mayúsculas de una carpeta propia: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    impl Drop for CaseTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn en_una_carpeta_que_distingue_mayusculas_la_ruta_de_wfp_no_se_abre() {
+        let tree = CaseTree::new("mayusculas-sensible");
+        // `App.exe` en minúsculas es `app.exe`, otro archivo: no se sabe cuál es.
+        let path = tree.lower("App.exe");
+        assert_eq!(real_case(&path), None, "{}", path.display());
+        let error = file_exists(&path).expect_err("la ruta es ambigua: no se sabe");
+        assert!(error.reason.contains("mayúsculas"), "{error}");
+        let error =
+            crate::identity::program_identity(&path).expect_err("la ruta es ambigua: no se sabe");
+        assert!(error.reason.contains("mayúsculas"), "{error}");
+        // También si la carpeta está en medio de la ruta.
+        let inside = tree.lower(r"Sub\Programa.EXE");
+        let error = file_exists(&inside).expect_err("la ruta es ambigua: no se sabe");
+        assert!(error.reason.contains("mayúsculas"), "{error}");
+    }
+
+    #[test]
+    fn una_carpeta_que_distingue_mayusculas_no_se_atraviesa() {
+        assert_eq!(case_policy(0), Ok(()));
+        assert_eq!(
+            case_policy(FILE_CS_FLAG_CASE_SENSITIVE_DIR),
+            Err(OpenError::CaseSensitive)
+        );
+        assert!(OpenError::CaseSensitive.reason().contains("mayúsculas"));
     }
 }

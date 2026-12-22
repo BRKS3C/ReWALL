@@ -300,8 +300,30 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   - **Abre el archivo por su ruta, siguiendo enlaces**: tiene que existir (si no, error 2) y
     una carpeta da acceso denegado (error 5).
   - **Solo pasa a minúsculas las letras ASCII**: `C:\…\Carpeta Ñandú\Programa.EXE` da
-    `\device\harddiskvolume2\…\carpeta Ñandú\programa.exe`. Para comparar rutas de WFP, no
-    distinguir mayúsculas también fuera del ASCII.
+    `\device\harddiskvolume2\…\carpeta Ñandú\programa.exe`.
+  - **El kernel no escribe igual el `appId`** (comprobado el 2026-12-22 en Windows 11, prompt
+    14c2, test de administrador `el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla`):
+    en sus eventos pasa a minúsculas también otras letras, con su propia tabla. Pliega
+    `Ñ Ω Ж Ա Ⅷ Ⓐ Ａ` y deja tal cual el signo Kelvin (U+212A), el Ångström (U+212B), el Ohm
+    (U+2126), `İ`, `ẞ`, `ǅ`, la georgiana Mtavruli (U+1C90) y las de fuera del plano básico
+    (Deseret). Es decir, la misma carpeta con `Ñ` da `Ñ` en el filtro y `ñ` en el evento.
+  - **WFP compara byte a byte** el *blob* del filtro con el `appId` del kernel (comprobado el
+    2026-12-22 en Windows 11, prompt 14c6, test de administrador
+    `wfp_compara_el_app_id_del_filtro_byte_a_byte`). Con el programa en una carpeta con `Ñ` o
+    `Ж`, el filtro de `FwpmGetAppIdFromFileName0` **no casa nunca** y el que lleva `ñ` o `ж`,
+    sí. Tampoco casa uno con mayúsculas ASCII, ni el signo Kelvin con la `k`. `FwpmFilterAdd0`
+    guarda el *blob* tal cual, sin avisar. Probado con `FWP_MATCH_EQUAL`, no con prefijos.
+  - **Para crear un filtro de programa**: la ruta como la escribe el kernel. El kernel pliega
+    todas las mayúsculas de Latin-1, Latin Extended-A, griego y cirílico (164 letras, test
+    `el_kernel_pliega_todo_el_latin_el_griego_y_el_cirilico`).
+  - **Para comparar** (`rewall-diag`, `appid.rs`): **nunca** con la minúscula Unicode de Rust
+    (`to_lowercase` convierte el signo Kelvin en `k`, que es otro programa). Para saber si dos
+    rutas pueden ser del mismo programa, `app_id_key` (ASCII en minúsculas y, de las demás, solo
+    las que pasan a otra letra no ASCII). Para saber si un filtro casa, `app_id_matches`: pasa
+    la consulta a la forma del kernel y la compara tal cual; «depende» solo si queda una letra
+    plegable fuera de esos alfabetos.
+  - **Para probar un filtro de programa sin riesgo**: `TestBlockSession::open_for_app(ruta)`
+    (feature `test-support`). Con `curl`, código 7 y descarte si casa; código 28 si no.
   - **ReWALL no la usa** (prompt 10b): `LiveProbe::dos_to_nt_path` (`appid.rs`) abre el
     archivo sin seguir enlaces y pide al handle `GetFinalPathNameByHandleW` con
     `VOLUME_NAME_NT`, con las letras ASCII en minúsculas. Da lo mismo (un test lo compara con
@@ -352,9 +374,14 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   4. Anotar de dónde sale en la cabecera de `known.rs`.
 - **Ojo**:
   - El GUID del proveedor "Microsoft Windows edge traversal socket option authorization
-    provider" **cambia entre arranques**: `18fd6e34…` en el fixture del 2026-12-18 y
-    `301856d8…` en este PC el 2026-12-19. Están los dos; si aparece otro, se añade. Un GUID de
-    Microsoft que no está en `fwpmu.h` puede no ser fijo.
+    provider" **cambia en cada arranque**: `18fd6e34…` en el fixture del 2026-12-18,
+    `301856d8…` el 2026-12-19 y `0170acd2…` el 2026-12-20. **No se añaden más GUID**: desde el
+    prompt 14 lo reconoce la tabla `VOLATILE` de `known.rs` por su nombre y su descripción
+    exactos, y solo si no declara servicio, no es proveedor de ninguna subcapa y todos sus
+    filtros están en la subcapa de edge traversal (`owner.rs`,
+    `volatile_windows_provider`; `CategorySource::Description`). Otro proveedor de Microsoft
+    sin GUID fijo se añade igual a `VOLATILE`, con su subcapa de Windows. Un GUID de Microsoft
+    que no está en `fwpmu.h` puede no ser fijo.
   - El programa de las pistas es solo dónde se instala el producto **por defecto**. Si un
     programa de los filtros del proveedor no se pudo comprobar, que falte ahí no cuenta
     (`owner.rs`, prompt 09b): un simplewall portable o de Scoop no está en `Program Files`.
@@ -373,13 +400,20 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   2. La raíz `X:\` con `CreateFileW` (`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
      | FILE_FLAG_OPEN_NO_RECALL`) y después **cada elemento relativo al handle del anterior**:
      `NtCreateFile` con `RootDirectory`, `OBJ_CASE_INSENSITIVE`, `FILE_OPEN_REPARSE_POINT`,
-     `FILE_OPEN_NO_RECALL` y `FILE_SYNCHRONOUS_IO_NONALERT` (features `Wdk_Foundation`,
-     `Wdk_Storage_FileSystem` y `Win32_System_IO`).
+     `FILE_OPEN_NO_RECALL`, `FILE_COMPLETE_IF_OPLOCKED` y `FILE_SYNCHRONOUS_IO_NONALERT`
+     (features `Wdk_Foundation`, `Wdk_Storage_FileSystem` y `Win32_System_IO`). Las carpetas,
+     solo con `FILE_READ_ATTRIBUTES` y compartidas del todo; el último elemento, si se lee su
+     contenido (`FILE_READ_DATA`), **sin `FILE_SHARE_WRITE`** (`share_for`, prompt 14c4).
+     Antes de buscar un nombre en una carpeta (la raíz incluida), se mira con
+     `GetFileInformationByHandleEx(FileCaseSensitiveInfo)` que no distinga mayúsculas.
   3. A cada elemento, `GetFileInformationByHandleEx(FileAttributeTagInfo)`. Un punto de
      reanálisis no se sigue: enlace simbólico, *junction* o punto de montaje (bit `0x20000000`
      de la etiqueta) → `OpenError::Link`; archivo de la nube (`0x9000x01A`) o con
      `FILE_ATTRIBUTE_OFFLINE`, `RECALL_ON_OPEN` o `RECALL_ON_DATA_ACCESS` → `Offline`; cualquier
      otra etiqueta → `Reparse`. Todo eso es "no se sabe". `.`, `..` y `:` (flujos) → `BadName`.
+     Y desde el prompt 14c4: un oplock que se rompería → `Oplock`; otro programa con el archivo
+     abierto para escribir (`STATUS_SHARING_VIOLATION`) → `InUse`; una carpeta que distingue
+     mayúsculas (`FILE_CS_FLAG_CASE_SENSITIVE_DIR`) → `CaseSensitive`.
   4. Todo se lee de ese handle: existencia (`file_exists`), mayúsculas reales
      (`GetFinalPathNameByHandleW` con `VOLUME_NAME_DOS`), ruta NT (`VOLUME_NAME_NT`, con las
      letras ASCII en minúsculas), versión y firma. **Nada vuelve a abrir la ruta.**
@@ -414,6 +448,21 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     comprobación. Por eso no se fija la ruta: no se vuelve a abrir.
   - `FILE_OPEN_NO_RECALL` junto a `FILE_DIRECTORY_FILE` da `STATUS_INVALID_PARAMETER`: las
     carpetas se abren sin `FILE_DIRECTORY_FILE` y su tipo se mira en los atributos.
+  - **Oplocks** (prompt 14c4): abrir con `FILE_READ_DATA` rompe el oplock RWH o *batch* de
+    otro programa y, sin `FILE_COMPLETE_IF_OPLOCKED`, espera sin límite a que su dueño confirme
+    la ruptura. Con la opción, `NtCreateFile` devuelve `STATUS_OPLOCK_BREAK_IN_PROGRESS`
+    (`0x108`), que es un código de **éxito**, con el handle abierto: `status.is_ok()` no lo
+    detecta, hay que compararlo y cerrar el handle. Las aperturas solo de atributos no rompen
+    oplocks: `file_exists`, `real_case` y `dos_to_nt_path` no cambian.
+  - **Sin `FILE_SHARE_WRITE`** (prompt 14c4) un programa en marcha se sigue leyendo (su
+    sección de imagen no es de escritura); lo que se escribe en ese momento da "no se sabe".
+    `FILE_SHARE_DELETE` se deja: renombrar o borrar no cambia lo que se lee del handle.
+  - **Mayúsculas** (prompt 14c4): una cuenta sin administrador activa la distinción en sus
+    carpetas (`fsutil file setCaseSensitiveInfo <carpeta> enable`), y en ellas
+    `OBJ_CASE_INSENSITIVE` no vale: la ruta en minúsculas de `App.exe` abría `app.exe`, y
+    `GetFinalPathNameByHandleW` puede dar las mayúsculas de otra entrada. FAT, exFAT y CDFS no
+    saben responder a la consulta (`ERROR_INVALID_PARAMETER`, `ERROR_NOT_SUPPORTED` o
+    `ERROR_INVALID_FUNCTION`): cuentan como que no las distinguen.
   - `FwpmGetAppIdFromFileName0` no abre carpetas (acceso denegado, error 5).
   - Los archivos comprimidos con WOF (`compact /exe`, CompactOS) son puntos de reanálisis, pero
     WOF los esconde: se ven y se leen como archivos normales (test con `compact`).
@@ -428,6 +477,41 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   `tests/integration/live_probe.rs` sin administrador. En este PC, `C:` es
   `\Device\HarddiskVolume2`, y amwall sale "NO instalado" por su propio «Allow amwall.exe»: ni
   `C:\program files\amwall\amwall.exe` ni su carpeta.
+
+### Probar que una consulta no se cuelga con un oplock ni lee un archivo a medio escribir
+- **Cuándo**: un test de algo que abre archivos para leer su contenido (`rewall-sys` o la CLI).
+- **Cómo**:
+  - Oplock: `rewall_sys::test_support::Oplock::read_write_handle(&ruta)` pide un oplock RWH
+    (`FSCTL_REQUEST_OPLOCK` sobre un handle asíncrono) y lo suelta al soltarlo.
+    `query_with_oplock(oplock, move || consulta())` ejecuta la consulta en otro hilo, falla si
+    tarda 10 s o más (y entonces suelta el oplock para que el hilo termine) y comprueba que la
+    consulta llegó a romperlo (`Oplock::broken`): si no, el test no probaría nada.
+  - Solo existe en los tests de `rewall-sys` y con la feature `test-support`, que activan
+    `admin-tests` de `rewall-tests` y las dev-dependencies de `rewall-cli` (nunca el binario).
+    Necesita la feature `Win32_System_Ioctl` del crate `windows`, que va en las
+    dev-dependencies de `rewall-sys` y en `test-support`.
+  - Escritor: `std::fs::OpenOptions::new().write(true).open(&ruta)` (la biblioteca estándar
+    comparte lectura, escritura y borrado) y, mientras viva, la consulta debe decir "no se
+    sabe".
+  - Carpeta que distingue mayúsculas: `fsutil file setCaseSensitiveInfo <carpeta> enable`, sin
+    administrador.
+- **Ojo**:
+  - La petición del oplock (entrada, salida y `OVERLAPPED`) la escribe Windows por su cuenta:
+    va en memoria de `Box::into_raw` y solo se libera cuando el evento dice que la petición
+    terminó (al cerrar el handle); si no termina en 5 s, se pierde a propósito.
+  - **`fsutil ... enable` sale con 0 aunque no la active** si la carpeta no está vacía:
+    activarla con la carpeta vacía y comprobar después que `App.exe` y `app.exe` son dos
+    entradas. Las carpetas nuevas la heredan (`disable` en la subcarpeta, aún vacía, si no se
+    quiere). `remove_dir_all` borra la carpeta sin problema.
+  - **No buscar en un mensaje una palabra que puede estar en la ruta temporal**: un test que
+    buscaba «enlace» pasaba antes del arreglo porque la carpeta se llamaba
+    `ReWALL-admin-enlace-copia-…`. Buscar el motivo entero («ReWALL no sigue enlaces»).
+  - Un enlace simbólico a `\\192.0.2.1\recurso` que sí se sigue puede fallar rápido (85 ms,
+    error 31 del redirector, en este PC): el límite de 1 s de `enlace_a_la_red.rs` no basta, lo
+    que decide es el motivo.
+- **Comprobado**: 2026-12-22 (prompt 14c4): los tests de oplock se colgaban antes del arreglo
+  y pasan en milisegundos después; los de escritores y mayúsculas daban una identidad o un
+  archivo antes del arreglo.
 
 ### Identidad de un programa: versión y firma
 - **Cuándo**: para decir qué programa es (R03): descripción, producto, editor, versión y
@@ -454,6 +538,15 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     configuración MUI (recurso de tipo con nombre `MUI`, número 1: firma `0xFECDFECD`, tipo en
     el byte 16 —`0x11` programa, `0x12` `.mui`— y la suma en los bytes 44 a 59). La suma sola
     no basta: cualquiera la lee del programa y la copia en un `.mui` falso.
+  - **Solo un PE** (prompt 14c5): antes de `WinVerifyTrust`, `pe::is_image` (cabecera `MZ`,
+    `PE\0\0` en `e_lfanew` y cabecera opcional PE32 o PE32+). Windows elige el SIP por el
+    contenido del handle; el de PE lee la firma del handle, pero **el de MSI la lee abriendo el
+    archivo por su nombre** (con el handle de `hosts` y el nombre de un `.msi` firmado da
+    `TRUST_E_BAD_DIGEST`: la firma salió del nombre y el resumen, del handle), y un `.msi` con
+    nombre `.exe` lo verifica igual. Con contenido PE, el SIP de PE gana aunque el nombre acabe
+    en `.msi`, `.ps1`, `.cat` o `.appx`. Sin esta comprobación, una copia de `system.ini` con
+    nombre `.exe` salía «firma válida de Microsoft Windows (catálogo)» y un `.cat`, «firmado por
+    Microsoft Windows».
   - **Firma**: `WinVerifyTrust` con `WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, la
     ventana `INVALID_HANDLE_VALUE`, `WTD_REVOKE_NONE` y `WTD_REVOCATION_CHECK_NONE |
     WTD_CACHE_ONLY_URL_RETRIEVAL` (sin red), `WTD_STATEACTION_VERIFY` y después, siempre,
@@ -461,6 +554,23 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
     un test le da una ruta que no existe y el handle bueno. El firmante sale del estado:
     `WTHelperProvDataFromStateData`, `WTHelperGetProvSignerFromChain(0)`, el primer
     certificado de la cadena y `CertGetNameStringW(CERT_NAME_SIMPLE_DISPLAY_TYPE)`.
+  - **Raíz del equipo** (prompt 14c5): `WinVerifyTrust` acepta cadenas que acaban en una raíz
+    de `CurrentUser\Root`. Si sale bien, cada cadena simple de `CRYPT_PROVIDER_SGNR.pChainContext`
+    (arrays de punteros: sin depender del tamaño de las estructuras) tiene que acabar en un
+    certificado de `CertOpenStore(CERT_STORE_PROV_SYSTEM_W, LOCAL_MACHINE, "Root")`
+    (`CertFindCertificateInStore` con `CERT_FIND_EXISTING`); si no, «no válida». Ese almacén
+    trae también las raíces de terceros de `AuthRoot` (en este PC, las 26 de `AuthRoot` salen en
+    `LocalMachine\Root`). Para probarlo sin tocar almacenes, `Roots::empty()` (en memoria) hace
+    de máquina que no confía en nada.
+  - **Mismo firmante** (`SignerId`, prompt 14c5): el DN completo (DER) del certificado que
+    firma y la clave pública de la raíz. Ni la huella ni la clave del certificado ni la CA
+    intermedia: en este PC, programa y `.mui` de Microsoft tienen certificados y claves
+    distintos siempre, CA intermedia distinta en 67 de 224 pares (PCA 2011 y PCA 2026) y el
+    mismo DN y la misma raíz en 363 de 363.
+  - **¿Abre Windows el nombre?** Se le pasa como nombre un archivo con un oplock RWH
+    (`test_support::Oplock`) y se mira si se rompe: detecta cualquier apertura para leer, en
+    local y al instante. El tiempo no sirve: en este PC, abrir `\\192.0.2.1\recurso` falla en
+    2 ms. No detecta una apertura solo de atributos.
   - **Códigos**: `TRUST_E_NOSIGNATURE`, `TRUST_E_SUBJECT_FORM_UNKNOWN` y
     `TRUST_E_PROVIDER_UNKNOWN` son "sin firma". Un `0x8007…` (error de Win32) es "no se pudo
     comprobar". Los demás son "firmado, pero no válido".
@@ -486,7 +596,8 @@ Primero hay que saber qué filtro descarta (evento de red), en qué subcapa est�
   - Ninguna de estas consultas necesita administrador.
 - **Comprobado**: 2026-12-19 (prompt 10) y 2026-12-20 (prompt 10b), en este PC (Windows 11),
   con `tests/integration/live_probe.rs`, los tests de `identity.rs` (`.mui` bueno, de otro
-  programa y cambiado) y el ejemplo `identity`. Tiempos: ~19 ms `cmd.exe` (catálogo y `.mui`) y
+  programa y cambiado) y el ejemplo `identity`. 2026-12-22 (prompt 14c5): solo PE, raíz del
+  equipo y `SignerId`, con los tests de `signature.rs` y `tests/admin/firma.rs`. Tiempos: ~19 ms `cmd.exe` (catálogo y `.mui`) y
   ~5 ms una firma incrustada.
 
 ### Qué habría bastado para explicar el caso amwall
@@ -540,8 +651,14 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 
 ### Leer una copia de `netsh wfp show state`
 - **Cuándo**: para analizar un estado de WFP sin administrador (R07), en los tests y en la CLI.
-- **Cómo**: `rewall_netsh::read_state_file(ruta)` (o `parse_state(&bytes)`) da un
-  `WfpSnapshot`. Para medir o probar una copia:
+- **Cómo**: `rewall_netsh::parse_state(&bytes)` (o `read_state_file(ruta)`) da un
+  `WfpSnapshot`. **La CLI no usa `read_state_file`** (prompt 14c4, hallazgo `X-e3ce282cb3`):
+  `File::open` sigue enlaces, también hasta una ruta de red, y espera al dueño de un oplock.
+  Lee los bytes con `rewall_sys::read_local_file(&ruta_absoluta, MAX_STATE_BYTES)` (las
+  reglas de `LiveProbe`: unidad local, sin enlaces, sin escritores, sin esperar a un oplock y
+  con tope) y se los pasa a `parse_state`; una ruta relativa se completa antes con
+  `std::path::absolute`, que no abre nada. `read_state_file` queda para rutas de confianza
+  (fixtures, ejemplos y tests). Para medir o probar una copia:
   `cargo run -p rewall-netsh --release --example read_state -- <state.xml> [veces]` (solo
   escribe recuentos y tiempos, así que vale para copias sin anonimizar).
 - **Formato de netsh** (visto en el fixture del caso amwall):
@@ -578,6 +695,22 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     calcularla solo al construir un error, nunca por cada filtro.
   - Rechazar DTD (`allow_dtd: false`, y el recorte también las rechaza) y archivos de más de
     256 MiB (`MAX_STATE_BYTES`).
+  - **El tope en bytes no acota lo que cuesta `roxmltree`** (prompt 14c3): con elementos
+    mínimos crea un nodo cada 2,5 bytes (una copia real, uno cada 16,3–16,5), compara cada
+    atributo y cada `xmlns` con los anteriores de su etiqueta (cuadrático) y, antes de
+    analizar, reserva un nodo por cada `<` y un atributo por cada `=` de **todo** el texto. Por
+    eso `scan::check` recorre el texto antes, sin construir nada, con topes medidos sobre
+    copias reales (nodos, `xmlns`, atributos por etiqueta, `=`). Los errores de `roxmltree`
+    traen nombres enteros: pasarlos siempre por `xml_message`.
+  - Medidas de una copia real (2026-12-22; fixture de amwall y Windows 11 26300, 2,3 MB, 622
+    filtros): 139 000–178 000 nodos, como mucho un atributo por etiqueta (`numItems`), ningún
+    `xmlns`, ningún `&` y 1452–2348 signos `=`. Para medir otra:
+    `cargo run -p rewall-netsh --release --example read_state -- <state.xml>`, o un programa
+    aparte en el *scratchpad* con `roxmltree` y `doc.descendants().count()`.
+  - Para medir la memoria que se **reserva** (y se suelta antes de acabar, como hace
+    `roxmltree` con `shrink_to_fit`), no sirve la memoria privada del final: mirar el pico,
+    `PeakPagedMemorySize64` de `Get-Process` (el pico de memoria comprometida), con el proceso
+    aún vivo.
   - Los `ConditionValue::Unknown` en una copia real indican un formato que el lector no
     entiende: el test de integración comprueba que el fixture no tiene ninguno.
   - **Una copia se puede falsificar** (por ejemplo, poner el GUID del proveedor de ReWALL en
@@ -751,6 +884,23 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-20 (prompt 13): 18 tests de integración, 4 de administrador (también
   `--watch` real con Ctrl+Break) y prueba a mano con `java.exe` real y el fixture.
 
+### Medir el tiempo y la memoria de `rewall` (CA6)
+- **Cuándo**: comprobar R35 o CA6 (cada diagnóstico, menos de 1 s) y vigilar la memoria.
+- **Cómo**: compilar `cargo build --release -p rewall-cli` y lanzar, con la tarea
+  `\Claude\AdminRunner`, un trabajo de `jobs\` que ejecute cada orden 7 veces con
+  `System.Diagnostics.Process` (salida redirigida en UTF-8, leída con `ReadToEndAsync`), mida
+  con `Stopwatch` del `Start()` al `WaitForExit()` y, con el proceso ya terminado, lea
+  `PeakWorkingSetSize` y `PeakPagefileUsage` (privada) con `GetProcessMemoryInfo` (`Add-Type`)
+  sobre `$p.Handle`, tomado justo después de `Start()`: el handle abierto mantiene el proceso
+  consultable. Las salidas y la copia de `show state` van a
+  `%LOCALAPPDATA%\ReWALL-aceptacion\<fecha>\`, nunca al repositorio.
+- **Ojo**: `Process.PeakWorkingSet64` ya no se puede leer cuando el proceso ha salido; por eso
+  `GetProcessMemoryInfo`, con el `PMC` pasado por `ref` y `cb` rellenado antes.
+- **Comprobado**: 2026-12-20 (prompt 14), WFP de este PC (622 filtros) y 113 eventos. Mediana:
+  `why <programa>` 86 ms, `why --last` 108 ms, `status` 64 ms en vivo; con `--state`, 35-64 ms
+  (copia de este PC y fixture amwall). Pico de *working set*: 8-17 MiB en vivo, 22-27 MiB con
+  `--state`. Binario `release`: 1 382 KiB. Detalle: `tests/reports/2026-12-20-feat-fase1-aceptacion.md`.
+
 ## Claude: herramientas para trabajar mejor
 
 ### Ejecutar como administrador sin aviso de UAC
@@ -867,6 +1017,43 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-20 (prompt 13), dos ejecuciones con la tarea de administrador: sale
   con 0, explica el descarte provocado y 0 restos.
 
+### Certificados de prueba para los tests de firma
+- **Cuándo**: probar la verificación de firmas con firmantes y raíces propias
+  (`tests/admin/firma.rs`). Necesita administrador (raíces en el almacén de la máquina).
+- **Cómo** (`tests/admin/certificados-de-prueba.ps1`, que lanza el propio test elevado):
+  - `New-SelfSignedCertificate` en `Cert:\CurrentUser\My`: raíces y CA con `-Type Custom`,
+    `-KeyUsage CertSign, CRLSign, DigitalSignature` y `-TextExtension` con
+    `2.5.29.19={critical}{text}ca=1&pathlength=N` **y** `2.5.29.37={text}1.3.6.1.5.5.7.3.3`;
+    firmantes con `-Type CodeSigningCert -Signer <CA>`.
+  - `Set-AuthenticodeSignature -HashAlgorithm SHA256 -IncludeChain NotRoot`, sin sello de
+    tiempo (sin red). Después, `Remove-Item Cert:\CurrentUser\My\<huella> -DeleteKey` de todos:
+    **sin claves antes de confiar** en las raíces.
+  - Raíz de la máquina: `X509Store('Root','LocalMachine')` con `Add` (sin aviso, elevado).
+    Raíz «del usuario»: el valor `Blob` en
+    `HKCU\Software\Microsoft\SystemCertificates\Root\Certificates\<huella>` (propiedad 32,
+    flags 1, longitud y el DER, como los escribe Windows).
+  - Quitar: por huella (`raices.txt`) y cualquier resto con «ReWALL prueba»; `-Action
+    Comprobar` cuenta los que quedan (lo usa `run-admin-tests.ps1`).
+- **Ojo**:
+  - Sin el EKU de firma de código en las CA, `New-SelfSignedCertificate` les pone el de
+    servidor y cliente y Windows rechaza la cadena: `CERT_E_WRONG_USAGE` (`0x800B0110`).
+  - PowerShell 5.1 da el estado de la firma **de catálogo** de una copia de un archivo de
+    Windows (el resumen Authenticode no cambia al firmarla): no sirve para comprobar la firma
+    nueva. El script comprueba que el archivo crece; el resultado, con ReWALL.
+  - **Una raíz del usuario sin el aviso de Windows no vale**: `CurrentUser\Root` solo da por
+    buenas las raíces de `ProtectedRoots`, que solo escribe CryptSvc (tras el aviso que pulsa el
+    usuario). Escrita a mano en el registro no sale en `Cert:\CurrentUser\Root` ni la acepta
+    `WinVerifyTrust`. Tampoco la de directiva del usuario (`certutil -user -grouppolicy
+    -addstore Root`, que además falla con `0x80070002` si no existe la clave `Root`). Por eso
+    el fallo de las raíces del usuario se reproduce con un almacén de máquina vacío, no con
+    certificados.
+  - **No borrar claves del registro que ya existían**: `HKCU\Software\Policies\Microsoft\
+    SystemCertificates` existe en Windows con subclaves vacías (`CA`, `Disallowed`, `trust`,
+    `TrustedPeople`, `TrustedPublisher`, cada una con `Certificates`, `CRLs` y `CTLs`). En
+    una prueba a mano del 14c5 se borró entera y hubo que recrearla (con los permisos
+    heredados). Quitar solo lo que se creó.
+- **Comprobado**: 2026-12-22 (prompt 14c5): seis tests de administrador, sin restos.
+
 ### Revisión de seguridad con la skill `security-audit`
 - **Cuándo**: toda búsqueda de vulnerabilidades o auditoría (`CLAUDE.md`, "Revisión de
   seguridad de cada cambio"). Aquí y en ProDOCS.
@@ -935,8 +1122,31 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   en la sesión y `gate.cjs` con código 0 y un hallazgo medio, que no bloquea (la carrera de
   `install.ps1`, arreglada en el prompt 10c: informe
   `tests/reports/2026-12-20-fix-admin-install-atomic.md`).
-
-### Cerrar el navegador del MCP de Helium
+- **Auditoría completa (*unit review*) con agentes de Claude** (hecha el 2026-12-21 sobre la
+  fase 1: 15 unidades, 81 archivos, unos 41 agentes en dos días por el límite de uso). Lo
+  aprendido:
+  - Agentes: `node "$SK/delegate/run-agents.cjs" --harness claude --packets <prompts>
+    --replies <respuestas> --repo "$(pwd -W)" --marker "<línea de datos>" --model
+    claude-opus-5-5 --parallel 4 --timeout 1800 --yes`, con la skill copiada a `$OUT/skill`
+    (la copia fija de la auditoría). Se lanza en segundo plano y se espera su aviso. Líneas
+    de datos: `=== REVIEW DATA ===` (unidades), `=== FINDINGS TO CHECK ===` (comprobadores)
+    y `=== CROSS-UNIT DATA ===` (pasada entre unidades, variantes, cadenas).
+  - Una respuesta que falta o sale cortada se relanza con `--only <id>` (uno por prompt);
+    los archivos de respuesta son definitivos y no se reescriben. No lanzar dos
+    `run-agents.cjs` sobre la misma carpeta de respuestas a la vez (`EEXIST`, sin efecto).
+  - Un error 429 `usage_limit_reached` no es un fallo del script: se espera a que se reinicie
+    el límite de 5 horas y se relanzan solo los prompts sin respuesta.
+  - Cada fusión de un paso con segunda comprobación lleva `--check-severity low` además de
+    `--check-packets` o `--verdicts`; si no, por defecto es `high` y dice que no hay nada
+    que comprobar. La segunda vuelta es la misma orden con `--verdicts` en lugar de
+    `--check-packets`.
+  - Orden: unidades, segunda comprobación, segunda pasada, pasada entre unidades (ronda 1,
+    ronda 2 con el código de las dependencias que pida `--dep-sources` y `scan-deps.cjs
+    --sizes` y `--fetch-package`), *parsers*, *history lens*, variantes, cadenas (solo si hay
+    primitivas) y `final-report.cjs --out "$OUT"` → `FINAL-REPORT.md`. Cada paso lleva su
+    segunda comprobación. `final-report.cjs` dice si queda un hueco.
+  - Salida en `%LOCALAPPDATA%\security-audit\ReWALL\<fecha>-<rama>\`. Su
+    `report\baseline.json` es la *baseline* para los *diff review* siguientes.
 - **Cuándo**: siempre, en cuanto se deja de usar el navegador. El usuario no quiere que se
   quede en segundo plano (ocupaba 9 procesos y unos 600 MB).
 - **Cómo**: `close_page` no cierra la última pestaña y el MCP no tiene herramienta para cerrar
@@ -1210,6 +1420,37 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - `format!("{:#06X}", 0xFFFEu16)` da `0xFFFE` (Rust escribe `0x` también con `X`).
 - **Comprobado**: 2026-12-19 (prompt 07): con un golden alterado a mano el test falla y dice
   cómo regenerar; con la variable se escribe y sin ella vuelve a pasar.
+
+### Tests de coste: medir estados, pasos y bytes, no tiempo
+- **Cuándo**: un test vigila que un dato enorme o manipulado (una foto de WFP, unos eventos)
+  no dispare el trabajo ni la memoria (W5), y tiene que fallar, no colgar la suite, si el
+  arreglo falta.
+- **Cómo**:
+  - **Pasos**: `rewall_model::work::with_budget(tope, || f())` devuelve `(resultado, pasos)`
+    y hay un pánico si `f` gasta más del tope. Cobran los recorridos enteros de la foto
+    (`WfpSnapshot::filters`, `sublayers` y `providers`, todos sus elementos; los índices
+    `filters_of_provider` y `sublayers_of_provider`, solo los que devuelven) y lo que cada crate
+    cobre con `work::charge(n)` (el simulador, cada `transitions`). Solo cuenta con la feature
+    `work-counter`, que activa `rewall-diag` en sus `dev-dependencies`: en el programa,
+    `charge` no hace nada.
+  - El tope, unas decenas de pasos por elemento de la entrada (`20 * (P + S + F)`): sobra para
+    lo lineal y lo cuadrático lo agota enseguida.
+  - **Bytes**: contarlos en el test, sin la cuenta que lleve la estructura (el módulo de tests
+    es hijo y ve sus campos privados), y mirarlos cada pocas inserciones para cortar pronto.
+  - **Estados**: comprobar el tope dentro del bucle, no al final.
+  - Si el arreglo no debe cambiar resultados, un modelo de referencia en el test (el código de
+    antes) y una comparación exhaustiva con entradas pequeñas (el simulador: 7381 secuencias).
+- **Ojo**:
+  - Cada test de Rust va en su hilo y el tope es `thread_local`: no afecta a los demás.
+  - El contador solo ve lo que se le cobra: un bucle que recorre otra cosa (una lista del
+    informe, por ejemplo) no lo ve; se cobra a mano o se cambia por un índice.
+  - Con la feature en una `dev-dependency`, `cargo test --workspace` compila `rewall-model` con
+    ella para todo el workspace (también sus propios tests); `cargo build --release`, no.
+  - Echar un elemento de una tabla con claves largas no debe recalcular el hash de las demás:
+    `DropGroups` guarda en el índice un número de orden creciente y busca la posición por
+    búsqueda binaria (antes, un test con rutas de 16 KiB tardaba 67 s; ahora, 0,8 s).
+- **Comprobado**: 2026-12-22 (prompt 14c1): los cuatro tests fallaban antes del arreglo (6
+  estados tras 2 subcapas, tope de pasos, 19 MB y 17 MB retenidos) y pasan después.
 
 ### Workspace: lints compartidos y dependencias declaradas antes de usarse
 - **Cuándo**: al añadir un crate al workspace o una dependencia a `[workspace.dependencies]`.

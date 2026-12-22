@@ -400,6 +400,33 @@ fn una_ruta_nt_de_la_copia_se_usa_tal_cual() {
     assert_eq!(d.verdict, Verdict::Permitted);
 }
 
+/// Auditoría de la fase 1, X-e45e7450ad: la ruta que da el usuario (o `dos_to_nt_path`) deja la
+/// `Ñ`, y el kernel la escribe `ñ` en el appId de sus descartes. Es el mismo programa: la nota
+/// de sus descartes recientes los cuenta.
+#[test]
+fn los_descartes_recientes_cuentan_aunque_el_kernel_escriba_la_n_en_minuscula() {
+    let mut drop = event(
+        90255,
+        wellknown::FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+        Direction::Outbound,
+    );
+    drop.app_id = Some(r"\device\harddiskvolume2\carpeta ñandú\x.exe".into());
+    let sys = FakeSystem {
+        events: vec![drop],
+        ..FakeSystem::admin()
+    };
+    let r = rewall(
+        &sys,
+        &["why", r"\device\harddiskvolume2\carpeta Ñandú\x.exe"],
+    );
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert!(
+        flat(&r.out).contains("En el registro de WFP hay 1 descarte reciente de este programa"),
+        "{}",
+        r.out
+    );
+}
+
 #[test]
 fn sin_administrador_ni_state_dice_como_ejecutarlo() {
     for args in [
@@ -659,6 +686,40 @@ fn why_watch_no_repite_las_consultas_caras_en_cada_grupo() {
         sys.probe.uninstall_reads.get() <= 1,
         "«Programas instalados» se leyó {} veces",
         sys.probe.uninstall_reads.get()
+    );
+}
+
+/// Auditoría de la fase 1, F-e51df0231a: con `appId` muy largos (un programa en una ruta de
+/// decenas de miles de caracteres), la caché de `--watch` no pasa de su tope en bytes; lo que no
+/// cabe se pregunta cada vez y se dice al final. Sin rutas así, no se dice nada.
+#[test]
+fn why_watch_dice_las_respuestas_que_no_caben_en_la_cache() {
+    let sys = FakeSystem::admin();
+    let long = "x".repeat(32 * 1024);
+    let drops: Vec<NetEvent> = (0..250u16)
+        .map(|i| {
+            let mut e = java_drop();
+            e.app_id = Some(format!(r"\device\harddiskvolume2\{i}\{long}.exe"));
+            e
+        })
+        .collect();
+    sys.watch.replace(drops);
+    let r = rewall(&sys, &["why", "--watch", "--json"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert_eq!(r.out.lines().count(), 250, "250 programas, 250 grupos");
+    let err = flat(&r.err);
+    assert!(
+        err.contains("respuestas del sistema no cupieron en la caché y se preguntaron cada vez"),
+        "{err}"
+    );
+
+    let sys = FakeSystem::admin();
+    sys.watch.replace(vec![java_drop(), java_drop()]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert!(
+        !flat(&r.err).contains("no cupieron en la caché"),
+        "{}",
+        r.err
     );
 }
 

@@ -151,6 +151,8 @@ desinstalación) lo pide a través de un *trait* (`SystemProbe`), que en los tes
   *depende* (por ejemplo, del destino si no se da `--to`). Campos de la fase 1: `ALE_APP_ID`,
   direcciones y puertos remotos y locales, protocolo, `ALE_PACKAGE_ID` y las flags de
   loopback. Los demás (`ALE_USER_ID` con descriptor de seguridad, interfaz…) dan *depende*.
+  El `ALE_APP_ID` se compara byte a byte con la ruta como la escribe el kernel, igual que WFP
+  (`Ñ` → `ñ`); solo da *depende* con letras que no se sabe cómo escribe (prompt 14c6, D14).
 - **Resultado** por capa: permitido, bloqueado o depende, con el filtro y la subcapa que
   deciden y el derecho de acción (duro o blando) al salir de cada subcapa.
 
@@ -379,6 +381,11 @@ con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los d
 - "Hasta reiniciar" = filtro **estático** (ni persistente ni dinámico): Windows lo quita al
   reiniciar. "Durante X minutos": el servicio lo borra al vencer.
 - Por servicio: condición con el SID del servicio ⚠️. Por app de la Store: `ALE_PACKAGE_ID`.
+- Por programa: `ALE_APP_ID`, con la ruta **como la escribe el kernel** (D14), no como la dan
+  `FwpmGetAppIdFromFileName0` ni `dos_to_nt_path`: con letras no ASCII (`Ñ`, `Ж`) esas reglas
+  no casan nunca. Con test de administrador: la regla de un programa en una carpeta con `Ñ` lo
+  permite de verdad. Falta decidir de dónde sale la forma del kernel para las letras fuera de
+  los alfabetos comprobados (por ejemplo, del `appId` del propio descarte).
 
 ### Seguridad y salida limpia (fase 3)
 
@@ -437,6 +444,11 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-20 | `rewall why <nombre>` busca el programa **como Windows**: primero el `PATH` (el primero que exista) y "App Paths"; solo si eso no da nada, las rutas `ALE_APP_ID` de las reglas y los descartes recientes. Varios en el mismo nivel: se listan y se pide la ruta (código 5). Los demás con el mismo nombre se citan en una nota, y uno elegido solo por las reglas o los descartes lleva un aviso para comprobar su ruta. En una copia, si sus reglas tienen el mismo programa en otro volumen, se usa la ruta de la copia | Con todos los niveles juntos, `rewall why curl` sería siempre ambiguo en un PC con Git; el `PATH` es lo que ejecuta la consola. Las reglas y los descartes los escriben otros (P1, P3 en `THREAT-MODEL.md`): de ahí el aviso (revisión de seguridad del prompt 13) |
 | 2026-12-20 | La CLI escribe en **UTF-8** y deja la consola a la biblioteca estándar de Rust, que escribe en UTF-16 (`WriteConsoleW`) cuando la salida es una consola; no cambia el código de página. Los textos de fuera se limpian antes de imprimirlos (`rewall_diag::display_text`, `json_for_terminal`) | Comprobado en PowerShell 5.1 (página 850) y en Windows Terminal. Cambiar el código de página afectaría a la consola del usuario después de salir; al redirigir, PowerShell 5.1 necesita `[Console]::OutputEncoding = UTF8` (lo dice la ayuda) |
 | 2026-12-20 | **R08**: importa un descarte con `appId` en `ALE_AUTH_CONNECT`, `ALE_AUTH_RECV_ACCEPT`, `ALE_RESOURCE_ASSIGNMENT` o `ALE_AUTH_LISTEN` (v4 y v6) o uno por capacidad con programa; es ruido, con su motivo, lo que no es un descarte, el *port scan*, el descubrimiento de la red local que entra (SSDP, mDNS, LLMNR, NetBIOS, WS-Discovery, multicast y broadcast), lo que no trae programa y lo que lo trae en otra capa; ante la duda, importa. Los repetidos se agrupan por programa, filtro y destino (el ruido, sin destino), y con la tabla llena sale el grupo visto hace más tiempo, primero el ruido (`rewall_diag::classify_event`, `DropGroups`) | Prompt 12 y su revisión de seguridad: en este PC el registro era casi todo *port scan* del Firewall de Windows, y un escaneo de puertos no puede esconder un descarte que importa |
+| 2026-12-22 | El simulador compara el `ALE_APP_ID` con `rewall_diag::appid`: *sí* si casan sin mayúsculas ASCII y sin letras que Windows pueda plegar, *depende* si solo casan con ellas, *no* si no casan ni así. Nunca con la minúscula Unicode de Rust. Para saber si dos rutas son del mismo programa (`resolve`, `--watch`), `app_id_key` | Auditoría de la fase 1, `X-e45e7450ad`, y un test de administrador: el kernel no escribe el `appId` como `FwpmGetAppIdFromFileName0`, y plegar solo ASCII o con Unicode daría explicaciones falsas (D14) |
+| 2026-12-22 | **D14**: WFP compara el `ALE_APP_ID` de un filtro con el `appId` del kernel **byte a byte**. El simulador pasa la ruta de la consulta a como la escribe el kernel y la compara tal cual (sustituye a la fila anterior): *no* para la regla con `Ñ`, *sí* para la que lleva `ñ`, y *depende* solo con letras plegables fuera del latín (Latin-1 y Extended-A), el griego y el cirílico. Los filtros de programa de ReWALL (fase 3) llevarán la ruta como la escribe el kernel | Comprobado en vivo (prompt 14c6) con filtros de programa en una sesión dinámica. El usuario aprobó cambiar los dos tests del 14c2 que esperaban *depende* |
+| 2026-12-22 | **D15**: una firma cuya raíz solo admite la cuenta del usuario no es válida, y se acepta cómo se reprodujo el fallo: con un almacén de máquina vacío (test unitario), sin instalar un certificado en el almacén del usuario. El test de administrador con la raíz en el registro del usuario queda solo como vigilancia | Decisión del usuario (prompt 14c7; hallazgo `F-49de038701`). Windows exige pulsar «Sí» en un aviso para confiar en una raíz del usuario |
+| 2026-12-22 | **D16**: solo se verifica la firma de un ejecutable (PE), y no se pasa además a `WinVerifyTrust` un nombre imposible de abrir | Decisión del usuario (prompt 14c7; `F-0b89bb2e65`, `X-ebf7ebaeff`). Dos tests con un oplock comprueban que con un PE Windows no abre el nombre |
+| 2026-12-22 | **D17**: un `.mui` es del mismo firmante si coinciden el DN completo del certificado que firma y la clave de la raíz. No se exige la misma CA intermedia ni el mismo certificado | Decisión del usuario (prompt 14c7; `F-f76bfb6207`). DN y raíz coinciden en 363 de 363 pares de System32, y en 67 de 224 la CA intermedia es distinta: exigirla dejaría en inglés unos 3 de cada 10 programas de Windows |
 
 ## Fases
 
@@ -462,6 +474,13 @@ tests en verde y su informe en `tests/reports/`.
   limitados, y comandos de desarrollo para instalar y quitar el servicio.
 - Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
   y la bandeja cumplen R35 (medido).
+- Visto en la aceptación de la fase 1 (prompt 14): `why --last` agrupa por filtro, así que
+  los descartes de filtros dinámicos ya cerrados (caso G) del mismo programa y destino salen
+  en bloques iguales, uno por filtro. Los avisos agrupados de esta fase deben juntarlos.
+- **Regla ajena que no casa por las letras de la ruta** (D14, prompt 14c6): si un programa está
+  bloqueado y hay un permiso de otro cortafuegos cuya ruta solo se diferencia en mayúsculas
+  (`Ñ`/`ñ`), el diagnóstico y el aviso lo dicen: la regla existe, pero Windows no la aplica
+  porque compara la ruta letra a letra. Hoy el simulador solo responde que no casa.
 
 ### Fase 3 — Reglas propias
 
@@ -480,6 +499,11 @@ tests en verde y su informe en `tests/reports/`.
 - Casos A–E de la tabla: forzar (permitir duro), desactivar y reactivar ajenos, borrar un
   proveedor huérfano, Firewall de Windows con `INetFwPolicy2`; copia y confirmación siempre.
 - Comprobar después que el programa conecta.
+- Al implementar el borrado de un proveedor huérfano, que la cuenta y la confirmación incluyan
+  **todo** lo que cuelga de él: hoy `provider_objects` (`explain.rs`) cuenta solo los filtros
+  con ese proveedor, no los de otros dueños que están dentro de sus subcapas. Hoy es solo un
+  texto sin código que lo ejecute (auditoría del prompt 14b, hallazgo `F-9beba56650`, sin
+  efecto de seguridad todavía).
 - Hecha cuando un escenario como el de amwall, recreado con el proveedor de los tests, se
   resuelve desde el aviso.
 
@@ -523,4 +547,14 @@ tests en verde y su informe en `tests/reports/`.
   crear una carpeta junto al programa. Desde el prompt 10b solo se usan si el programa y el
   `.mui` tienen firma válida del mismo firmante y la misma suma MUI; si no, salen los textos del
   propio programa (en inglés en los de Windows). Los programas sin firma no salen traducidos.
+  Desde el prompt 14c5, "el mismo firmante" es el mismo nombre completo (DN) del certificado que
+  firma y la misma raíz, no solo el mismo nombre simple; no puede ser el mismo certificado ni la
+  misma CA intermedia, porque Microsoft firma cada programa y su `.mui` con certificados
+  distintos (a veces de la PCA 2011 y de la PCA 2026).
+- **Firma digital** (prompt 14c5): solo se verifica la de un ejecutable (PE). Con otro contenido,
+  Windows elige otro SIP, y el de MSI lee la firma abriendo el archivo por su nombre (que puede
+  ser ya un enlace a la red): "no se sabe". Y una firma solo es válida si su raíz está en el
+  almacén de la máquina (`LocalMachine\Root`): `WinVerifyTrust` también acepta las raíces que el
+  usuario añade a `CurrentUser\Root` (tras un aviso de Windows que un programa de la cuenta
+  puede pulsar).
 - **Malware con la cuenta del usuario** podría manejar la interfaz (D11).

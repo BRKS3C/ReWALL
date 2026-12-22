@@ -14,13 +14,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rewall_diag::{EventClass, classify_event, group_events};
 use rewall_model::identity::{TEST_PROVIDER, TEST_SUBLAYER};
 use rewall_model::{
-    ActionType, Direction, Key, NetEvent, NetEventKind, UtcTime, WfpSnapshot, flags,
-    wellknown as wk,
+    ActionType, ConditionValue, Direction, Key, NetEvent, NetEventKind, UtcTime, WfpSnapshot,
+    flags, wellknown as wk,
 };
 use rewall_sys::wfp::test_support::{TEST_BLOCK_ADDR, TEST_BLOCK_PORT, TestBlockSession};
 use rewall_sys::wfp::{self, Engine};
 
-use crate::require_admin;
+use crate::{TempDir, require_admin};
 
 /// `WSAEACCES`: lo que devuelve `connect` cuando un filtro de WFP bloquea la conexión.
 const WSAEACCES: i32 = 10013;
@@ -132,7 +132,16 @@ fn se_leen_el_estado_de_la_recogida_y_el_registro() {
 
 /// Espera en la suscripción un descarte del filtro `filter_id`.
 fn wait_for_drop(subscription: &wfp::NetEventSubscription, filter_id: u64) -> Option<NetEvent> {
-    let deadline = Instant::now() + EVENT_TIMEOUT;
+    wait_for_drop_within(subscription, filter_id, EVENT_TIMEOUT)
+}
+
+/// Como [`wait_for_drop`], esperando como mucho `timeout`.
+fn wait_for_drop_within(
+    subscription: &wfp::NetEventSubscription,
+    filter_id: u64,
+    timeout: Duration,
+) -> Option<NetEvent> {
+    let deadline = Instant::now() + timeout;
     loop {
         let left = deadline.checked_duration_since(Instant::now())?;
         match subscription.recv_timeout(left) {
@@ -295,4 +304,255 @@ fn un_descarte_provocado_llega_por_la_suscripcion() {
         "queda algún filtro de los tests"
     );
     drop(subscription);
+}
+
+/// Letras que no son ASCII para el nombre de la carpeta: mayúsculas de varios alfabetos y las
+/// que tienen trampa (el signo Kelvin y el de grados Ångström, cuya minúscula Unicode es `k` y
+/// `å`; el Ohm; la `İ` turca, que da dos letras; una de título, una romana, una con círculo, una
+/// de ancho completo y una fuera del plano básico, que en UTF-16 son dos unidades).
+const LETTERS: &str = "\u{d1}\u{3a9}\u{416}\u{531}\u{1c90}\u{212a}\u{212b}\u{2126}\u{130}\u{1e9e}\u{1c5}\u{2167}\u{24b6}\u{ff21}\u{10400}";
+
+/// Qué hace el kernel con las mayúsculas de la ruta en el `appId` (auditoría de la fase 1,
+/// X-e45e7450ad). Una copia de `curl.exe` en una carpeta con [`LETTERS`], bloqueada por el
+/// filtro de prueba:
+/// - `LiveProbe::dos_to_nt_path` (como `FwpmGetAppIdFromFileName0`, `SKILLS.md`) solo pasa a
+///   minúsculas las letras ASCII.
+/// - El kernel pasa también otras a minúsculas, con su propia tabla: `Ñ` → `ñ`, pero el signo
+///   Kelvin se queda (comprobado el 2026-12-22 en Windows 11).
+/// - Cada letra del kernel es la de `dos_to_nt_path` o su [`rewall_diag::windows_fold`]: es lo
+///   que hace falta para que el simulador diga "no" solo cuando WFP no puede casar las rutas.
+#[test]
+fn el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla() {
+    require_admin();
+    let dir = TempDir::new("app-id-letras");
+    let folder = dir.path().join(format!("Carpeta {LETTERS}"));
+    std::fs::create_dir(&folder).expect("se crea la carpeta con letras no ASCII");
+    let system = std::env::var_os("SystemRoot").expect("existe %SystemRoot%");
+    let curl = std::path::Path::new(&system).join(r"System32\curl.exe");
+    let copy = folder.join("Curl.EXE");
+    std::fs::copy(&curl, &copy).expect("se copia curl.exe");
+    let dos_nt = rewall_sys::LiveProbe
+        .dos_to_nt_path(&copy)
+        .expect("la copia tiene ruta NT");
+
+    let subscription = wfp::subscribe().expect("como administrador se suscribe");
+    let session = TestBlockSession::open().expect("se crea la sesión dinámica de prueba");
+    let filter_id = session.filter_id();
+    while subscription.try_recv().is_ok() {}
+
+    let url = format!("http://{TEST_BLOCK_ADDR}:{TEST_BLOCK_PORT}/");
+    let status = std::process::Command::new(&copy)
+        .args(["--silent", "--connect-timeout", "5", &url])
+        .status()
+        .expect("se ejecuta la copia de curl.exe");
+    assert!(
+        !status.success(),
+        "el filtro de prueba no bloqueó a curl: {status}"
+    );
+    let event = wait_for_drop(&subscription, filter_id).unwrap_or_else(|| {
+        panic!("no llegó el descarte del filtro {filter_id} en {EVENT_TIMEOUT:?}")
+    });
+    drop(session);
+    drop(subscription);
+
+    let kernel = event
+        .app_id
+        .as_deref()
+        .expect("el descarte trae su programa")
+        .trim_end_matches('\0');
+    let changed: Vec<String> = dos_nt
+        .chars()
+        .zip(kernel.chars())
+        .filter(|(d, k)| d != k)
+        .map(|(d, k)| format!("U+{:04X}->U+{:04X}", u32::from(d), u32::from(k)))
+        .collect();
+    println!("appId del kernel: {kernel:?}; dos_to_nt_path: {dos_nt:?}; cambia: {changed:?}");
+
+    // dos_to_nt_path: las ASCII en minúsculas y las demás, tal cual.
+    assert!(
+        dos_nt.ends_with(&format!("\\carpeta {LETTERS}\\curl.exe")),
+        "{dos_nt:?}"
+    );
+    // El kernel: la misma ruta, letra a letra, con cada una tal cual o en su windows_fold.
+    assert_eq!(kernel.chars().count(), dos_nt.chars().count(), "{kernel:?}");
+    for (d, k) in dos_nt.chars().zip(kernel.chars()) {
+        assert!(
+            k == d || k == rewall_diag::windows_fold(d),
+            "el kernel escribe U+{:04X} como U+{:04X}, que no es ni ella ni su windows_fold",
+            u32::from(d),
+            u32::from(k)
+        );
+    }
+    assert_eq!(
+        rewall_diag::app_id_key(kernel),
+        rewall_diag::app_id_key(&dos_nt)
+    );
+    // Lo que se comprobó: la Ñ pasa a ñ y el signo Kelvin se queda.
+    assert!(
+        kernel.contains('\u{f1}') && !kernel.contains('\u{d1}'),
+        "{kernel:?}"
+    );
+    assert!(kernel.contains('\u{212a}'), "{kernel:?}");
+}
+
+/// Lo que tarda `curl` en rendirse si nada bloquea la conexión: `192.0.2.1` no contesta.
+const CURL_TIMEOUT_SECS: u32 = 2;
+
+/// Lo que se espera un descarte que no tiene que llegar, después de que `curl` acabe.
+const NO_EVENT_WAIT: Duration = Duration::from_secs(2);
+
+/// Una copia de `curl.exe` en una carpeta nueva `folder` de `dir`, y su ruta NT según
+/// `dos_to_nt_path`.
+fn curl_in(dir: &TempDir, folder: &str) -> (std::path::PathBuf, String) {
+    let folder = dir.path().join(folder);
+    std::fs::create_dir(&folder).expect("se crea la carpeta de la copia");
+    let system = std::env::var_os("SystemRoot").expect("existe %SystemRoot%");
+    let copy = folder.join("curl.exe");
+    std::fs::copy(
+        std::path::Path::new(&system).join(r"System32\curl.exe"),
+        &copy,
+    )
+    .expect("se copia curl.exe");
+    let nt = rewall_sys::LiveProbe
+        .dos_to_nt_path(&copy)
+        .expect("la copia tiene ruta NT");
+    (copy, nt)
+}
+
+/// Si un filtro con el `ALE_APP_ID` `filter_app_id` bloquea a `program`: `curl` falla con el
+/// código 7 (no pudo conectar) y llega el descarte de ese filtro. Si no casa, `curl` agota el
+/// tiempo (28) y no llega ninguno. Cualquier otra mezcla es un fallo del test.
+fn app_filter_blocks(program: &std::path::Path, filter_app_id: &str) -> bool {
+    let subscription = wfp::subscribe().expect("como administrador se suscribe");
+    let session = TestBlockSession::open_for_app(filter_app_id)
+        .expect("se crea la sesión dinámica de prueba con un programa");
+    let filter_id = session.filter_id();
+    // El filtro lleva la condición, sin que WFP cambie sus letras: es esa ruta la que se prueba.
+    let filter = session
+        .engine()
+        .filter_by_id(filter_id)
+        .expect("se busca el filtro")
+        .expect("el filtro de prueba existe");
+    let blob: Vec<u8> = filter_app_id
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert!(
+        filter.conditions.iter().any(|c| {
+            c.field == Key::Guid(wk::FWPM_CONDITION_ALE_APP_ID)
+                && c.value == ConditionValue::Blob(blob.clone())
+        }),
+        "el filtro no lleva el appId pedido"
+    );
+
+    let url = format!("http://{TEST_BLOCK_ADDR}:{TEST_BLOCK_PORT}/");
+    let timeout = CURL_TIMEOUT_SECS.to_string();
+    let start = Instant::now();
+    let status = std::process::Command::new(program)
+        .args([
+            "--silent",
+            "--noproxy",
+            "*",
+            "--connect-timeout",
+            &timeout,
+            &url,
+        ])
+        .status()
+        .expect("se ejecuta la copia de curl.exe");
+    let elapsed = start.elapsed();
+    let wait = if status.code() == Some(7) {
+        EVENT_TIMEOUT
+    } else {
+        NO_EVENT_WAIT
+    };
+    let dropped = wait_for_drop_within(&subscription, filter_id, wait).is_some();
+    println!("filtro {filter_app_id:?}: curl {status} en {elapsed:?}, descarte: {dropped}");
+    match (status.code(), dropped) {
+        (Some(7), true) => true,
+        (Some(28), false) => false,
+        other => panic!("resultado sin sentido con el filtro {filter_app_id:?}: {other:?}"),
+    }
+}
+
+/// WFP compara el `ALE_APP_ID` del filtro con el `appId` del kernel **byte a byte** (D14,
+/// comprobado el 2026-12-22 en Windows 11): un filtro solo casa si lleva la ruta exactamente
+/// como la escribe el kernel. Para cada carpeta, lo que hace un filtro con la ruta de
+/// `dos_to_nt_path` (la de `FwpmGetAppIdFromFileName0`) y otro con otra forma de la carpeta:
+/// - `Ñ` y `Ж`: el de `dos_to_nt_path` **no** bloquea; el que lleva la minúscula, sí.
+/// - `ñ`: el de `dos_to_nt_path` bloquea; el que lleva la `Ñ`, no.
+/// - El signo Kelvin (U+212A) y la `k` no casan nunca, en ninguno de los dos sentidos.
+/// - Tampoco las mayúsculas ASCII: el kernel las escribe en minúsculas.
+#[test]
+fn wfp_compara_el_app_id_del_filtro_byte_a_byte() {
+    require_admin();
+    let dir = TempDir::new("app-id-filtro");
+    // Carpeta, si casa el filtro de dos_to_nt_path, otra forma de la carpeta y si casa.
+    let cases = [
+        ("ascii", true, "ASCII", false),
+        ("enie \u{d1}", false, "enie \u{f1}", true),
+        ("minuscula \u{f1}", true, "minuscula \u{d1}", false),
+        ("zhe \u{416}", false, "zhe \u{436}", true),
+        ("kelvin \u{212a}", true, "kelvin k", false),
+        ("letra k", true, "letra \u{212a}", false),
+    ];
+    // Todos los casos antes de comparar: si algo cambia, el fallo los enseña juntos.
+    let mut got = Vec::new();
+    let mut expected = Vec::new();
+    for (folder, dos_blocks, other, other_blocks) in cases {
+        let (copy, dos_nt) = curl_in(&dir, folder);
+        let other_nt = dos_nt.replace(&format!("\\{folder}\\"), &format!("\\{other}\\"));
+        assert_ne!(other_nt, dos_nt, "la ruta lleva la carpeta {folder:?}");
+        got.push((folder, app_filter_blocks(&copy, &dos_nt)));
+        expected.push((folder, dos_blocks));
+        got.push((other, app_filter_blocks(&copy, &other_nt)));
+        expected.push((other, other_blocks));
+    }
+    assert_eq!(got, expected);
+}
+
+/// El kernel pasa a minúsculas todas las mayúsculas con [`rewall_diag::windows_fold`] del latín
+/// (Latin-1 y Extended-A), el griego y el cirílico: las de los nombres de usuario y carpetas
+/// normales. Es lo que permite decir con seguridad qué `appId` tendrá un programa cuya ruta las
+/// lleva (D14).
+#[test]
+fn el_kernel_pliega_todo_el_latin_el_griego_y_el_cirilico() {
+    require_admin();
+    let letters: Vec<char> = ('\u{c0}'..='\u{17f}')
+        .chain('\u{391}'..='\u{3a9}')
+        .chain('\u{400}'..='\u{42f}')
+        .filter(|c| rewall_diag::windows_fold(*c) != *c)
+        .collect();
+    let dir = TempDir::new("app-id-alfabetos");
+    let subscription = wfp::subscribe().expect("como administrador se suscribe");
+    let session = TestBlockSession::open().expect("se crea la sesión dinámica de prueba");
+    let filter_id = session.filter_id();
+    let url = format!("http://{TEST_BLOCK_ADDR}:{TEST_BLOCK_PORT}/");
+    let mut wrong = Vec::new();
+    // En trozos: el nombre completo no debe pasar de MAX_PATH.
+    for (i, chunk) in letters.chunks(60).enumerate() {
+        let name: String = chunk.iter().collect();
+        let (copy, _) = curl_in(&dir, &format!("{i} {name}"));
+        while subscription.try_recv().is_ok() {}
+        let status = std::process::Command::new(&copy)
+            .args(["--silent", "--noproxy", "*", "--connect-timeout", "5", &url])
+            .status()
+            .expect("se ejecuta la copia de curl.exe");
+        assert_eq!(status.code(), Some(7), "el filtro no bloqueó a curl");
+        let event = wait_for_drop(&subscription, filter_id).expect("llega el descarte");
+        let kernel = event.app_id.expect("el descarte trae su programa");
+        let folder = kernel
+            .rsplit('\\')
+            .nth(1)
+            .expect("la ruta lleva la carpeta");
+        let got: Vec<char> = folder.chars().skip(2).collect();
+        assert_eq!(got.len(), chunk.len(), "{folder:?}");
+        for (c, k) in chunk.iter().zip(got) {
+            if k != rewall_diag::windows_fold(*c) {
+                wrong.push(format!("U+{:04X}->U+{:04X}", u32::from(*c), u32::from(k)));
+            }
+        }
+    }
+    println!("{} letras comprobadas", letters.len());
+    assert!(wrong.is_empty(), "el kernel no las pliega así: {wrong:?}");
 }

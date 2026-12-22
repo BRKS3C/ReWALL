@@ -244,7 +244,10 @@ impl DropKey {
                 .app_id
                 .as_deref()
                 .filter(|app| !app.is_empty())
-                .map(str::to_lowercase),
+                // Solo las ASCII: el kernel da siempre la misma forma para un programa, y la
+                // minúscula Unicode juntaría el signo Kelvin con la `k`, que es otro programa
+                // (auditoría de la fase 1, X-e45e7450ad).
+                .map(str::to_ascii_lowercase),
             filter_id,
             destination: if class.is_relevant() {
                 Destination::of(event)
@@ -287,21 +290,63 @@ pub enum Grouped {
 }
 
 /// Los descartes agrupados por programa, filtro y destino (el ruido, sin destino), en el orden
-/// en que apareció cada grupo. Tiene un tope de grupos: los eventos los escribe el sistema y
-/// otros programas o equipos pueden provocar muchos distintos, así que la memoria no crece sin
-/// límite. Con la tabla llena, un grupo nuevo echa al visto hace más tiempo, primero del ruido:
-/// lo último que pasó siempre se ve (revisión de seguridad del prompt 12).
+/// en que apareció cada grupo. Tiene un tope de grupos y otro de bytes: los eventos los escribe
+/// el sistema y otros programas o equipos pueden provocar muchos distintos, así que la memoria
+/// no crece sin límite. Con la tabla llena, un grupo nuevo echa al visto hace más tiempo,
+/// primero del ruido: lo último que pasó siempre se ve (revisión de seguridad del prompt 12;
+/// el tope de bytes, de la auditoría de la fase 1).
 #[derive(Debug, Clone, Default)]
 pub struct DropGroups {
     groups: Vec<DropGroup>,
-    index: HashMap<DropKey, usize>,
+    /// El número de orden de cada grupo, a la par que `groups`. Crece siempre, así que está
+    /// ordenado: la posición de un grupo se busca sin recorrerlos y echar uno no obliga a
+    /// recalcular el índice de los demás (cada clave puede ser una ruta de decenas de KiB).
+    order: Vec<u64>,
+    /// El número de orden del grupo de cada clave.
+    index: HashMap<DropKey, u64>,
+    /// El número de orden del próximo grupo.
+    next: u64,
     dropped: u64,
+    /// Bytes que ocupan todos los grupos ([`group_bytes`]).
+    bytes: usize,
+    /// Los de los grupos que importan, que el ruido no puede echar.
+    relevant_bytes: usize,
+}
+
+/// Los bytes de los textos de un evento.
+fn event_text_bytes(event: &NetEvent) -> usize {
+    [&event.app_id, &event.user_sid, &event.package_sid]
+        .into_iter()
+        .map(|t| t.as_ref().map_or(0, String::len))
+        .fold(0, usize::saturating_add)
+}
+
+/// Lo que ocupa un grupo: el grupo, su clave en el índice, su número de orden y los textos de
+/// las dos copias de la clave y del último evento (sin el sobrecoste del mapa, que no depende
+/// de lo que llega de fuera).
+fn group_bytes(key: &DropKey, latest: &NetEvent) -> usize {
+    let key_text = key.app_id.as_ref().map_or(0, String::len);
+    std::mem::size_of::<DropGroup>()
+        .saturating_add(std::mem::size_of::<(DropKey, u64)>())
+        .saturating_add(std::mem::size_of::<u64>())
+        .saturating_add(key_text.saturating_mul(2))
+        .saturating_add(event_text_bytes(latest))
 }
 
 impl DropGroups {
     /// Lo más que se guarda: el registro de WFP trae de 100 a 150 eventos, y esto da margen
     /// para una suscripción larga.
     pub const MAX_GROUPS: usize = 4096;
+
+    /// Lo más que ocupan todos los grupos juntos, en bytes: sus claves (en la tabla y en el
+    /// índice) y su último evento, con sus textos (auditoría de la fase 1, F-a1a1176ba8: un
+    /// programa en una ruta de decenas de miles de caracteres que descarta hacia miles de
+    /// destinos llenaba cientos de MiB sin pasar de [`Self::MAX_GROUPS`]).
+    ///
+    /// Por qué 16 MiB: un grupo normal, con una ruta de hasta `MAX_PATH` (260 caracteres) y
+    /// sus SID, ocupa como mucho 1-2 KiB, así que la tabla llena de grupos normales cabe en
+    /// unos 4-8 MiB. El registro de WFP trae de 100 a 150 eventos.
+    pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
     pub fn new() -> Self {
         Self::default()
@@ -316,18 +361,44 @@ impl DropGroups {
     /// Suma un evento ya clasificado a su grupo.
     pub fn add_classified(&mut self, event: NetEvent, class: EventClass) -> Grouped {
         let key = DropKey::of(&event, class);
-        if let Some(&i) = self.index.get(&key)
+        if let Some(i) = self.position(&key)
             && let Some(group) = self.groups.get_mut(i)
         {
             group.count = group.count.saturating_add(1);
             group.first_seen = group.first_seen.min(event.time);
             if event.time >= group.last_seen {
                 group.last_seen = event.time;
-                group.latest = event;
+                // El evento nuevo es del mismo programa, filtro y destino: solo cambian sus
+                // SID y la hora. Si no cabe en los bytes, se queda el anterior, que explica lo
+                // mismo (el evento sigue contado en el grupo).
+                let old = event_text_bytes(&group.latest);
+                let new = event_text_bytes(&event);
+                let total = self.bytes.saturating_sub(old).saturating_add(new);
+                if new <= old || total <= Self::MAX_BYTES {
+                    if class.is_relevant() {
+                        self.relevant_bytes =
+                            self.relevant_bytes.saturating_sub(old).saturating_add(new);
+                    }
+                    self.bytes = total;
+                    group.latest = event;
+                }
             }
             return Grouped::Repeated(i);
         }
-        if self.groups.len() >= Self::MAX_GROUPS {
+        let needed = group_bytes(&key, &event);
+        // Lo que no puede salir para hacerle sitio: el ruido nunca echa a lo que importa.
+        let fixed = if class.is_relevant() {
+            0
+        } else {
+            self.relevant_bytes
+        };
+        if fixed.saturating_add(needed) > Self::MAX_BYTES {
+            self.dropped = self.dropped.saturating_add(1);
+            return Grouped::Dropped;
+        }
+        while self.groups.len() >= Self::MAX_GROUPS
+            || self.bytes.saturating_add(needed) > Self::MAX_BYTES
+        {
             match self.victim(class) {
                 Some(victim) => self.evict(victim),
                 None => {
@@ -336,8 +407,14 @@ impl DropGroups {
                 }
             }
         }
+        self.bytes = self.bytes.saturating_add(needed);
+        if class.is_relevant() {
+            self.relevant_bytes = self.relevant_bytes.saturating_add(needed);
+        }
         let i = self.groups.len();
-        self.index.insert(key.clone(), i);
+        self.index.insert(key.clone(), self.next);
+        self.order.push(self.next);
+        self.next = self.next.saturating_add(1);
         self.groups.push(DropGroup {
             key,
             count: 1,
@@ -364,7 +441,7 @@ impl DropGroups {
     }
 
     /// Eventos que ya no están en ningún grupo: los de los grupos que salieron de la tabla
-    /// llena y el ruido que no cupo.
+    /// llena (de grupos o de bytes) y lo que no cupo.
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -384,19 +461,26 @@ impl DropGroups {
         oldest(false).or_else(|| incoming.is_relevant().then(|| oldest(true)).flatten())
     }
 
-    /// Saca el grupo `i`, cuenta sus eventos en [`Self::dropped`] y corrige los índices de los
-    /// que van detrás (se conserva el orden de aparición).
+    /// La posición del grupo de esa clave, si está.
+    fn position(&self, key: &DropKey) -> Option<usize> {
+        let id = self.index.get(key)?;
+        self.order.binary_search(id).ok()
+    }
+
+    /// Saca el grupo `i` y cuenta sus eventos en [`Self::dropped`] (se conserva el orden de
+    /// aparición de los demás).
     fn evict(&mut self, i: usize) {
-        if i >= self.groups.len() {
+        if i >= self.groups.len() || i >= self.order.len() {
             return;
         }
         let removed = self.groups.remove(i);
+        self.order.remove(i);
         self.index.remove(&removed.key);
         self.dropped = self.dropped.saturating_add(removed.count);
-        for (j, group) in self.groups.iter().enumerate().skip(i) {
-            if let Some(slot) = self.index.get_mut(&group.key) {
-                *slot = j;
-            }
+        let bytes = group_bytes(&removed.key, &removed.latest);
+        self.bytes = self.bytes.saturating_sub(bytes);
+        if removed.class().is_relevant() {
+            self.relevant_bytes = self.relevant_bytes.saturating_sub(bytes);
         }
     }
 }

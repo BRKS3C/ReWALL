@@ -967,3 +967,151 @@ fn el_dueno_completo_va_en_el_json_y_vuelve() {
     let back: Diagnosis = serde_json::from_str(&json).unwrap();
     assert_eq!(back, d);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Proveedores de Windows cuyo GUID cambia en cada arranque (prompt 14)
+// ---------------------------------------------------------------------------------------------
+
+/// La subcapa de Windows «Edge traversal Teredo Authorization Sublayer» (peso 8), de GUID fijo.
+const EDGE_SUBLAYER: Guid = Guid::from_u128(0x7b6b11f6_cbb5_433c_ae06_6a4f0076e49e);
+/// El GUID que tenía su proveedor en este PC el 2026-12-20 (prompt 14): no está en la tabla.
+const EDGE_PROVIDER_TODAY: Guid = Guid::from_u128(0x0170acd2_82c8_4e2d_8fa0_0f14dd2fc348);
+const EDGE_NAME: &str = "Microsoft Corporation";
+const EDGE_DESCRIPTION: &str =
+    "Microsoft Windows edge traversal socket option authorization provider";
+
+/// El proveedor de edge traversal tal como sale en `netsh wfp show state` (sin servicio y con
+/// su bloqueo «Teredo socket option opt out block filter», filtro 700, en `filter_sublayer`).
+/// Con `own_sublayer`, además es el proveedor de una subcapa suya.
+fn edge_traversal(
+    description: &str,
+    service: Option<&str>,
+    filter_sublayer: Guid,
+    own_sublayer: bool,
+) -> WfpSnapshot {
+    let mut p = provider(EDGE_PROVIDER_TODAY, EDGE_NAME, service);
+    p.description = description.into();
+    let mut sublayers = vec![sublayer(
+        EDGE_SUBLAYER,
+        "Edge traversal Teredo Authorization Sublayer",
+        8,
+        None,
+    )];
+    if own_sublayer || filter_sublayer == OTHER_SUBLAYER {
+        sublayers.push(sublayer(
+            OTHER_SUBLAYER,
+            "sublayer",
+            0x1000,
+            own_sublayer.then_some(EDGE_PROVIDER_TODAY),
+        ));
+    }
+    let mut f = filter(
+        700,
+        "Teredo socket option opt out block filter",
+        ActionType::Block,
+        filter_sublayer,
+        Some(EDGE_PROVIDER_TODAY),
+    );
+    f.flags = Flags::default();
+    snapshot(vec![p], sublayers, vec![f])
+}
+
+/// "Programas instalados" con programas de Microsoft que nada tienen que ver: el editor
+/// coincide con el nombre del proveedor («Microsoft Corporation»).
+fn microsoft_programs() -> FakeProbe {
+    FakeProbe {
+        uninstall: vec![
+            entry(
+                "Microsoft Visual C++ 2013 x64 Additional Runtime - 12.0.40664",
+                Some("Microsoft Corporation"),
+            ),
+            entry(
+                "Microsoft .NET Host - 8.0.30 (x64)",
+                Some("Microsoft Corporation"),
+            ),
+        ],
+        ..FakeProbe::default()
+    }
+}
+
+/// `SKILLS.md`, "Tabla de proveedores conocidos": el GUID de este proveedor de Windows cambia
+/// entre arranques (`18fd6e34…` en el fixture, `301856d8…` el 2026-12-19 y `0170acd2…` el
+/// 2026-12-20). Con uno que no está en la tabla, sigue siendo de Windows: lo dicen su nombre y
+/// su descripción exactos, que no declare servicio ni tenga subcapas propias y que todos sus
+/// filtros estén en su subcapa de Windows. No se buscan pruebas en "Programas instalados" (allí
+/// cualquier programa de Microsoft se le parece por el editor), no se ofrece borrarlo y
+/// `rewall status` no lo cuenta entre los proveedores de otros programas.
+#[test]
+fn el_proveedor_de_edge_traversal_es_de_windows_aunque_cambie_su_guid() {
+    assert!(
+        crate::known_provider(EDGE_PROVIDER_TODAY).is_none(),
+        "el GUID de hoy no está en la tabla: es lo que se prueba"
+    );
+    let snap = edge_traversal(EDGE_DESCRIPTION, None, EDGE_SUBLAYER, false);
+    let probe = microsoft_programs();
+    let (d, owner) = owner_of(&snap, &probe);
+    assert_eq!(owner.category, OwnerCategory::Windows);
+    assert_eq!(
+        owner.name,
+        "Autorización de cruce seguro del perímetro de Windows"
+    );
+    assert_eq!(owner.state, InstallState::Installed);
+    assert_eq!(owner.evidence, vec![Evidence::BuiltIn]);
+    assert_eq!(
+        probe.uninstall_reads.get(),
+        0,
+        "no mira Programas instalados"
+    );
+    assert_ne!(d.case, Some(Case::Orphan));
+    assert!(
+        !d.actions.iter().any(|a| matches!(
+            a,
+            Action::DeleteProviderObjects { .. } | Action::DeleteFilter { .. }
+        )),
+        "no se ofrece borrar un componente de Windows: {:?}",
+        d.actions
+    );
+    let text = flat_text(&d);
+    assert!(!text.contains("Visual C++"), "{text}");
+    assert!(
+        text.contains("Autorización de cruce seguro del perímetro de Windows"),
+        "{text}"
+    );
+
+    let report = crate::status_report(&snap, &microsoft_programs(), crate::StateSource::Live);
+    let row = report
+        .providers
+        .iter()
+        .find(|p| p.key == Key::Guid(EDGE_PROVIDER_TODAY))
+        .expect("el proveedor sale en status");
+    assert_eq!(row.owner.category, OwnerCategory::Windows);
+    assert!(!row.orphan);
+}
+
+/// La regla no se deja engañar: el nombre y la descripción de Windows no bastan si algo no
+/// cuadra con el proveedor de verdad. Entonces es de otro programa, como cualquier otro.
+#[test]
+fn copiar_la_descripcion_de_edge_traversal_no_basta_para_ser_de_windows() {
+    let cases = [
+        (
+            "con un filtro fuera de su subcapa de Windows",
+            edge_traversal(EDGE_DESCRIPTION, None, OTHER_SUBLAYER, false),
+        ),
+        (
+            "con un servicio",
+            edge_traversal(EDGE_DESCRIPTION, Some("AcmeSvc"), EDGE_SUBLAYER, false),
+        ),
+        (
+            "con una subcapa propia",
+            edge_traversal(EDGE_DESCRIPTION, None, EDGE_SUBLAYER, true),
+        ),
+        (
+            "con otra descripción en la subcapa de Windows",
+            edge_traversal("Acme edge traversal helper", None, EDGE_SUBLAYER, false),
+        ),
+    ];
+    for (what, snap) in cases {
+        let (_, owner) = owner_of(&snap, &FakeProbe::default().with_service("AcmeSvc", true));
+        assert_eq!(owner.category, OwnerCategory::ThirdParty, "{what}");
+    }
+}

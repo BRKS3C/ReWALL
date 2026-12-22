@@ -914,6 +914,99 @@ fn las_rutas_propias_que_se_comprueban_tienen_limite() {
     assert!(probe.file_checks.get() <= 2 * MAX_OWN_PROGRAMS);
 }
 
+/// Un proveedor cuyos filtros nombran `copies` copias viejas de su programa, que ya no están
+/// (ni ellas ni sus carpetas), y después su programa de verdad, que sigue instalado.
+fn many_copies_snapshot(copies: u64) -> WfpSnapshot {
+    let mut filters = vec![filter(
+        600,
+        "catch-all",
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    )];
+    let paths = (0..copies)
+        .map(|i| format!(r"\device\harddiskvolume2\copia{i}\viejowall\viejowall.exe"))
+        .chain([r"\device\harddiskvolume2\program files\viejowall\viejowall.exe".to_owned()]);
+    for (i, path) in (1000..).zip(paths) {
+        let mut f = filter(
+            i,
+            "Allow",
+            ActionType::Permit,
+            OTHER_SUBLAYER,
+            Some(OTHER_PROVIDER),
+        );
+        f.conditions = vec![app_id(&path)];
+        filters.push(f);
+    }
+    snapshot(
+        vec![provider(OTHER_PROVIDER, "ViejoWall", None)],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "ViejoWall sublayer",
+            0x1000,
+            Some(OTHER_PROVIDER),
+        )],
+        filters,
+    )
+}
+
+#[test]
+fn regresion_los_programas_que_deja_sin_mirar_el_tope_impiden_el_no_instalado() {
+    // Auditoría de la fase 1, F-e4eea91b07: el tope deja sin comprobar el programa de verdad,
+    // que es el último de sus filtros. Que falten los que sí se miraron no prueba que el dueño
+    // no esté (I13, W2): no puede salir "NO instalado", y la salida dice que no se pudo
+    // comprobar todo.
+    let snap = many_copies_snapshot(MAX_OWN_PROGRAMS as u64);
+    let probe = FakeProbe::with_files(&[r"C:\Program Files\ViejoWall\viejowall.exe"]);
+    let d = explain_event(&snap, &drop_event(600), &probe);
+    let owner = d.owner.as_ref().unwrap();
+    assert_ne!(owner.state, InstallState::NotInstalled, "{owner:?}");
+    let text = flat_text(&d);
+    assert!(!text.contains("que NO está instalado"), "{text}");
+    assert!(text.contains("no se pudo comprobar todo"), "{text}");
+    check_text_width(&d);
+}
+
+#[test]
+fn regresion_el_programa_del_dueno_se_busca_con_sus_letras() {
+    // Revisión de la rama (prompt 14d; variante de X-e45e7450ad): la ruta del programa del dueño
+    // se pasaba a minúsculas Unicode antes de buscarlo en el disco. Con el signo Kelvin o la `İ`
+    // turca es la ruta de otro archivo, que no existe, y un dueño instalado salía "NO instalado"
+    // (I13, W2).
+    //
+    // Se mira la ruta por la que se pregunta: `FakeProbe` compara plegando Unicode, y NTFS no.
+    for nt in [
+        "\\device\\harddiskvolume2\\\u{212a}arpeta\\viejowall\\viejowall.exe",
+        "\\device\\harddiskvolume2\\\u{130}stanbul\\viejowall\\viejowall.exe",
+    ] {
+        let mut parts = many_copies_snapshot(0).into_parts();
+        parts.filters[1].conditions = vec![app_id(nt)];
+        let snap = WfpSnapshot::new(parts);
+        let d = explain_event(&snap, &drop_event(600), &FakeProbe::default());
+        let asked: Vec<&str> = d
+            .owner
+            .iter()
+            .flat_map(|o| &o.evidence)
+            .filter_map(|e| match e {
+                Evidence::Program { nt_path, .. } => Some(nt_path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [nt]);
+    }
+}
+
+#[test]
+fn sin_programas_de_mas_el_tope_no_dice_que_falte_nada() {
+    // Con justo el tope de programas propios, todos se comprueban: no queda nada sin mirar.
+    let snap = many_copies_snapshot(MAX_OWN_PROGRAMS as u64 - 1);
+    let probe = FakeProbe::with_files(&[r"C:\Program Files\ViejoWall\viejowall.exe"]);
+    let d = explain_event(&snap, &drop_event(600), &probe);
+    let owner = d.owner.as_ref().unwrap();
+    assert_eq!(owner.state, InstallState::Installed);
+    assert!(!flat_text(&d).contains("no se pudo comprobar todo"));
+}
+
 #[test]
 fn un_proveedor_de_nombre_corto_no_casa_con_cualquier_ruta() {
     let mut f = filter(
@@ -1328,4 +1421,145 @@ fn sin_evento_y_sin_programa_se_dice_que_falta() {
     let json = render_json(&d).unwrap();
     let back: Diagnosis = serde_json::from_str(&json).unwrap();
     assert_eq!(back, d);
+}
+
+// ---------------------------------------------------------------------------------------------
+// La ruta del programa y las letras que no son ASCII (auditoría de la fase 1, X-e45e7450ad)
+// ---------------------------------------------------------------------------------------------
+
+const KEEPASS: &str = r"\device\harddiskvolume2\program files\keepass\keepass.exe";
+/// Otro programa: la `K` es el signo Kelvin (U+212A). Para NTFS es otra ruta, y el kernel lo
+/// deja tal cual en el appId (test de administrador), aunque su minúscula Unicode sea `k`.
+const KELVIN: &str = "\\device\\harddiskvolume2\\program files\\\u{212a}eepass\\\u{212a}eepass.exe";
+
+/// Un bloqueo de ViejoWall solo para el programa `path`.
+fn app_block_snapshot(path: &str) -> WfpSnapshot {
+    let mut block = filter(
+        600,
+        "Block one",
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    block.conditions = vec![app_id(path)];
+    snapshot(
+        vec![provider(OTHER_PROVIDER, "ViejoWall", None)],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "ViejoWall sublayer",
+            0x1000,
+            Some(OTHER_PROVIDER),
+        )],
+        vec![block],
+    )
+}
+
+#[test]
+fn regresion_un_programa_no_hereda_la_regla_de_otro_por_el_signo_kelvin() {
+    let snap = app_block_snapshot(KEEPASS);
+    let probe = FakeProbe::default();
+    let d = explain_program(&snap, &Query::outbound_tcp(KELVIN), &probe);
+    assert_eq!(d.verdict, Verdict::Permitted);
+    assert_eq!(d.filter_id, None);
+    assert!(
+        d.simulation.iter().all(|s| s.exceptions.is_empty()),
+        "{:?}",
+        d.simulation
+    );
+    // El de verdad sí, aunque llegue con mayúsculas ASCII.
+    let d = explain_program(
+        &snap,
+        &Query::outbound_tcp(KEEPASS.to_ascii_uppercase()),
+        &probe,
+    );
+    assert_eq!(d.verdict, Verdict::Blocked);
+    assert_eq!(d.filter_id, Some(600));
+}
+
+#[test]
+fn un_filtro_con_letras_que_el_kernel_pliega_no_bloquea_al_programa() {
+    // El filtro, como lo crea FwpmGetAppIdFromFileName0 (con la `Ñ`); el programa, como lo
+    // escribe el kernel (con la `ñ`). WFP compara byte a byte (D14): ese filtro no lo bloquea, y
+    // no queda nada que dependa de cómo escriba Windows la ruta.
+    let snap = app_block_snapshot(r"\device\harddiskvolume2\carpeta Ñandú\x.exe");
+    let d = explain_program(
+        &snap,
+        &Query::outbound_tcp(r"\device\harddiskvolume2\carpeta ñandú\x.exe"),
+        &FakeProbe::default(),
+    );
+    assert_eq!(d.verdict, Verdict::Permitted);
+    assert_eq!(d.filter_id, None);
+    let text = flat_text(&d);
+    assert!(!text.contains("aún no evalúa"), "{text}");
+    assert!(!text.contains("según cómo"), "{text}");
+    check_text_width(&d);
+
+    // Con la `ñ` del kernel sí lo bloquea, también si la consulta llega con la `Ñ`.
+    let snap = app_block_snapshot(r"\device\harddiskvolume2\carpeta ñandú\x.exe");
+    for path in [
+        r"\device\harddiskvolume2\carpeta ñandú\x.exe",
+        r"\device\harddiskvolume2\carpeta Ñandú\x.exe",
+    ] {
+        let d = explain_program(&snap, &Query::outbound_tcp(path), &FakeProbe::default());
+        assert_eq!(d.verdict, Verdict::Blocked, "{path}");
+        assert_eq!(d.filter_id, Some(600), "{path}");
+    }
+}
+
+#[test]
+fn una_letra_que_no_se_sabe_como_escribe_el_kernel_no_se_da_por_buena_ni_por_mala() {
+    // El Ohm (U+2126) no está entre los alfabetos comprobados: no se afirma que el filtro bloquee
+    // al programa, y el texto dice de qué depende (no que ReWALL no lo evalúe).
+    let path = "\\device\\harddiskvolume2\\\u{2126}\\x.exe";
+    let d = explain_program(
+        &app_block_snapshot(path),
+        &Query::outbound_tcp(path),
+        &FakeProbe::default(),
+    );
+    assert_ne!(d.filter_id, Some(600));
+    let text = flat_text(&d);
+    assert!(!text.contains("aún no evalúa"), "{text}");
+    assert!(
+        text.contains("según cómo escriba Windows las letras no ASCII de su ruta"),
+        "{text}"
+    );
+    check_text_width(&d);
+}
+
+#[test]
+fn regresion_los_ejemplos_de_otros_programas_salen_con_sus_letras() {
+    // El paso 9 pasaba las rutas a minúsculas Unicode: el signo Kelvin salía como `k`, y el
+    // ejemplo nombraba a otro programa.
+    let mut allow = filter(
+        701,
+        "Allow",
+        ActionType::Permit,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    allow.weight = RequestedWeight::Range(9);
+    allow.effective_weight = 9 << 60;
+    allow.conditions = vec![app_id(KELVIN)];
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "ViejoWall", None)],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "ViejoWall sublayer",
+            0x1000,
+            Some(OTHER_PROVIDER),
+        )],
+        vec![
+            filter(
+                700,
+                "catch-all",
+                ActionType::Block,
+                OTHER_SUBLAYER,
+                Some(OTHER_PROVIDER),
+            ),
+            allow,
+        ],
+    );
+    let d = explain_event(&snap, &drop_event(700), &FakeProbe::default());
+    let others = d.others.as_ref().expect("paso 9");
+    assert_eq!(others.examples, ["\u{212a}eepass.exe"]);
 }

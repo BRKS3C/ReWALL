@@ -1,7 +1,7 @@
 //! Tests de administrador de ReWALL: leen la WFP real y sus eventos de red, provocan un
-//! descarte y crean enlaces simbólicos (ver `tests/README.md`, "Tests que necesitan
-//! administrador"). Solo se compilan con la feature `admin-tests` y se ejecutan elevados, uno
-//! detrás de otro:
+//! descarte, crean enlaces simbólicos y confían por un momento en certificados de prueba (ver
+//! `tests/README.md`, "Tests que necesitan administrador"). Solo se compilan con la feature
+//! `admin-tests` y se ejecutan elevados, uno detrás de otro:
 //!
 //! ```powershell
 //! cargo test -p rewall-tests --features admin-tests -- --test-threads=1
@@ -15,6 +15,7 @@
 mod cli;
 mod enlace_a_la_red;
 mod eventos_de_red;
+mod firma;
 mod wfp_en_vivo;
 
 use std::path::{Path, PathBuf};

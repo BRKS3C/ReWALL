@@ -6,11 +6,15 @@
 //! Los textos traducidos (`<idioma>\<archivo>.mui`) solo se usan si el `.mui` es del programa:
 //! los dos con firma válida del mismo firmante y la misma suma MUI ([`trusted_translation`]).
 //! Si no, alguien que pueda crear una carpeta junto a un programa firmado le pondría otro nombre
-//! y otro editor.
+//! y otro editor. "El mismo firmante" es el mismo nombre completo (DN) del certificado que firma
+//! y la misma raíz ([`SignerId`]), no solo el mismo nombre simple (hallazgo F-f76bfb6207).
 
 use std::path::Path;
 
 use rewall_model::{ProbeError, ProgramIdentity, Signature};
+#[cfg(doc)]
+use signature::SignerId;
+use signature::Verified;
 use windows::Win32::Storage::FileSystem::FILE_GENERIC_READ;
 use windows::core::PCWSTR;
 
@@ -29,24 +33,24 @@ pub(crate) fn program_identity(path: &Path) -> Result<Option<ProgramIdentity>, P
     };
     // La firma primero: vuelve al principio del archivo antes de leerlo, y la versión lee cada
     // parte por su posición.
-    let signature = signature::signature(local.as_pcwstr(), opened.file());
-    let translation = trusted_translation(&local, &opened, &signature);
+    let verified = signature::verify_file(local.as_pcwstr(), opened.file());
+    let translation = trusted_translation(&local, &opened, &verified);
     let version = version::version_info(&opened, translation.as_ref());
-    Ok(Some(ProgramIdentity { version, signature }))
+    Ok(Some(ProgramIdentity {
+        version,
+        signature: verified.signature,
+    }))
 }
 
 /// El `.mui` del programa, si es suyo: el programa tiene una firma válida, el `.mui` también y
-/// del mismo firmante, y los dos tienen la misma suma MUI.
+/// del mismo firmante ([`SignerId`]: el mismo DN y la misma raíz), y los dos tienen la misma
+/// suma MUI.
 fn trusted_translation(
     local: &LocalPath,
     opened: &OpenedPath,
-    own: &Signature,
+    own: &Verified,
 ) -> Option<OpenedPath> {
-    let Signature::Valid {
-        signer: Some(signer),
-        ..
-    } = own
-    else {
+    let (Signature::Valid { .. }, Some(signer)) = (&own.signature, &own.signer) else {
         return None;
     };
     let file_name = local.file_name()?;
@@ -54,14 +58,10 @@ fn trusted_translation(
     let mut mui_name = file_name;
     mui_name.extend(".mui".encode_utf16());
     let name = local.sibling(&[&language, &mui_name]);
-    let mui_signer = match signature::signature(PCWSTR(name.as_ptr()), mui.file()) {
-        Signature::Valid {
-            signer: Some(mui_signer),
-            ..
-        } => mui_signer,
-        _ => return None,
-    };
-    (mui_signer == *signer && version::same_mui_checksum(opened, &mui)).then_some(mui)
+    let theirs = signature::verify_file(PCWSTR(name.as_ptr()), mui.file());
+    let same_signer = matches!(theirs.signature, Signature::Valid { .. })
+        && theirs.signer.as_ref() == Some(signer);
+    (same_signer && version::same_mui_checksum(opened, &mui)).then_some(mui)
 }
 
 #[cfg(test)]
@@ -69,6 +69,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::test_support::{Oplock, query_with_oplock};
 
     /// Una carpeta temporal con `Programa.EXE` (una copia de `cmd.exe`) y, si se pide, su
     /// traducción `<idioma>\Programa.EXE.mui`. Se borra al soltarla.
@@ -162,5 +163,80 @@ mod tests {
             .version
             .and_then(|v| v.description);
         assert_eq!(tree.description(), expected);
+    }
+
+    // --- Oplocks (hallazgos F-97d430c466 y F-a32c9b1cf1) ----------------------------------
+    //
+    // El dueño de un archivo puede ponerle un oplock y no confirmar nunca su ruptura. Quien lo
+    // abra para leerlo sin `FILE_COMPLETE_IF_OPLOCKED` se queda esperando: `rewall why`, `--watch`
+    // y, en la fase 2, el servicio. La consulta corre en otro hilo con tiempo límite.
+
+    #[test]
+    fn un_oplock_sobre_el_programa_no_cuelga_la_identidad() {
+        let tree = MuiTree::new("oplock", None);
+        let oplock = Oplock::read_write_handle(&tree.program).expect("se concede el oplock");
+        let program = tree.program.clone();
+        let error = query_with_oplock(oplock, move || program_identity(&program))
+            .expect_err("con el oplock de otro, no se sabe");
+        assert!(error.reason.contains("oplock"), "{error}");
+    }
+
+    #[test]
+    fn un_oplock_sobre_el_mui_no_cuelga_la_identidad() {
+        let tree = MuiTree::new("oplock-mui", Some(windows_mui("cmd.exe")));
+        let mui = tree.root.join(language()).join("Programa.EXE.mui");
+        let oplock = Oplock::read_write_handle(&mui).expect("se concede el oplock");
+        let program = tree.program.clone();
+        let identity = query_with_oplock(oplock, move || program_identity(&program))
+            .expect("el programa se lee")
+            .expect("existe");
+        // El `.mui` no se usa: salen los textos del propio programa.
+        assert_eq!(
+            identity.version.and_then(|v| v.description).as_deref(),
+            Some(OWN)
+        );
+    }
+
+    // --- Archivos que otro está escribiendo (hallazgos F-a3836e2f6b y F-c99d4aa839) ---------
+    //
+    // La firma y la versión se leen una detrás de otra del mismo handle. Si otro pudiera
+    // escribir el archivo entre medias, saldría la firma de un contenido junto a los textos de
+    // otro: una identidad que no existe en ningún archivo.
+
+    /// Un handle de escritura sobre el archivo, como el de quien lo está cambiando. La biblioteca
+    /// estándar lo abre compartido del todo.
+    fn writer(path: &Path) -> std::fs::File {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("se abre para escribir")
+    }
+
+    #[test]
+    fn un_programa_que_otro_esta_escribiendo_no_tiene_identidad() {
+        let tree = MuiTree::new("escritor", None);
+        let _writer = writer(&tree.program);
+        let error = program_identity(&tree.program)
+            .expect_err("puede cambiar entre la firma y la versión: no se sabe");
+        assert!(error.reason.contains("escribir"), "{error}");
+    }
+
+    #[test]
+    fn un_mui_que_otro_esta_escribiendo_no_se_usa() {
+        let tree = MuiTree::new("escritor-mui", Some(windows_mui("cmd.exe")));
+        let local = LocalPath::new(&tree.program, "test").expect("ruta local");
+        let opened = local
+            .open_no_follow(FILE_GENERIC_READ, Want::File)
+            .expect("se abre el programa");
+        let name = local.file_name().expect("tiene nombre");
+        assert!(
+            version::open_translation(&opened, &name).is_some(),
+            "sin nadie que lo escriba, el .mui se abre"
+        );
+        let _writer = writer(&tree.root.join(language()).join("Programa.EXE.mui"));
+        assert!(
+            version::open_translation(&opened, &name).is_none(),
+            "con alguien que lo escribe, el .mui no se abre"
+        );
     }
 }

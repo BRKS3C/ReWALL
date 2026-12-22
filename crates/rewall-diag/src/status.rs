@@ -7,13 +7,13 @@
 //! [`status_report`] lo calcula sobre una foto de WFP y [`render_status_text`] lo pinta en
 //! español; el informe ([`StatusReport`]) es serializable, para `--json` y el servicio.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use rewall_model::{Key, SubLayer, SystemProbe, WfpSnapshot};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{CachedProbe, Unchecked};
+use crate::cache::{CachedProbe, MAX_CACHED_BYTES, MAX_ENTRIES, Unchecked};
 use crate::diagnosis::{InstallState, OwnerCategory, OwnerStatus, ProductKind};
 use crate::owner::{assess_provider, assess_sublayer, evidence_phrase, is_windows_sublayer};
 use crate::text::{display_text, json_for_terminal};
@@ -74,6 +74,10 @@ pub struct StatusReport {
     /// Dueños que no se comprobaron por pasar de [`MAX_CHECKED_OWNERS`].
     #[serde(default)]
     pub unchecked_owners: usize,
+    /// Respuestas del sistema que no cupieron en la caché del informe
+    /// ([`CachedProbe::not_stored`]) y se preguntaron cada vez.
+    #[serde(default)]
+    pub uncached_answers: usize,
 }
 
 /// Un proveedor: quién responde de unos objetos de WFP.
@@ -136,6 +140,12 @@ fn is_orphan(owner: &OwnerStatus) -> bool {
 
 /// Calcula el informe sobre una foto de WFP. El dueño de cada proveedor se comprueba con
 /// `probe` (en este PC). `events` queda sin comprobar: lo pone quien puede preguntar a WFP.
+///
+/// Además del tope de consultas ([`MAX_CHECKED_OWNERS`]), el trabajo es lineal en el tamaño de
+/// la foto: las subcapas y los filtros de cada proveedor salen de los índices de
+/// [`WfpSnapshot`], y el proveedor de cada subcapa, de un mapa (auditoría de la fase 1,
+/// F-9fc9003852: antes cada proveedor recorría la foto entera, también los que no se
+/// comprueban).
 pub fn status_report(
     snapshot: &WfpSnapshot,
     probe: &dyn SystemProbe,
@@ -166,28 +176,32 @@ pub fn status_report(
     // sin proveedor que tengan filtros.
     let cached = CachedProbe::new(probe);
     let unchecked = Unchecked(UNCHECKED_REASON);
-    let mut by_filters: Vec<&rewall_model::Provider> = snapshot.providers().iter().collect();
+    // WFP no repite la clave de un proveedor, pero una copia manipulada puede traer miles con la
+    // misma, y cada uno recorrería todos los filtros de esa clave: se queda el primero, como en
+    // los índices de la foto (revisión de la rama, prompt 14d).
+    let mut keys: HashSet<&Key> = HashSet::new();
+    let unique: Vec<&rewall_model::Provider> = snapshot
+        .providers()
+        .iter()
+        .filter(|p| keys.insert(&p.key))
+        .collect();
+    let mut by_filters = unique.clone();
     by_filters
         .sort_by_key(|p| std::cmp::Reverse(filters_by_provider.get(&p.key).map_or(0, |c| c.0)));
-    let checked: Vec<&Key> = by_filters
+    let checked: HashSet<&Key> = by_filters
         .iter()
         .take(MAX_CHECKED_OWNERS)
         .map(|p| &p.key)
         .collect();
     let mut budget = MAX_CHECKED_OWNERS.saturating_sub(checked.len());
     let mut unchecked_owners = 0usize;
-    let mut providers: Vec<ProviderStatus> = snapshot
-        .providers()
-        .iter()
+    let mut providers: Vec<ProviderStatus> = unique
+        .into_iter()
         .map(|p| {
-            let own: Vec<&SubLayer> = snapshot
-                .sublayers()
-                .iter()
-                .filter(|s| s.provider_key.as_ref() == Some(&p.key))
-                .collect();
+            let own: Vec<&SubLayer> = snapshot.sublayers_of_provider(&p.key).collect();
             let (filters, persistent_filters) =
                 filters_by_provider.get(&p.key).copied().unwrap_or_default();
-            let owner = if checked.contains(&&p.key) {
+            let owner = if checked.contains(&p.key) {
                 assess_provider(snapshot, p, &cached)
             } else {
                 unchecked_owners += 1;
@@ -213,6 +227,11 @@ pub fn status_report(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 
+    // El primero de cada clave, como haría buscarlo en orden.
+    let mut provider_index: HashMap<&Key, &ProviderStatus> = HashMap::new();
+    for p in &providers {
+        provider_index.entry(&p.key).or_insert(p);
+    }
     let mut sublayers: Vec<SubLayerStatus> = snapshot
         .sublayers()
         .iter()
@@ -221,7 +240,7 @@ pub fn status_report(
             let owner = s
                 .provider_key
                 .as_ref()
-                .and_then(|k| providers.iter().find(|p| &p.key == k))
+                .and_then(|k| provider_index.get(k).copied())
                 .map_or_else(
                     || {
                         if budget > 0 {
@@ -274,6 +293,7 @@ pub fn status_report(
         top_windows_weight,
         events: None,
         unchecked_owners,
+        uncached_answers: usize::try_from(cached.not_stored()).unwrap_or(usize::MAX),
     }
 }
 
@@ -391,8 +411,9 @@ fn heading(out: &mut String, text: &str) {
     let _ = writeln!(out, "  {text}");
 }
 
-/// Lo que se dice de un huérfano: sus objetos, dónde están y por qué no está instalado.
-fn orphan_text(report: &StatusReport, p: &ProviderStatus) -> String {
+/// Lo que se dice de un huérfano: sus objetos, dónde están y por qué no está instalado. `own`:
+/// sus subcapas, en el orden del informe.
+fn orphan_text(p: &ProviderStatus, own: &[&SubLayerStatus]) -> String {
     let mut text = format!(
         "{} ({}): {}",
         p.name,
@@ -412,12 +433,7 @@ fn orphan_text(report: &StatusReport, p: &ProviderStatus) -> String {
             plural(p.persistent_filters, "1 persistente", "{} persistentes")
         );
     }
-    let own: Vec<&SubLayerStatus> = report
-        .sublayers
-        .iter()
-        .filter(|s| s.provider_key.as_ref() == Some(&p.key))
-        .collect();
-    match own.as_slice() {
+    match own {
         [] => {}
         [s] => {
             let _ = write!(
@@ -499,8 +515,16 @@ pub fn render_status_text(report: &StatusReport) -> String {
                 )
             ),
         );
+        // Las subcapas de cada proveedor, sin recorrerlas todas por cada huérfano.
+        let mut by_provider: HashMap<&Key, Vec<&SubLayerStatus>> = HashMap::new();
+        for s in &report.sublayers {
+            if let Some(k) = &s.provider_key {
+                by_provider.entry(k).or_default().push(s);
+            }
+        }
         for p in &orphans {
-            paragraph(&mut out, "    - ", &orphan_text(report, p));
+            let own = by_provider.get(&p.key).map_or(&[][..], Vec::as_slice);
+            paragraph(&mut out, "    - ", &orphan_text(p, own));
         }
     }
 
@@ -677,6 +701,16 @@ pub fn render_status_text(report: &StatusReport) -> String {
             "{} no se comprobaron: hay más de {MAX_CHECKED_OWNERS} proveedores y subcapas, y \
              solo se comprueban los que tienen más filtros. Salen como «no se sabe».",
             plural(report.unchecked_owners, "1 dueño", "{} dueños")
+        ));
+    }
+    if report.uncached_answers > 0 {
+        notes.push(format!(
+            "{} del sistema no cupieron en la memoria del informe (como mucho {} MiB, y {} por \
+             tipo de pregunta) y se preguntaron cada vez: la foto trae rutas o nombres \
+             anormalmente largos o muchísimos distintos.",
+            plural(report.uncached_answers, "1 respuesta", "{} respuestas"),
+            MAX_CACHED_BYTES / (1024 * 1024),
+            MAX_ENTRIES
         ));
     }
     if !notes.is_empty() {

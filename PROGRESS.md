@@ -11,30 +11,32 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `tests/reports/2026-12-20-feat-fase1-aceptacion.md`: 374 tests y 14 de administrador en
   verde, sin restos; cada orden en vivo, menos de 120 ms) y el arreglo del proveedor de
   Windows de *edge traversal* (cambia de GUID en cada arranque y salía como de otro programa).
-  La auditoría completa (que hace también la revisión de seguridad de la rama) quedó **a
-  medias** el 2026-12-21 por el límite de uso: 15 unidades revisadas, segunda pasada 4 de 5,
-  0 avisos de dependencias y 21 hallazgos sin comprobar (ninguno alto ni crítico). El estado
-  y las órdenes para seguir están en `prompts/14b-auditoria-cierre-fase1.md`; los arreglos
-  irán en prompts `14c*` y la fusión y el cierre de la fase 1, en el 14d.
+  La **auditoría completa** (prompt 14b, 2026-12-21; 15 unidades, segunda pasada, rondas 1 y 2,
+  *parsers*, *history lens* y variantes; 0 avisos de dependencias) está **hecha**: 25 hallazgos
+  (4 medios, 21 bajos, ninguno alto ni crítico), todos por arreglar; resumen en el informe de
+  la rama y detalle en `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\FINAL-REPORT.md`.
+  Los arreglos van en los prompts `14c1` a `14c5`, el `14c6` comprobó cómo casa WFP el
+  `ALE_APP_ID` (D14), y la fusión y el cierre de la fase 1, en el 14d.
+  **Hecho el 14c1** (2026-12-22): arreglados los 4 topes de recursos de `rewall-diag`
+  (simulador, `status`, caché y tabla de descartes). **Hecho el 14c2** (2026-12-22): los 3 del
+  dueño y de la comparación de rutas. **Hecho el 14c3** (2026-12-22): los 7 del lector de netsh
+(errores sin recortar, sin tope de nodos, coste cuadrático) y de la lista de ambiguos de la
+CLI, más uno nuevo (reserva de memoria por los `=`) y el endurecimiento de U+2028/U+2029.
+  **Hecho el 14c4** (2026-12-22): los 7 de cómo abre los archivos `rewall-sys` (oplocks,
+  `FILE_SHARE_WRITE`, carpetas que distinguen mayúsculas) y de la lectura de la copia de
+  `--state`. **Hecho el 14c5** (2026-12-22): los 4 de la firma digital (solo PE, raíz del
+  equipo y el firmante del `.mui` por DN y raíz): **los 25 hallazgos están arreglados**. El 14c2 descubrió en vivo que el
+  kernel no escribe el `appId` como `FwpmGetAppIdFromFileName0` (pliega `Ñ` → `ñ`, no el signo
+  Kelvin). **Hecho el 14c6** (2026-12-22): WFP compara byte a byte (D14 cerrada), así que una
+  regla de `FwpmGetAppIdFromFileName0` para una carpeta con `Ñ` no casa, y el simulador lo dice.
   Antes, prompt 13: `feat/cli` fusionada (binario `rewall`: `why`, `why --last`,
   `why --watch`, `status` y `--state`).
-- **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado por el usuario** el 2026-12-20: confirmó
-  W1–W8, V1–V5 e I23–I27 y pasó a `Not wanted` (N1) el riesgo aceptado del ejecutor de
-  administrador. **Pendiente de que lo revise**: I21 (`(assumed)`), que ahora dice que lo hace
-  cumplir `CreateDirectoryW` y no `Test-Path` (lo propuso el *diff review* del prompt 10c), e
-  I28–I30 y la nota de los *sinks* de S2 (`(assumed)`, del prompt 11): lectura de WFP de solo
-  lectura, presupuesto de 256 MiB por lectura, descriptores validados contra su blob, y que los
-  nombres de la API pueden traer caracteres de control que hay que limpiar (prompt 13). Y, del
-  prompt 12 (`(assumed)`): la excepción de `test_support` en I28, I31 (el *callback* de la
-  suscripción nunca espera ni deja salir un pánico, y la cola tiene tope de eventos y de
-  bytes), I32 (solo los campos que marcan las flags del evento) e I33 (la tabla de descartes
-  agrupados: el ruido sin destino y, llena, sale lo visto hace más tiempo, primero el ruido).
-  Y, del prompt 13 (`(assumed)`): S4 con sus entradas, I34 (textos de fuera limpios antes de
-  imprimirlos: resuelve la nota de S2), I35 (rutas solo locales al buscar un programa), I36
-  (tope de 32 candidatos y aviso si se eligió por las reglas o los descartes), I37 (caché en
-  `--watch` y `--last`), I38 (caché y tope de 256 dueños en `status`), los añadidos de S2
-  (App Paths, Ctrl+C) y G1.
-  Queda sin revisar también: los controles que faltan (no tienen invariante): ningún
+- **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado entero por el usuario**: el 2026-12-20,
+  W1–W8, V1–V5, I23–I27 y N1; el 2026-12-22 (prompt 14c7) dio por buenas todas las que llevaban
+  `(assumed)` (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó las propuestas de
+  los prompts 14c1 a 14c6, ya escritas (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26,
+  I28, I33, I34, I37 e I38). No rechazó ninguna ni queda ninguna pendiente.
+  Quedan los controles que faltan (no tienen invariante): ningún
   lint impide `unwrap()` o `expect()` fuera de los tests (la regla "sin pánicos" es solo una
   convención; se podrían activar `clippy::unwrap_used` y `expect_used`); el servicio, el named
   pipe, la verificación del cliente, la escritura en WFP y la copia previa aún no tienen
@@ -43,10 +45,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
   - una pista de la tabla sin comprobar no frena a otra;
-  - un simplewall portable cuyos filtros no nombran su programa;
-  - más de 8 programas propios.
+  - un simplewall portable cuyos filtros no nombran su programa.
 
-  Ninguno lo provoca un atacante, y borrar siempre pide confirmación.
+  Ninguno lo provoca un atacante, y borrar siempre pide confirmación. (El de "más de 8
+  programas propios" lo resolvió el 14c2: ya no puede salir «NO instalado», aunque, como con
+  cualquier prueba pendiente, puede salir «probablemente no instalado».)
 - **Copia del ejecutor de administrador**: fusionada en `main`.
   `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
   `C:\ProgramData\ClaudeAdmin` ya existe y la crea de forma atómica; el instalado no se usa
@@ -62,9 +65,242 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `status` sacaba como de otro programa era el de *edge traversal* de Windows; ahora se
   reconoce por su nombre, su descripción y su subcapa (`SKILLS.md`, "Tabla de proveedores
   conocidos").
-- **Siguiente paso**: `prompts/14b-auditoria-cierre-fase1.md`.
+- **Siguiente paso**: `prompts/14d-cierre-fase1.md` (*diff review* de la rama, fusión en
+  `main` y cierre de la fase 1).
 
 ## Historial
+
+### 2026-12-22 — Prompt 14c7: decisiones del usuario (firma y modelo de amenazas)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), solo documentos: el usuario aceptó las
+  tres decisiones del 14c5 como están (D15 a D17 en `PLANS.md`), aprobó las propuestas de los
+  prompts 14c1 a 14c6 para `THREAT-MODEL.md` y dio por buenas todas las invariantes
+  `(assumed)`. Antes de escribirlas se comprobó en el código cada función y constante que citan.
+- Ninguna respuesta pide cambiar código: no hay prompt 14c8.
+- **Tests**: no se han ejecutado (no cambia código). Los últimos, los del 14c6, en verde.
+- Prompt 14c7 borrado (también del historial de la rama).
+- **Siguiente**: `prompts/14d-cierre-fase1.md`.
+
+### 2026-12-22 — Prompt 14c6: cómo casa WFP el `ALE_APP_ID` (D14)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar): comprobado en vivo que **WFP compara
+  byte a byte**. Una regla con la ruta de `FwpmGetAppIdFromFileName0` para un programa en una
+  carpeta con `Ñ` o `Ж` no casa; con la del kernel (`ñ`, `ж`), sí. Tampoco casan las mayúsculas
+  ASCII ni el signo Kelvin con la `k`. El kernel pliega las 164 mayúsculas probadas del latín,
+  el griego y el cirílico.
+- `TestBlockSession::open_for_app` y dos tests de administrador nuevos; `app_id_matches`
+  compara como WFP. El usuario aprobó cambiar lo que esperaban dos tests del 14c2.
+- D14 cerrada en `PLANS.md`, con un requisito para la fase 2 (decir por qué una regla ajena no
+  casa) y otro para la 3 (filtros con la ruta del kernel). `SKILLS.md` al día.
+- **Tests**: `scripts/check.ps1` en verde (433); tests de administrador, 24 (dos nuevos), y los
+  62 de integración, elevados, sin restos. `Cargo.lock` no cambia: sin comprobación de dependencias. La revisión del
+  diff de la rama la hace el 14d.
+- Prompt 14c6 borrado (también del historial de la rama).
+- **Siguiente**: `prompts/14c7-revisar-decisiones.md`.
+
+### 2026-12-22 — Prompt 14c5: `rewall-sys`, verificación de la firma digital (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
+  test escrito antes:
+  - `F-0b89bb2e65` y `X-ebf7ebaeff` (`66d11dc`): **la condición se cumple en este PC**: el SIP
+    de MSI lee la firma abriendo el archivo por su nombre aunque reciba el handle, y un `.msi`
+    con nombre `.exe` se verifica igual. `signature()` solo llama a `WinVerifyTrust` (en las
+    dos ramas) si `pe::is_image` dice que el handle es un PE; si no, «no se sabe». Fallaban un
+    `.cat` y `system.ini` con nombre `.exe` («firmado por Microsoft Windows» y «válida,
+    catálogo»). Dos tests con un oplock en el nombre confirman que, con un PE, Windows no abre
+    el nombre (por eso no se pasa además un nombre que no se pueda abrir: el hecho se comprueba).
+  - `F-49de038701` (`4fcf3e5`): cada cadena del firmante tiene que acabar en un certificado de
+    `LocalMachine\Root`; si no, «no válida». Fallaban `curl.exe` y `cmd.exe` con un almacén de
+    máquina vacío. **No se pudo reproducir con una raíz de prueba en `CurrentUser\Root`** (lo
+    pedía el prompt): sin el aviso de Windows (ProtectedRoots, que escribe CryptSvc) no la
+    acepta `WinVerifyTrust`, y el usuario no quiere avisos. El test de administrador con esa
+    raíz (`27e5128`) pasa con y sin el arreglo.
+  - `F-f76bfb6207` (`935c104`): el `.mui` se aceptaba con el mismo nombre simple. Ahora
+    `SignerId`: el DN completo del certificado que firma y la clave de la raíz. Ni la huella ni
+    la CA intermedia: Microsoft firma programa y `.mui` con certificados distintos y, en 67 de
+    224 pares de System32, de CA intermedias distintas; el DN y la raíz coinciden en 363 de 363.
+    Tests de administrador nuevos (`tests/admin/firma.rs`) con certificados de prueba de
+    `certificados-de-prueba.ps1` (raíces en el almacén de la máquina mientras dura el test,
+    claves borradas antes): fallaban el `.mui` de otro DN y el de otra raíz.
+- **Error corregido**: una prueba a mano borró `HKCU\Software\Policies\Microsoft\
+  SystemCertificates`, que ya existía con subclaves vacías de Windows; se recreó enseguida
+  (vacía, permisos heredados). Anotado en `SKILLS.md` ("Certificados de prueba para los tests
+  de firma").
+- **Tests**: `scripts/check.ps1` en verde (431); tests de administrador, 22 (seis nuevos) y 62
+  de integración, elevados, sin restos en WFP y sin certificados de prueba
+  (`run-admin-tests.ps1` lo comprueba ahora). No se tocó ningún test, fixture ni golden
+  existente. `Cargo.lock` no cambia: sin comprobación de dependencias. La revisión del diff de
+  la rama la hace el 14d. Informe: `tests/reports/2026-12-20-feat-fase1-aceptacion.md`
+  ("Arreglos del prompt 14c5").
+- `THREAT-MODEL.md` no se toca: los cambios para I24, I26, una invariante nueva de S2 y el
+  script de certificados quedan propuestos en "Estado actual".
+- Prompt 14c5 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `a369755`, ya corregidos aquí y en el informe; los mensajes de commit conservan los de
+  antes).
+- **Siguiente**: `prompts/14c6-appid-comparacion.md`.
+
+### 2026-12-22 — Prompt 14c4: `rewall-sys`, abrir archivos de forma segura (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
+  test escrito antes y que fallaba con el código de entonces:
+  - `F-97d430c466` y `F-a32c9b1cf1` (`39ad3f8`): `open_child` pasa
+    `FILE_COMPLETE_IF_OPLOCKED`, y `STATUS_OPLOCK_BREAK_IN_PROGRESS` (código de éxito) cierra
+    el handle y da «no se sabe» (`OpenError::Oplock`). Los tests ponen un oplock RWH con
+    `rewall_sys::test_support::Oplock` (feature `test-support`) y consultan en otro hilo con
+    10 s de límite: antes se colgaban.
+  - `F-a3836e2f6b` y `F-c99d4aa839` (`639224b`): el último elemento se abre sin
+    `FILE_SHARE_WRITE` si se lee su contenido; con un escritor, «no se sabe»
+    (`OpenError::InUse`). Vale para el programa y su `.mui`.
+  - `F-cf1309bf8d` y `F-a7cbc9f7f9` (`d7d9541`): `open_in` rechaza las carpetas que distinguen
+    mayúsculas (`OpenError::CaseSensitive`). La condición del hallazgo se cumple en este PC:
+    `fsutil` la activa sin administrador, y la ruta en minúsculas de `App.exe` abría `app.exe`.
+  - `X-e3ce282cb3` y `X-ed8fda0091` (`d772e60`): la CLI lee la copia de `--state` con
+    `rewall_sys::read_local_file` (nuevo) y la analiza con `parse_state`; `read_state_file`
+    sigue en `rewall-netsh` para rutas de confianza. Fallaban un *junction* (se leía), un
+    oplock (se colgaba) y, elevado, un enlace simbólico a `\\192.0.2.1\recurso` (Windows lo
+    seguía: error 31 del redirector en 85 ms).
+- **Falso verde evitado**: la primera versión del test de administrador pasaba antes del
+  arreglo porque buscaba «enlace» y la carpeta temporal lleva esa palabra; ahora busca el
+  motivo entero. Receta nueva en `SKILLS.md` ("Probar que una consulta no se cuelga con un
+  oplock ni lee un archivo a medio escribir"), con la trampa de `fsutil` (sale con 0 sin
+  activar nada si la carpeta no está vacía).
+- **Consecuencia**: una copia de `--state` en OneDrive (archivo de la nube), en una ruta de 260
+  caracteres o más o en una carpeta que distingue mayúsculas ya no se lee; lo dice el motivo y
+  la ayuda.
+- **Tests**: `scripts/check.ps1` en verde; tests de administrador, 16 (uno nuevo) y 62 de
+  integración, elevados, sin restos. No se tocó ningún test, fixture ni golden existente.
+  `Cargo.lock` no cambia (solo features de `windows` y una dev-dependency de un crate del
+  workspace): sin comprobación de dependencias. La revisión de seguridad del diff de la rama
+  la hace el 14d. Informe: `tests/reports/2026-12-20-feat-fase1-aceptacion.md` ("Arreglos del
+  prompt 14c4").
+- `THREAT-MODEL.md` no se toca: los cambios para I1, I23, I24 y una invariante nueva de S4
+  quedan propuestos en "Estado actual".
+- Prompt 14c4 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `a369755`, también los de los arreglos del 14c1, 14c2 y 14c3, ya corregidos aquí y en
+  el informe).
+- **Siguiente**: `prompts/14c5-sys-firma.md`.
+
+### 2026-12-22 — Prompt 14c3: lector de netsh y textos de la CLI (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por causa, cada uno con su
+  test escrito antes y que fallaba con el código de entonces:
+  - `F-6244f84f28` y `F-4c98b15fdb` (`a98a23d`): `NetshError::Xml` guarda el texto de
+    roxmltree con los nombres del archivo recortados (`xml_message`) y con tope de 256
+    caracteres.
+  - `F-4b4e80e053` y `F-3374329d17` (`1ed97f9`): módulo nuevo `rewall_netsh::scan`, que
+    recorre el texto antes de analizarlo, sin construir nada, y rechaza más de `MAX_NODES`
+    (2²⁴ = `MAX_STATE_BYTES` / 16) nodos (`TooManyNodes`); `nodes_limit`, como segunda
+    barrera.
+  - `X-1bca15e907` (con `X-05877420ca`) y `X-68fa1faa26` (`64a3972`): `scan` rechaza `xmlns`
+    (`Namespace`) y las etiquetas con más de `MAX_ATTRIBUTES` (16) atributos
+    (`TooManyAttributes`), con la línea.
+  - **Hallazgo nuevo** (`92452bc`): roxmltree reserva un atributo por cada `=` de todo el
+    texto antes de analizar (64 MiB de `=` subían el pico de memoria comprometida de 257 a
+    1053 MB). Tope `MAX_EQUALS_SIGNS` (2²⁰, `TooManyEqualsSigns`).
+  - `F-c2aef2c916` (`c67e05c`): la lista de programas ambiguos sale de `ambiguous_text`, que
+    limpia cada ruta antes de meterla en la plantilla; `display_text_lines` se quita.
+  - Endurecimiento (`9d3eb79`): `display_text` pasa U+2028 y U+2029 a espacio y
+    `json_for_terminal` los escapa.
+- **Medido** (2026-12-22): el fixture de amwall (2,9 MB) y un `show state` de este PC
+  (Windows 11 26300, 2,3 MB, 622 filtros; con `\Claude\AdminRunner`, fuera del repositorio y
+  no guardado) tienen un nodo cada 16,3 y 16,5 bytes (177 736 y 139 216 nodos), como mucho un
+  atributo por etiqueta, ningún `xmlns` y 2348 y 1452 signos `=`. La cuenta de `scan` da 2
+  nodos de más y cuesta unos 2 ms. Recetas en `SKILLS.md` ("Leer una copia de `netsh wfp show
+  state`").
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 406 tests). No se tocó ningún test,
+  fixture ni golden existente. No cambia `Cargo.lock` ni toca `rewall-sys` ni WFP: sin tests
+  de administrador. La revisión de seguridad del diff de la rama la hace el 14d. Informe:
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md` ("Arreglos del prompt 14c3").
+- `THREAT-MODEL.md` no se toca: los cambios para I5, I34 y una invariante nueva de los topes
+  quedan propuestos en "Estado actual".
+- Prompt 14c3 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `a369755`, también los de los arreglos del 14c1 y del 14c2, ya corregidos aquí y en el
+  informe).
+- **Siguiente**: `prompts/14c4-sys-archivos.md`.
+
+### 2026-12-22 — Prompt 14c2: dueños y comparación de rutas (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
+  su test escrito antes y que fallaba con el código de entonces:
+  - `F-e4eea91b07` (`a583dee`): el primer programa propio más allá de `MAX_OWN_PROGRAMS`
+    añade la prueba `MoreProgramsUnchecked`, que cuenta como un programa sin comprobar: el
+    dueño ya no puede salir «NO instalado» y la salida dice «no se pudo comprobar todo porque
+    sus filtros nombran más de 8 programas suyos».
+  - `F-8b8a199a8d` (`d724731`): la caché de servicios (y la deduplicación de `gather`) pliega
+    solo ASCII, como el SCM.
+  - `X-e45e7450ad` (`0b1abfe`): **el hecho de Windows se comprobó en vivo y no era el que se
+    suponía.** El kernel pliega en el `appId` letras no ASCII con su propia tabla (`Ñ Ω Ж Ա Ⅷ
+    Ⓐ Ａ`) y deja el Kelvin, el Ångström, el Ohm, `İ`, `ẞ`, `ǅ`, la georgiana y la de Deseret;
+    `FwpmGetAppIdFromFileName0` y `dos_to_nt_path` solo pliegan ASCII. Plegar solo ASCII (lo
+    que pedía el prompt si no se podía comprobar) también daba explicaciones falsas. Módulo
+    nuevo `rewall_diag::appid`: «sí» si casan sin letras que Windows pueda plegar, «depende» si
+    solo casan con ellas, «no» si no casan ni así; `app_id_key` para saber si dos rutas son del
+    mismo programa (`resolve`, `--watch`, la nota de descartes recientes y la agrupación de
+    descartes). Test de administrador nuevo:
+    `el_app_id_del_kernel_pliega_las_letras_con_su_propia_tabla`.
+- **Abierto**: si WFP compara el *blob* byte a byte decide D14 (`PLANS.md`): si es así, los
+  filtros de programa de `FwpmGetAppIdFromFileName0` no casan con programas en carpetas con
+  esas letras (un usuario `Иван`), y ReWALL tendrá que escribir los suyos como el kernel. Lo
+  comprueba el prompt nuevo `14c6`, antes del 14d. `SKILLS.md` ("Rutas NT a rutas normales")
+  corregido: aconsejaba lo contrario.
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 397 tests) y los de administrador
+  (15 y los 62 de integración, elevados; sin restos). No se tocó ningún test, fixture ni
+  golden existente. La primera versión del test de administrador nuevo esperaba la hipótesis
+  del prompt y falló; se reescribió para comprobar el hecho antes de subirlo (anotado en el
+  informe). La revisión de seguridad del diff de la rama la hace el 14d. Informe:
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md` ("Arreglos del prompt 14c2").
+- Prompt 14c2 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `2fba0b8`, también los de los arreglos del 14c1, ya corregidos). Prompt nuevo: `14c6`.
+- **Siguiente**: `prompts/14c3-netsh-y-cli.md`.
+
+### 2026-12-22 — Prompt 14c1: topes de memoria y de trabajo de `rewall-diag` (auditoría)
+
+- **Hecho**, en `feat/fase1-aceptacion` (sin fusionar), un commit por hallazgo, cada uno con
+  su test escrito antes y que fallaba con el código de entonces (miden estados, pasos o bytes,
+  no tiempo):
+  - `F-32c312c333` (`a61cf5b`): el simulador guarda un estado por acción y derecho (como mucho
+    5) y prueba cada dudoso con `Reach` (huecos antes de cada subcapa y adónde lleva cada uno)
+    en vez de recombinar todas las subcapas; índices de grupos en `prepare` y `filter_ref`. Un
+    test exhaustivo (7381 secuencias) comprueba contra el combinador de antes que no cambia el
+    veredicto ni quién lo decide. Sin topes que dejen nada sin probar.
+  - `F-9fc9003852` (`70af850`): `WfpSnapshot` indexa los filtros y las subcapas de cada
+    proveedor (`filters_of_provider`, `sublayers_of_provider`); `status_report`,
+    `own_programs` y `volatile_windows_provider` ya no recorren la foto por cada proveedor.
+  - `F-e51df0231a` (`d835068`): `CachedProbe` con `MAX_CACHED_BYTES` (16 MiB) además de
+    `MAX_ENTRIES`; lo que no cabe se cuenta (`not_stored`) y se dice en `rewall status`
+    (`uncached_answers` y una nota) y en el resumen de `why --watch`.
+  - `F-a1a1176ba8` (`778264a`): `DropGroups::MAX_BYTES` (16 MiB); lo que sale se cuenta en
+    `dropped`. El índice guarda un número de orden: echar un grupo ya no recalcula el hash de
+    las claves de los demás (con rutas largas, el test bajó de 67 s a 0,8 s).
+  - Contador de trabajo para los tests: `rewall_model::work` (feature `work-counter`, solo en
+    las `dev-dependencies`). Receta nueva en `SKILLS.md`, "Tests de coste".
+- **Tests**: `scripts/check.ps1` en verde (fmt, clippy y 384 tests). No se tocó ningún test,
+  fixture ni golden existente. No toca `rewall-sys` ni WFP: sin tests de administrador. La
+  revisión de seguridad del diff de la rama la hace el 14d. Informe:
+  `tests/reports/2026-12-20-feat-fase1-aceptacion.md` (tabla de la auditoría y "Arreglos del
+  prompt 14c1").
+- Prompt 14c1 borrado (también del historial de la rama, que se reescribió: cambiaron los SHA
+  desde `535acf0`).
+- **Siguiente**: `prompts/14c2-diag-correccion.md`.
+
+### 2026-12-21 — Prompt 14b: auditoría completa de la fase 1
+
+- **Hecho**: terminada la auditoría completa (skill `security-audit`, *unit review*, Opus 5.5
+  a esfuerzo `high`) del commit `4642cfb` de `feat/fase1-aceptacion` (antes `f6e817c`): relanzado `u011`, segunda
+  comprobación, pasada entre unidades (rondas 1 y 2), *parsers* de `roxmltree`, *history lens*,
+  variantes (`v002` y `v003` se relanzaron tras cortarlas el límite de uso) y informe final
+  (`final-report.cjs`: *complete*, sin huecos, 0 primitivas, así que no hay paso de cadenas).
+  Dependencias: 28 crates, 0 avisos. Detalle y salida en
+  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-21-fase1\` (fuera del repositorio).
+- **Resultado**: 25 hallazgos (medio 4, bajo 21), 5 refutados o sin efecto de seguridad y 14
+  hechos para los dueños. Ninguno aceptado: todos se arreglan. Resumen con ids, severidad y
+  destino de cada uno en `tests/reports/2026-12-20-feat-fase1-aceptacion.md`.
+- **Prompts de arreglo** (todos en la rama `feat/fase1-aceptacion`): `14c1` topes de recursos
+  de `rewall-diag` (4), `14c2` dueños y comparación de rutas (3), `14c3` lector de netsh y
+  textos de la CLI (7), `14c4` `rewall-sys` archivos (7 + 1 sin efecto) y `14c5` `rewall-sys`
+  firma (4). `F-9beba56650` se anotó en `PLANS.md`, fase 4.
+- Tests: no cambian (solo documentación y prompts). Prompt 14b borrado.
+- **Siguiente**: `prompts/14c1-diag-topes-de-recursos.md`.
 
 ### 2026-12-20 — Prompt 14: aceptación de la fase 1 (sin fusionar)
 

@@ -2,9 +2,11 @@
 <!-- threat-model-format: 1 -->
 
 Revisado por el usuario el 2026-12-20 (prompt 10b2): confirmó `Wanted`, `Validation` y los
-invariantes I23–I27, y añadió N1 a `Not wanted`. Primera versión: borrador del prompt 10a (I23–I27,
-del prompt 10b). Los cambios de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de
-seguridad de cada cambio").
+invariantes I23–I27, y añadió N1 a `Not wanted`. El 2026-12-22 (prompt 14c7) dio por buenos los
+añadidos de los prompts 10c a 13 (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó los
+de los prompts 14c1 a 14c6 (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26, I28, I33, I34,
+I37 e I38). Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
+de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
 ## System
 ReWALL es un cortafuegos de aplicaciones para Windows 10 22H2 y 11, en Rust, sobre la Windows
@@ -133,7 +135,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 - invariants:
   - I1 Un archivo de más de `MAX_STATE_BYTES` (256 MiB) no se lee: se mira su tamaño y se lee
     como mucho un byte más, por si crece. Enforced: `crates/rewall-netsh/src/lib.rs`
-    `read_state_file`, `check_size`.
+    `read_state_file`, `check_size`. La copia de la CLI la limita además
+    `crates/rewall-sys/src/files.rs` `read_local_file` (tope de bytes antes de leer).
   - I2 El XML se analiza sin DTD. Enforced: `crates/rewall-netsh/src/reader.rs` `read_document`
     (`allow_dtd: false`).
   - I3 La basura tras la raíz se recorta sobre los bytes, antes de exigir UTF-8. Enforced:
@@ -142,8 +145,14 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `ConditionValue::Unknown`) y nunca hace fallar la lectura. Enforced:
     `crates/rewall-netsh/src/value.rs` `read_value`, `crates/rewall-netsh/src/reader.rs`
     `read_flags`.
-  - I5 Los textos de fuera se recortan en los mensajes de error. Enforced:
-    `crates/rewall-netsh/src/error.rs` `shorten`.
+  - I5 Los textos de fuera se recortan en los mensajes de error, también los nombres que traen los
+    errores de `roxmltree`. Enforced: `crates/rewall-netsh/src/error.rs` `shorten`,
+    `xml_message`.
+  - I39 Antes de analizar el XML se rechaza el texto con más de `MAX_NODES` (2²⁴) nodos, con
+    `xmlns`, con una etiqueta de más de `MAX_ATTRIBUTES` (16) atributos o con más de
+    `MAX_EQUALS_SIGNS` (2²⁰) signos `=`; el `nodes_limit` de `roxmltree` queda como segunda
+    barrera. Enforced: `crates/rewall-netsh/src/scan.rs` `check`,
+    `crates/rewall-netsh/src/reader.rs` `read_document`.
 - sinks: la memoria del árbol de `roxmltree` y el `WfpSnapshot` que consume el motor (S3).
 
 ### S2 Consultas al sistema: `rewall-sys` y `LiveProbe`
@@ -170,37 +179,44 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-sys/src/files.rs` `OwnedHandle`.
   - I23 Cada ruta se abre elemento a elemento, relativo al handle del anterior, con
     `FILE_OPEN_REPARSE_POINT` y `FILE_OPEN_NO_RECALL`; un punto de reanálisis o un elemento que
-    no está entero en el disco no se sigue. Enforced: `crates/rewall-sys/src/files.rs`
-    `LocalPath::open_no_follow`, `open_in`, `reparse_policy`.
+    no está entero en el disco no se sigue. Se abre con `FILE_COMPLETE_IF_OPLOCKED` (un oplock
+    que se rompería da "no se sabe", sin esperar a su dueño); ninguna carpeta del camino puede
+    distinguir mayúsculas (`FileCaseSensitiveInfo`); y el último elemento, si se lee su
+    contenido, se abre sin `FILE_SHARE_WRITE` (con un escritor, "no se sabe"). Enforced:
+    `crates/rewall-sys/src/files.rs` `LocalPath::open_no_follow`, `open_in`, `reparse_policy`,
+    `open_child`, `check_case_insensitive`, `share_for`.
   - I24 Nada vuelve a abrir una ruta por su nombre: existencia, mayúsculas reales, ruta NT,
-    versión y firma se leen del handle. Enforced: `crates/rewall-sys/src/files.rs` `real_case`,
+    versión y firma se leen del handle. Como nadie puede escribir el archivo mientras se lee
+    (I23), la firma y la versión salen del mismo contenido. La firma solo se verifica si el
+    handle es un PE (`crates/rewall-sys/src/pe.rs` `is_image`): el SIP de MSI lee la firma
+    abriendo el nombre. Enforced: `crates/rewall-sys/src/files.rs` `real_case`,
     `crates/rewall-sys/src/appid.rs` `dos_to_nt_path`, `crates/rewall-sys/src/signature.rs`
-    `signature`.
+    `verify_file`.
   - I25 El recurso de versión se lee con un lector propio en Rust seguro y con límites.
     Enforced: `crates/rewall-sys/src/pe.rs` `version_resource`,
     `crates/rewall-sys/src/version.rs` `parse_version`.
   - I26 Un `.mui` solo se usa si él y el programa tienen firma válida del mismo firmante y la
-    misma suma MUI. Enforced: `crates/rewall-sys/src/identity.rs` `trusted_translation`.
+    misma suma MUI. "El mismo firmante" es el mismo DN del certificado que firma y la misma clave
+    de la raíz (`crates/rewall-sys/src/signature.rs` `SignerId`). Enforced:
+    `crates/rewall-sys/src/identity.rs` `trusted_translation`.
   - I27 Los textos de un archivo (versión, firmante) se limpian antes de mostrarlos. Enforced:
     `crates/rewall-sys/src/lib.rs` `clean_text`.
   - I28 La lectura de WFP en vivo no cambia nada: sesión normal (no dinámica) y transacción de
     solo lectura; el motor, los handles de enumeración, la transacción y la memoria de WFP se
     liberan con `Drop`. Enforced: `crates/rewall-sys/src/wfp/mod.rs` `Engine::open`,
-    `Engine::snapshot`, `EnumHandle`, `ReadTransaction`, `FwpMemory`. (assumed; prompt 11,
-    pendiente de que lo revise el usuario) La única excepción es `wfp::test_support` (feature
-    `test-support`, que solo activa `admin-tests` de `rewall-tests` y no se publica): una sesión
+    `Engine::snapshot`, `EnumHandle`, `ReadTransaction`, `FwpMemory`. La única
+    excepción es `wfp::test_support` (feature `test-support`, que solo activa `admin-tests` de
+    `rewall-tests` y no se publica): una sesión
     dinámica con el proveedor y la subcapa de los tests y un único bloqueo fijo de TCP a
-    `192.0.2.1:9`. Enforced: `crates/rewall-sys/src/wfp/test_support.rs` `TestBlockSession`.
-    (assumed; prompt 12, pendiente de que lo revise el usuario)
+    `192.0.2.1:9`, que puede limitarse además a un programa (`TestBlockSession::open_for_app`).
+    Enforced: `crates/rewall-sys/src/wfp/test_support.rs` `TestBlockSession`.
   - I29 Lo que se copia de WFP (objetos, condiciones, textos y blobs) se cobra de un presupuesto
     de `MAX_SNAPSHOT_BYTES` (256 MiB) por lectura antes de copiarlo; si se agota, la lectura
     falla con `WfpError::TooLarge`. Enforced: `crates/rewall-sys/src/wfp/convert.rs` `Budget`,
-    `crates/rewall-sys/src/wfp/mod.rs` `Engine::enumerate`. (assumed; prompt 11, pendiente de
-    que lo revise el usuario)
+    `crates/rewall-sys/src/wfp/mod.rs` `Engine::enumerate`.
   - I30 El descriptor de seguridad de una condición se valida contra el tamaño de su blob
     (`RtlValidRelativeSecurityDescriptor`) antes de convertirlo a SDDL. Enforced:
-    `crates/rewall-sys/src/wfp/convert.rs` `security_descriptor_text`. (assumed; prompt 11,
-    pendiente de que lo revise el usuario)
+    `crates/rewall-sys/src/wfp/convert.rs` `security_descriptor_text`.
   - I31 La suscripción a los eventos de red (`FwpmNetEventSubscribe4`) recibe en un hilo de WFP
     datos que controlan P1 y P3 (el `appId`, los SID y las direcciones). Su *callback* nunca
     espera ni deja salir un pánico por la frontera de FFI; cada evento copia como mucho
@@ -208,22 +224,23 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     y en bytes (`MAX_QUEUED_BYTES`, 16 MiB); lo que no cabe se cuenta como perdido. El
     contexto vive hasta que `FwpmNetEventUnsubscribe0` vuelve con éxito. Enforced:
     `crates/rewall-sys/src/wfp/events.rs` `on_net_event`, `deliver`, `Context::reserve`,
-    `NetEventSubscription`. (assumed; prompt 12, pendiente de que lo revise el usuario)
+    `NetEventSubscription`.
   - I32 De la cabecera de un evento solo se leen los campos que marcan sus flags, y una
     dirección exige también `IP_VERSION_SET` y una versión v4 o v6. Enforced:
-    `crates/rewall-sys/src/wfp/convert.rs` `net_event`. (assumed; prompt 12, pendiente de que
-    lo revise el usuario)
+    `crates/rewall-sys/src/wfp/convert.rs` `net_event`.
+  - I42 Una firma solo es válida si cada cadena del firmante acaba en un certificado de
+    `LocalMachine\Root`; una raíz que solo admite el usuario no vale. Enforced:
+    `crates/rewall-sys/src/signature.rs` `verify`, `Roots::contains_root_of`.
 - sinks: toda apertura de un archivo (`CreateFileW`, `NtCreateFile`), la lectura de su versión
   y su firma (`ReadFile`, `WinVerifyTrust`), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`;
   la API de WFP, solo para leer (`Fwpm…Enum0`, `FwpmFilterGetById0`, `FwpmEngineGetOption0`,
   `FwpmNetEventEnum5` y `FwpmNetEventSubscribe4`), y la conversión de SID y descriptores a
   texto. Los nombres que da la API pueden traer caracteres de control (ESC) que
-  una copia XML de netsh no trae: se limpian antes de mostrarlos (I34, prompt 13). (assumed;
-  prompt 11)
+  una copia XML de netsh no trae: se limpian antes de mostrarlos (I34, prompt 13).
 - additions (prompt 13): `registry::app_paths` lee `App Paths\<ejecutable>` con un nombre de
   archivo simple validado, `KEY_QUERY_VALUE` y los límites de `RegKey` (I10); `console::CtrlC`
   instala un manejador estático que solo enciende un atómico; `send_ctrl_break` solo existe con
-  `test-support`. (assumed; prompt 13, pendiente de que lo revise el usuario)
+  `test-support`.
 
 ### S3 Motor de diagnóstico
 - paths: `crates/rewall-diag/src/**`
@@ -235,7 +252,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-diag/src/lib.rs` `#![forbid(unsafe_code)]`,
     `crates/rewall-model/src/probe.rs` `SystemProbe`.
   - I13 Cualquier prueba de que el dueño está gana, y lo que no se pudo comprobar (su servicio,
-    un programa de sus filtros) impide el "no instalado"; la pista de la tabla de proveedores
+    un programa de sus filtros o los que deja sin mirar el tope `MAX_OWN_PROGRAMS`,
+    `MoreProgramsUnchecked`) impide el "no instalado"; la pista de la tabla de proveedores
     conocidos no basta sola. Enforced: `crates/rewall-diag/src/owner.rs` `decide`.
   - I14 Borrar (`DeleteProviderObjects`, `DeleteFilter`) solo se ofrece en el caso D: dueño "no
     instalado" o "probablemente no instalado", que no sea ReWALL ni el Firewall de Windows.
@@ -247,19 +265,23 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I17 Las consultas por proveedor tienen límite: `MAX_OWN_PROGRAMS` programas y
     `MAX_UNINSTALL_MATCHES` entradas citadas. Enforced: `crates/rewall-diag/src/owner.rs`
     `own_programs`, `check_uninstall`.
-  - I33 La tabla de descartes agrupados tiene un tope (`MAX_GROUPS`) y la alimenta el tráfico
-    de red, también el de otros equipos: el ruido se agrupa sin destino (un escaneo de puertos
-    es un solo grupo) y, con la tabla llena, sale el grupo visto hace más tiempo, primero el
-    ruido; el ruido nunca echa a un grupo que importa. Ante la duda, un descarte con programa
-    importa. Enforced: `crates/rewall-diag/src/noise.rs` `classify_event`, `DropKey::of`,
-    `DropGroups::add_classified`, `DropGroups::victim`. (assumed; prompt 12, pendiente de que
-    lo revise el usuario)
-  - I38 `rewall status` lee las respuestas del sistema con `CachedProbe` (como mucho
-    `MAX_ENTRIES` por mapa) y comprueba como mucho `MAX_CHECKED_OWNERS` (256) dueños, los de
-    más filtros primero; los demás usan una sonda que no consulta nada y nunca salen "no
-    instalado". Enforced: `crates/rewall-diag/src/cache.rs` `CachedProbe`, `Unchecked`;
-    `crates/rewall-diag/src/status.rs` `status_report`. (assumed; prompt 13, pendiente de que lo
-    revise el usuario)
+  - I33 La tabla de descartes agrupados tiene un tope de grupos (`MAX_GROUPS`) y otro de bytes
+    (`DropGroups::MAX_BYTES`, 16 MiB) y la alimenta el tráfico de red, también el de otros
+    equipos: el ruido se agrupa sin destino (un escaneo de puertos es un solo grupo) y, con la
+    tabla llena, sale el grupo visto hace más tiempo, primero el ruido; el ruido nunca echa a un
+    grupo que importa. Ante la duda, un descarte con programa importa. Enforced:
+    `crates/rewall-diag/src/noise.rs` `classify_event`, `DropKey::of`,
+    `DropGroups::add_classified`, `DropGroups::victim`.
+  - I38 `rewall status` lee las respuestas del sistema con `CachedProbe` (como mucho `MAX_ENTRIES`
+    por mapa y `MAX_CACHED_BYTES`, 16 MiB, entre todos; lo que no cabe se cuenta y se dice) y
+    comprueba como mucho `MAX_CHECKED_OWNERS` (256) dueños, los de más filtros primero; los demás
+    usan una sonda que no consulta nada y nunca salen "no instalado". El trabajo es lineal en el
+    tamaño de la foto. Enforced: `crates/rewall-diag/src/cache.rs` `CachedProbe`, `Unchecked`;
+    `crates/rewall-diag/src/status.rs` `status_report`.
+  - I40 El `ALE_APP_ID` de un filtro se compara byte a byte con la ruta de la consulta como la
+    escribe el kernel, nunca con la minúscula Unicode; "depende" queda solo para letras plegables
+    fuera del latín, el griego y el cirílico (D14). Enforced: `crates/rewall-diag/src/appid.rs`
+    `app_id_matches`, `windows_fold`.
 - sinks: las acciones que se ofrecen al usuario (borrar lo ajeno, permiso duro), el texto del
   diagnóstico (`render.rs`) y el informe de `rewall status` (`status.rs`).
 
@@ -269,29 +291,31 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 - input: los argumentos de la línea de órdenes; la copia de `--state` (P2); el `PATH` y
   "App Paths" de `HKCU` (P2) y de `HKLM`; los objetos de WFP (P3) y los descartes recientes o en
   el momento (P1, P3), que sirven también para encontrar el programa por su nombre.
-  (assumed; prompt 13, pendiente de que lo revise el usuario)
 - invariants:
   - I18 Sin `unsafe`. Enforced: `crates/rewall-cli/src/main.rs` y
     `crates/rewall-cli/src/lib.rs` `#![forbid(unsafe_code)]`.
-  - I34 Todo texto de fuera que se escribe en la consola pasa por
-    `rewall_diag::display_text` (controles a espacios, sin cambios de dirección) y todo JSON por
+  - I34 Todo texto de fuera que se escribe en la consola pasa por `rewall_diag::display_text`
+    (controles, U+2028 y U+2029 a espacios, sin cambios de dirección) y todo JSON por
     `json_for_terminal`. Enforced: `crates/rewall-diag/src/text.rs`; `render.rs` `wrap` y el
     titular; `status.rs` `cell`, `paragraph`; `crates/rewall-cli/src/lib.rs` `Io::fail`;
-    `crates/rewall-cli/src/why.rs` `paragraph`, `display_text_lines`. (assumed; prompt 13,
-    pendiente de que lo revise el usuario)
+    `crates/rewall-cli/src/why.rs` `paragraph`, `ambiguous_text` (limpia cada ruta antes de la
+    plantilla).
   - I35 Las rutas del `PATH`, de "App Paths", de la copia o de los eventos solo se comprueban
     con `LiveProbe::file_exists`, `dos_to_nt_path` y `nt_to_dos_path` (solo unidades locales,
     I6, I24): ninguna ruta de red se abre. Enforced: `crates/rewall-cli/src/resolve.rs`
-    `resolve`, `ProgramFilter::new`. (assumed; prompt 13, pendiente de que lo revise el usuario)
+    `resolve`, `ProgramFilter::new`.
   - I36 Encontrar un programa por su nombre recoge como mucho `MAX_CANDIDATES` (32) de las
     reglas y los descartes, y uno elegido solo de ahí (datos de P1 o P3) lleva un aviso para
     que el usuario compruebe la ruta. Enforced: `crates/rewall-cli/src/resolve.rs` `resolve`;
-    `crates/rewall-cli/src/why.rs` `program`. (assumed; prompt 13, pendiente de que lo revise
-    el usuario)
+    `crates/rewall-cli/src/why.rs` `program`.
   - I37 `why --watch` y `--last` explican con una `CachedProbe` (renovada cada 60 s en
-    `--watch`): un grupo nuevo no vuelve a recorrer el registro. Enforced:
-    `crates/rewall-cli/src/why.rs` `watch`, `last`. (assumed; prompt 13, pendiente de que lo
-    revise el usuario)
+    `--watch`): un grupo nuevo no vuelve a recorrer el registro. La caché guarda como mucho
+    `MAX_CACHED_BYTES` (16 MiB); lo que no cabe se pregunta sin guardarlo, se cuenta y se dice.
+    Enforced: `crates/rewall-cli/src/why.rs` `watch`, `last`; `crates/rewall-diag/src/cache.rs`
+    `CachedProbe`.
+  - I41 La copia de `--state` solo se lee con `rewall_sys::read_local_file` (I6, I23), nunca con
+    `File::open` ni con `read_state_file`, que queda para rutas de confianza. Enforced:
+    `crates/rewall-cli/src/lib.rs` `read_copy`.
 - sinks: el archivo de `--state` (S1), las consultas en vivo (S2) y la consola.
 
 ### S5 Ejecutor de administrador y tests de administrador (no se publican)
@@ -310,10 +334,13 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     Administradores; control total solo SYSTEM y Administradores; Usuarios sin escritura), sin
     ningún momento en que herede permisos, y lo comprueba al final. Enforced:
     `scripts/claude-admin/install.ps1` (`ClaudeAdminAtomicDir.Create` con `$DirSddl` en el
-    paso 1, `Get-AclProblems`). (assumed; prompt 10c, pendiente de que lo revise el usuario)
+    paso 1, `Get-AclProblems`).
   - I22 Los tests de administrador nunca tocan `C:\ProgramData\ClaudeAdmin` ni la tarea real:
     instalan en una carpeta de `%TEMP%` (`-InstallDir`, `-NoTask`) y borran lo que crean.
     Enforced: `tests/admin/claude-admin-install.ps1` `Invoke-Install`.
+  - I43 Los certificados de prueba solo firman archivos dentro de su carpeta de `%TEMP%`, sin
+    enlaces, y sus claves se borran antes de confiar en las raíces de prueba. Enforced:
+    `tests/admin/certificados-de-prueba.ps1` `Assert-TestDir`, `Assert-TestFile`, acción `Crear`.
 - sinks: `powershell.exe -File` elevado, `icacls` y la escritura en `C:\ProgramData`.
 
 ## Global invariants

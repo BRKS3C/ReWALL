@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::{Filter, Key, LayerInfo, Provider, SubLayer};
+use crate::{Filter, Key, LayerInfo, Provider, SubLayer, work};
 
 /// Lo que contiene una foto, sin índices. Es también su forma serializada.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -16,9 +16,15 @@ pub struct SnapshotParts {
 }
 
 /// Foto del estado de WFP (de la API o de `netsh wfp show state`), con índices para buscar
-/// un filtro por `filterId`, una subcapa o un proveedor por clave y una capa por `layerId`.
+/// un filtro por `filterId`, una subcapa o un proveedor por clave, una capa por `layerId` y los
+/// filtros y las subcapas de cada proveedor.
 ///
 /// Si una clave o un `filterId` se repite, los índices se quedan con el primero.
+///
+/// Los recorridos enteros ([`Self::filters`], [`Self::sublayers`], [`Self::providers`]) cobran
+/// todos sus elementos al contador de los tests de coste ([`crate::work`]), y los índices por
+/// proveedor solo los que devuelven: así un test ve si algo recorre la foto entera por cada
+/// elemento (auditoría de la fase 1, F-9fc9003852).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(from = "SnapshotParts")]
 pub struct WfpSnapshot {
@@ -28,6 +34,11 @@ pub struct WfpSnapshot {
     provider_by_key: HashMap<Key, usize>,
     layer_by_id: HashMap<u16, usize>,
     layer_by_key: HashMap<Key, usize>,
+    /// Los filtros de los que responde cada proveedor ([`WfpSnapshot::effective_provider`]),
+    /// en el orden de la foto.
+    filters_by_provider: HashMap<Key, Vec<usize>>,
+    /// Las subcapas de cada proveedor, en el orden de la foto.
+    sublayers_by_provider: HashMap<Key, Vec<usize>>,
 }
 
 fn index<T, K: std::hash::Hash + Eq>(items: &[T], key: impl Fn(&T) -> K) -> HashMap<K, usize> {
@@ -38,14 +49,41 @@ fn index<T, K: std::hash::Hash + Eq>(items: &[T], key: impl Fn(&T) -> K) -> Hash
     map
 }
 
+/// Las posiciones de los elementos de cada grupo, en orden; los que no tienen grupo no están.
+fn group<'a, T>(
+    items: &'a [T],
+    key: impl Fn(&'a T) -> Option<&'a Key>,
+) -> HashMap<Key, Vec<usize>> {
+    let mut map: HashMap<Key, Vec<usize>> = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        if let Some(k) = key(item) {
+            map.entry(k.clone()).or_default().push(i);
+        }
+    }
+    map
+}
+
 impl From<SnapshotParts> for WfpSnapshot {
     fn from(parts: SnapshotParts) -> Self {
+        let sublayer_by_key = index(&parts.sublayers, |s| s.key.clone());
+        // Como `effective_provider`: el del filtro o, si no tiene, el de su subcapa.
+        let filters_by_provider = group(&parts.filters, |f| {
+            f.provider_key.as_ref().or_else(|| {
+                sublayer_by_key
+                    .get(&f.sublayer_key)
+                    .and_then(|&i| parts.sublayers.get(i))
+                    .and_then(|s| s.provider_key.as_ref())
+            })
+        });
+        let sublayers_by_provider = group(&parts.sublayers, |s| s.provider_key.as_ref());
         Self {
             filter_by_id: index(&parts.filters, |f| f.filter_id),
-            sublayer_by_key: index(&parts.sublayers, |s| s.key.clone()),
+            sublayer_by_key,
             provider_by_key: index(&parts.providers, |p| p.key.clone()),
             layer_by_id: index(&parts.layers, |l| l.layer_id),
             layer_by_key: index(&parts.layers, |l| l.key.clone()),
+            filters_by_provider,
+            sublayers_by_provider,
             parts,
         }
     }
@@ -77,10 +115,12 @@ impl WfpSnapshot {
     }
 
     pub fn providers(&self) -> &[Provider] {
+        work::charge(self.parts.providers.len());
         &self.parts.providers
     }
 
     pub fn sublayers(&self) -> &[SubLayer] {
+        work::charge(self.parts.sublayers.len());
         &self.parts.sublayers
     }
 
@@ -89,7 +129,35 @@ impl WfpSnapshot {
     }
 
     pub fn filters(&self) -> &[Filter] {
+        work::charge(self.parts.filters.len());
         &self.parts.filters
+    }
+
+    /// Los filtros de los que responde ese proveedor ([`Self::effective_provider`]), en el
+    /// orden de la foto, sin recorrer los demás.
+    pub fn filters_of_provider<'a>(
+        &'a self,
+        provider: &Key,
+    ) -> impl Iterator<Item = &'a Filter> + use<'a> {
+        let list = self
+            .filters_by_provider
+            .get(provider)
+            .map_or(&[][..], Vec::as_slice);
+        work::charge(list.len());
+        list.iter().filter_map(|&i| self.parts.filters.get(i))
+    }
+
+    /// Las subcapas de ese proveedor, en el orden de la foto, sin recorrer las demás.
+    pub fn sublayers_of_provider<'a>(
+        &'a self,
+        provider: &Key,
+    ) -> impl Iterator<Item = &'a SubLayer> + use<'a> {
+        let list = self
+            .sublayers_by_provider
+            .get(provider)
+            .map_or(&[][..], Vec::as_slice);
+        work::charge(list.len());
+        list.iter().filter_map(|&i| self.parts.sublayers.get(i))
     }
 
     /// El filtro con ese `filterId` (el que trae un evento de descarte).
@@ -218,6 +286,41 @@ mod tests {
         assert_eq!(layer.key, wellknown::FWPM_LAYER_ALE_AUTH_CONNECT_V4);
         assert_eq!(snap.layer(&layer.key).unwrap().layer_id, 48);
         assert!(snap.layer_by_id(49).is_none());
+    }
+
+    #[test]
+    fn los_indices_por_proveedor_coinciden_con_el_proveedor_que_responde() {
+        let snap = snapshot();
+        // Cada filtro está en el índice del proveedor que responde de él, y solo ahí.
+        for f in snap.filters() {
+            for p in [AMWALL_PROVIDER, OTHER_PROVIDER, Guid::from_u128(9)] {
+                let key = Key::Guid(p);
+                let listed = snap
+                    .filters_of_provider(&key)
+                    .any(|g| g.filter_id == f.filter_id);
+                assert_eq!(
+                    listed,
+                    snap.effective_provider(f) == Some(&key),
+                    "{}",
+                    f.filter_id
+                );
+            }
+        }
+        let amwall: Vec<u64> = snap
+            .filters_of_provider(&Key::Guid(AMWALL_PROVIDER))
+            .map(|f| f.filter_id)
+            .collect();
+        assert_eq!(amwall, [90255]);
+        let sublayers: Vec<&Key> = snap
+            .sublayers_of_provider(&Key::Guid(AMWALL_PROVIDER))
+            .map(|s| &s.key)
+            .collect();
+        assert_eq!(sublayers, [&Key::Guid(AMWALL_SUBLAYER)]);
+        assert_eq!(
+            snap.sublayers_of_provider(&Key::Guid(OTHER_PROVIDER))
+                .count(),
+            0
+        );
     }
 
     #[test]

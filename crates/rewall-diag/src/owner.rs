@@ -19,8 +19,9 @@
 //!   programa que quizá sigue ahí.
 //! - Sin ninguna, un servicio declarado que ya no existe dice "no instalado".
 //! - Un programa que no está, ni él ni su carpeta (de sus filtros o de la tabla), también, salvo
-//!   que haya quedado sin comprobar su servicio o uno de los programas de sus filtros: lo que no
-//!   se pudo comprobar impide el "no".
+//!   que haya quedado sin comprobar su servicio o uno de los programas de sus filtros (también
+//!   los que deja sin mirar el tope [`MAX_OWN_PROGRAMS`]): lo que no se pudo comprobar impide el
+//!   "no".
 //! - La pista de la tabla (4) solo dice dónde se instala el producto por defecto. Si un programa
 //!   de sus filtros quedó sin comprobar (su volumen no tiene letra, no se pudo traducir la ruta),
 //!   puede seguir ahí, instalado en otro sitio (portable, Scoop), y su ausencia en la ubicación
@@ -40,7 +41,10 @@ use rewall_model::{
 use crate::diagnosis::{
     CategorySource, Evidence, InstallState, OwnerCategory, OwnerStatus, ProductKind, UninstallMatch,
 };
-use crate::known::{KnownCategory, KnownObject, known_provider, known_sublayer};
+use crate::known::{
+    KnownCategory, KnownObject, VolatileProvider, known_provider, known_sublayer,
+    known_volatile_provider,
+};
 use crate::text::display_text;
 
 /// Servicio del Firewall de Windows.
@@ -155,6 +159,31 @@ fn known_owner(
     }
 }
 
+/// El proveedor de Windows de GUID cambiante que es `provider`, si todo cuadra: su nombre y su
+/// descripción exactos, sin servicio, sin ser el proveedor de ninguna subcapa y con todos sus
+/// filtros en su subcapa de Windows. Si algo no cuadra (otro programa que copie la descripción,
+/// por ejemplo), `None`: es de otro programa, como cualquier otro.
+fn volatile_windows_provider(
+    snapshot: &WfpSnapshot,
+    provider: &Provider,
+) -> Option<&'static VolatileProvider> {
+    let volatile = known_volatile_provider(&provider.name, &provider.description)?;
+    let sublayer = Key::Guid(volatile.sublayer);
+    // Con los índices de la foto, no recorriéndola entera por cada proveedor (auditoría de la
+    // fase 1, F-9fc9003852). Si ninguna subcapa es suya, los filtros de los que responde son
+    // justo los que lo llevan como `providerKey`.
+    let fits = provider.service_name.as_deref().is_none_or(str::is_empty)
+        && snapshot.sublayer(&sublayer).is_some()
+        && snapshot
+            .sublayers_of_provider(&provider.key)
+            .next()
+            .is_none()
+        && snapshot
+            .filters_of_provider(&provider.key)
+            .all(|f| f.sublayer_key == sublayer);
+    fits.then_some(volatile)
+}
+
 /// `true` si la clave es la de un objeto de la tabla de Windows o de su Firewall.
 fn known_windows(known: Option<&KnownObject>) -> bool {
     known.is_some_and(|k| {
@@ -203,7 +232,28 @@ fn identify(
     sublayer_key: Option<&Key>,
     provider: Option<&Provider>,
 ) -> Identity {
-    if let Some(known) = known_owner(provider_key, sublayer_key) {
+    let by_table = known_owner(provider_key, sublayer_key).map(|known| {
+        (
+            known,
+            CategorySource::Table {
+                key: Key::Guid(known.key),
+            },
+        )
+    });
+    let by_description = || {
+        provider
+            .filter(|p| Some(&p.key) == provider_key)
+            .and_then(|p| volatile_windows_provider(snapshot, p))
+            .map(|v| {
+                (
+                    &v.entry,
+                    CategorySource::Description {
+                        sublayer: Key::Guid(v.sublayer),
+                    },
+                )
+            })
+    };
+    if let Some((known, source)) = by_table.or_else(by_description) {
         let (category, kind) = match known.category {
             KnownCategory::Rewall => (OwnerCategory::Rewall, None),
             KnownCategory::RewallTests => (OwnerCategory::RewallTests, None),
@@ -216,9 +266,7 @@ fn identify(
         return Identity {
             category,
             kind,
-            source: CategorySource::Table {
-                key: Key::Guid(known.key),
-            },
+            source,
             known: Some(known),
         };
     }
@@ -374,10 +422,12 @@ fn gather(
     let declared = provider.and_then(|p| p.service_name.clone()).or_else(|| {
         (identity.category == OwnerCategory::WindowsFirewall).then(|| FIREWALL_SERVICE.to_owned())
     });
+    // Los servicios ya mirados, sin mayúsculas ASCII, que el SCM también da por iguales (las
+    // Unicode no: auditoría de la fase 1, F-8b8a199a8d).
     let mut checked_services: Vec<String> = Vec::new();
     match declared {
         Some(name) => {
-            checked_services.push(name.to_lowercase());
+            checked_services.push(name.to_ascii_lowercase());
             evidence.push(match probe.service_state(&name) {
                 Ok(state) => Evidence::Service { name, state },
                 Err(e) => Evidence::ServiceUnchecked {
@@ -397,12 +447,18 @@ fn gather(
     // 2. Sus programas, en las condiciones de sus filtros.
     let mut checked_paths: Vec<String> = Vec::new();
     if let Some(provider) = provider {
-        for nt_path in own_programs(snapshot, provider) {
-            let program = check_program(&nt_path, &provider.name, probe);
+        let own = own_programs(snapshot, provider);
+        for nt_path in &own.paths {
+            let program = check_program(nt_path, &provider.name, probe);
             if let Evidence::Program { path: Some(p), .. } = &program {
-                checked_paths.push(p.to_lowercase());
+                checked_paths.push(p.to_ascii_lowercase());
             }
             evidence.push(program);
+        }
+        if own.more {
+            evidence.push(Evidence::MoreProgramsUnchecked {
+                checked: own.paths.len(),
+            });
         }
     }
 
@@ -417,10 +473,10 @@ fn gather(
     // 4. Las pistas de la tabla.
     if let Some(known) = identity.known {
         for &service in known.hints.services {
-            if checked_services.contains(&service.to_lowercase()) {
+            if checked_services.contains(&service.to_ascii_lowercase()) {
                 continue;
             }
-            checked_services.push(service.to_lowercase());
+            checked_services.push(service.to_ascii_lowercase());
             evidence.push(match probe.service_state(service) {
                 Ok(state) => Evidence::KnownService {
                     name: service.to_owned(),
@@ -437,7 +493,7 @@ fn gather(
         for &(folder, relative) in known.hints.programs {
             if let Some(program) = check_known_program(folder, relative, &checked_paths, probe) {
                 if let Evidence::KnownProgram { path, .. } = &program {
-                    checked_paths.push(path.to_lowercase());
+                    checked_paths.push(path.to_ascii_lowercase());
                 }
                 evidence.push(program);
             }
@@ -485,6 +541,8 @@ pub(crate) fn decide(evidence: &[Evidence]) -> InstallState {
                 ProgramCheck::WeakMissing => own_weak_missing = true,
                 ProgramCheck::Unchecked => own_unchecked = true,
             },
+            // Los que el tope dejó sin mirar cuentan como sin comprobar.
+            Evidence::MoreProgramsUnchecked { .. } => own_unchecked = true,
             Evidence::KnownProgram {
                 exists,
                 folder_exists,
@@ -559,33 +617,54 @@ fn quoted(text: &str) -> String {
     }
 }
 
+/// Los programas de los filtros del proveedor que parecen suyos.
+struct OwnPrograms {
+    /// Rutas NT, sin repetir y como mucho [`MAX_OWN_PROGRAMS`].
+    paths: Vec<String>,
+    /// `true` si sus filtros nombran más, que se quedan sin comprobar.
+    more: bool,
+}
+
 /// Rutas NT de las condiciones `ALE_APP_ID` de los filtros del proveedor que parecen suyas,
-/// sin repetir y como mucho [`MAX_OWN_PROGRAMS`].
-pub(crate) fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> Vec<String> {
+/// sin repetir y como mucho [`MAX_OWN_PROGRAMS`], y si quedan más sin mirar.
+fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> OwnPrograms {
+    let mut found = OwnPrograms {
+        paths: Vec::new(),
+        more: false,
+    };
     let name = normalize(&provider.name);
     if name.chars().count() < MIN_NAME_LEN {
-        return Vec::new();
+        return found;
     }
     let mut paths = BTreeSet::new();
+    // Solo sus filtros, con el índice de la foto (auditoría de la fase 1, F-9fc9003852).
     let conditions = snapshot
-        .filters()
-        .iter()
-        .filter(|f| snapshot.effective_provider(f) == Some(&provider.key))
+        .filters_of_provider(&provider.key)
         .flat_map(|f| f.conditions.iter())
         .filter(|c| c.field == wk::FWPM_CONDITION_ALE_APP_ID);
     for condition in conditions {
         let Some(path) = condition.value.blob_as_utf16() else {
             continue;
         };
-        let path = path.to_lowercase();
-        if matching_folder(&path, &name).is_some() || exe_matches(&path, &name) {
-            paths.insert(path);
-            if paths.len() == MAX_OWN_PROGRAMS {
+        // Solo las ASCII: con la minúscula Unicode del signo Kelvin o de la `İ` se buscaría otro
+        // archivo, y el dueño saldría "no instalado" (variante de X-e45e7450ad, prompt 14d).
+        let path = path.to_ascii_lowercase();
+        if matching_folder(&path, &name).is_none() && !exe_matches(&path, &name) {
+            continue;
+        }
+        // Lleno el tope, el primer programa nuevo dice que hay más sin mirar: que falten los
+        // que se miraron no prueba que el dueño no esté (auditoría de la fase 1, F-e4eea91b07).
+        if paths.len() == MAX_OWN_PROGRAMS {
+            if !paths.contains(&path) {
+                found.more = true;
                 break;
             }
+            continue;
         }
+        paths.insert(path);
     }
-    paths.into_iter().collect()
+    found.paths = paths.into_iter().collect();
+    found
 }
 
 /// `true` si el ejecutable, sin extensión, se llama como el proveedor.
@@ -743,7 +822,7 @@ fn check_known_program(
     let base = base.to_string_lossy();
     let base = base.trim_end_matches('\\');
     let path = format!(r"{base}\{relative}");
-    if checked_paths.contains(&path.to_lowercase()) {
+    if checked_paths.contains(&path.to_ascii_lowercase()) {
         return None;
     }
     let mut error = None;
@@ -825,6 +904,11 @@ pub(crate) fn evidence_phrase(evidence: &Evidence) -> Option<String> {
             nt_path,
             ..
         } => program_phrase(*exists, *folder_exists, path.as_deref().unwrap_or(nt_path)),
+        Evidence::MoreProgramsUnchecked { checked } => {
+            format!(
+                "no se pudo comprobar todo porque sus filtros nombran más de {checked} programas suyos"
+            )
+        }
         Evidence::KnownProgram {
             exists,
             folder_exists,

@@ -29,9 +29,15 @@
 //!    quitar el derecho). Sin coincidencias, la capa permite.
 //! 5. El veredicto es el del caso general. Cada filtro dudoso se prueba aplicándolo (como si
 //!    coincidiera y fuera el primero de su peso): si cambia el veredicto, es una excepción.
+//!
+//! Coste (auditoría de la fase 1, F-32c312c333; W5): la foto viene de fuera y puede traer miles
+//! de subcapas y de dudosos. De los estados posibles de la capa solo se guarda uno por acción y
+//! derecho (como mucho 5, véase `apply`), y probar un dudoso no vuelve a combinar todas las
+//! subcapas: `Reach` guarda lo que hay antes de cada una y adónde lleva cada estado desde
+//! ella. Todo es lineal en filtros y subcapas, sin topes que dejen nada sin probar.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rewall_model::{ActionType, Filter, Key, SubLayer, WfpSnapshot, flags, known_name};
 
@@ -98,6 +104,8 @@ struct Prepared<'a> {
     entries: Vec<Entry<'a>>,
     /// De más a menos peso.
     groups: Vec<Group<'a>>,
+    /// El índice en `groups` de cada subcapa, para no buscarla recorriéndolos todos.
+    group_of: HashMap<&'a Key, usize>,
 }
 
 /// La salida de una subcapa en una pasada.
@@ -144,6 +152,7 @@ struct Run {
 fn prepare<'a>(snapshot: &'a WfpSnapshot, layer: &Key, query: &Query) -> Prepared<'a> {
     let mut entries = Vec::new();
     let mut groups: Vec<Group<'a>> = Vec::new();
+    let mut group_of: HashMap<&'a Key, usize> = HashMap::new();
     for filter in snapshot.filters() {
         if filter.layer_key != *layer || filter.is_disabled() || filter.is_boot_time() {
             continue;
@@ -156,13 +165,16 @@ fn prepare<'a>(snapshot: &'a WfpSnapshot, layer: &Key, query: &Query) -> Prepare
             unknown_fields: m.unknown_fields,
             kind: Kind::of(filter),
         });
-        match groups.iter_mut().find(|g| *g.key == filter.sublayer_key) {
-            Some(group) => group.order.push(index),
-            None => groups.push(Group {
-                key: &filter.sublayer_key,
-                sublayer: snapshot.sublayer(&filter.sublayer_key),
-                order: vec![index],
-            }),
+        match group_of.get(&filter.sublayer_key) {
+            Some(&g) => groups[g].order.push(index),
+            None => {
+                group_of.insert(&filter.sublayer_key, groups.len());
+                groups.push(Group {
+                    key: &filter.sublayer_key,
+                    sublayer: snapshot.sublayer(&filter.sublayer_key),
+                    order: vec![index],
+                });
+            }
         }
     }
     for group in &mut groups {
@@ -173,13 +185,13 @@ fn prepare<'a>(snapshot: &'a WfpSnapshot, layer: &Key, query: &Query) -> Prepare
     }
     // Subcapas de más a menos peso (las que no están en la foto, al final). A igual peso, por
     // clave: Windows no documenta el orden ⚠️.
-    groups.sort_by(|a, b| {
-        let wa = a.sublayer.map(|s| s.weight);
-        let wb = b.sublayer.map(|s| s.weight);
-        wb.cmp(&wa)
-            .then_with(|| a.key.to_string().cmp(&b.key.to_string()))
-    });
-    Prepared { entries, groups }
+    groups.sort_by_cached_key(|g| (Reverse(g.sublayer.map(|s| s.weight)), g.key.to_string()));
+    let group_of = groups.iter().enumerate().map(|(i, g)| (g.key, i)).collect();
+    Prepared {
+        entries,
+        groups,
+        group_of,
+    }
 }
 
 /// La decisión de una subcapa en el caso general y cuántos filtros dudosos van antes o
@@ -269,12 +281,46 @@ fn push_outcome(outcomes: &mut Vec<(bool, bool, usize)>, permit: bool, hard: boo
     }
 }
 
+/// Cuántos estados de la capa distingue el arbitraje: ninguna coincidencia y las cuatro
+/// combinaciones de permitir o bloquear, blando o duro (véase [`slot`]).
+const SLOTS: usize = 5;
+/// Los [`slot`] que dejan pasar: ninguna coincidencia y los dos permisos.
+const PERMIT_SLOTS: u8 = 0b1_1001;
+/// Los [`slot`] que bloquean.
+const BLOCK_SLOTS: u8 = 0b0_0110;
+
+/// El hueco de un estado: 0 sin coincidencia; 1 + 2·permitir + duro, si no.
+fn slot(state: Option<State>) -> usize {
+    match state {
+        None => 0,
+        Some(s) => 1 + 2 * usize::from(s.permit) + usize::from(s.hard),
+    }
+}
+
+/// Un estado del hueco `slot`. Quién lo puso no cambia a qué huecos puede pasar.
+fn state_of(slot: usize) -> Option<State> {
+    (slot > 0).then_some(State {
+        permit: slot >= 3,
+        hard: slot.is_multiple_of(2),
+        by: 0,
+    })
+}
+
 /// Aplica la salida de una subcapa a los estados posibles de la capa.
+///
+/// Solo se guarda un estado por hueco (acción y derecho), el primero que sale: dos estados del
+/// mismo hueco pasan siempre a los mismos huecos y en el mismo orden, el veredicto solo mira qué
+/// huecos hay y quién decide sale del primer estado. Así nunca hay más de [`SLOTS`] estados, y
+/// lo que se decide y quién lo decide es lo mismo que guardándolos todos (auditoría de la fase
+/// 1, F-32c312c333: antes crecían con cada subcapa con un callout).
 fn apply(states: &[Option<State>], decision: &Decision) -> Vec<Option<State>> {
-    let mut out: Vec<Option<State>> = Vec::new();
+    let mut seen = 0u8;
+    let mut out: Vec<Option<State>> = Vec::with_capacity(SLOTS);
     for &state in states {
         for next in transitions(state, decision) {
-            if !out.contains(&next) {
+            let bit = 1 << slot(next);
+            if seen & bit == 0 {
+                seen |= bit;
                 out.push(next);
             }
         }
@@ -282,8 +328,62 @@ fn apply(states: &[Option<State>], decision: &Decision) -> Vec<Option<State>> {
     out
 }
 
+/// Los huecos a los que pasan los de `mask` al salir una subcapa.
+fn step_slots(mask: u8, decision: &Decision) -> u8 {
+    (0..SLOTS)
+        .filter(|&s| mask & (1 << s) != 0)
+        .flat_map(|s| transitions(state_of(s), decision))
+        .fold(0, |acc, next| acc | 1 << slot(next))
+}
+
+/// Los huecos finales a los que llevan los de `mask`, según adónde lleva cada uno (`reach`).
+fn reach_from(mask: u8, reach: &[u8; SLOTS]) -> u8 {
+    (0..SLOTS)
+        .filter(|&s| mask & (1 << s) != 0)
+        .fold(0, |acc, s| acc | reach[s])
+}
+
+/// Para probar un dudoso sin combinar otra vez todas las subcapas: los huecos posibles antes de
+/// cada subcapa en el caso general y los huecos finales a los que lleva cada hueco desde cada
+/// una. Se calcula una vez, en un recorrido de ida y otro de vuelta; cada prueba cuesta lo
+/// mismo tenga la capa las subcapas que tenga.
+struct Reach {
+    /// `before[g]`: los huecos posibles antes de la subcapa `g`.
+    before: Vec<u8>,
+    /// `finals[g][s]`: los huecos finales a los que lleva el hueco `s` desde antes de la subcapa
+    /// `g`. `finals[n]`, tras la última, es él mismo.
+    finals: Vec<[u8; SLOTS]>,
+}
+
+impl Reach {
+    fn new(decisions: &[&Decision]) -> Self {
+        let mut before = Vec::with_capacity(decisions.len());
+        let mut mask = 1 << slot(None);
+        for decision in decisions {
+            before.push(mask);
+            mask = step_slots(mask, decision);
+        }
+        let mut finals = vec![[0u8; SLOTS]; decisions.len() + 1];
+        let mut after: [u8; SLOTS] = std::array::from_fn(|s| 1 << s);
+        finals[decisions.len()] = after;
+        for (g, decision) in decisions.iter().enumerate().rev() {
+            after = std::array::from_fn(|s| reach_from(step_slots(1 << s, decision), &after));
+            finals[g] = after;
+        }
+        Self { before, finals }
+    }
+
+    /// El veredicto si la subcapa `g` saliera con `forced` y las demás como en el caso general.
+    fn verdict_with(&self, g: usize, forced: &Decision) -> Verdict {
+        let next = step_slots(self.before[g], forced);
+        verdict_of_slots(reach_from(next, &self.finals[g + 1]))
+    }
+}
+
 /// Los estados a los que puede pasar uno al salir una subcapa.
 fn transitions(state: Option<State>, decision: &Decision) -> Vec<Option<State>> {
+    // Los tests de coste cuentan los pasos del simulador (no hace nada en el programa).
+    rewall_model::work::charge(1);
     // Una acción dura no la cambia un filtro de una subcapa con menos peso; una blanda, sí.
     // Un permiso blando tras otro permiso no cambia nada que explicar: sigue respondiendo el
     // primero (el que ganó a un bloqueo en su subcapa, como "Allow curl.exe" frente al
@@ -332,14 +432,20 @@ fn transitions(state: Option<State>, decision: &Decision) -> Vec<Option<State>> 
     }
 }
 
+/// Veredicto de unos huecos posibles: sin coincidencia, la capa permite.
+fn verdict_of_slots(mask: u8) -> Verdict {
+    if mask & PERMIT_SLOTS == 0 {
+        Verdict::Blocked
+    } else if mask & BLOCK_SLOTS == 0 {
+        Verdict::Permitted
+    } else {
+        Verdict::Depends
+    }
+}
+
 /// Veredicto de unos estados posibles: sin estado (nada coincidió), la capa permite.
 fn verdict_of(states: &[Option<State>]) -> Verdict {
-    let permits = states.iter().filter(|s| s.is_none_or(|s| s.permit)).count();
-    match permits {
-        0 => Verdict::Blocked,
-        n if n == states.len() => Verdict::Permitted,
-        _ => Verdict::Depends,
-    }
+    verdict_of_slots(states.iter().fold(0, |acc, &s| acc | 1 << slot(s)))
 }
 
 /// Combina las decisiones de las subcapas, de más a menos peso: el veredicto y el filtro que lo
@@ -386,7 +492,10 @@ fn sublayer_name(group: &Group<'_>) -> String {
 
 fn filter_ref(p: &Prepared<'_>, index: usize) -> FilterRef {
     let filter = p.entries[index].filter;
-    let group = p.groups.iter().find(|g| *g.key == filter.sublayer_key);
+    let group = p
+        .group_of
+        .get(&filter.sublayer_key)
+        .and_then(|&g| p.groups.get(g));
     FilterRef {
         filter_id: filter.filter_id,
         name: filter.name.clone(),
@@ -499,11 +608,13 @@ fn overridden(p: &Prepared<'_>, general: &Run) -> (Vec<FilterRef>, usize) {
 
 /// Prueba cada filtro dudoso: si aplicarlo cambia el veredicto, es una excepción.
 fn exceptions(p: &Prepared<'_>, general: &Run) -> Vec<ExceptionGroup> {
-    let deciders: Vec<usize> = general
+    let deciders: HashSet<usize> = general
         .decisions
         .iter()
         .filter_map(|(d, _)| d.by())
         .collect();
+    let decisions: Vec<&Decision> = general.decisions.iter().map(|(d, _)| d).collect();
+    let reach = Reach::new(&decisions);
     let mut groups: Vec<(ExceptionReason, Verdict, Vec<usize>)> = Vec::new();
     let mut group_index: HashMap<(ExceptionReason, Verdict), usize> = HashMap::new();
     for (g, (group, (decision, _))) in p.groups.iter().zip(&general.decisions).enumerate() {
@@ -531,17 +642,11 @@ fn exceptions(p: &Prepared<'_>, general: &Run) -> Vec<ExceptionGroup> {
                 }
                 (Truth::Yes, _) => continue,
             };
-            // Solo cambia la decisión de su subcapa: se combinan otra vez las subcapas.
+            // Solo cambia la decisión de su subcapa: el resto sale de `reach`.
             let Some(forced) = forced_decision(p, decision, i) else {
                 continue;
             };
-            let (verdict, _) = combine(
-                general
-                    .decisions
-                    .iter()
-                    .enumerate()
-                    .map(|(k, (d, _))| if k == g { &forced } else { d }),
-            );
+            let verdict = reach.verdict_with(g, &forced);
             if verdict == general.verdict {
                 continue;
             }

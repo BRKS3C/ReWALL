@@ -381,7 +381,9 @@ fn others_allowed(snapshot: &WfpSnapshot, block: &Filter, query: &Query) -> Opti
                 paths.extend(
                     apps.iter()
                         .filter_map(|c| c.value.blob_as_utf16())
-                        .map(|p| p.to_lowercase()),
+                        // Solo las ASCII: la minúscula Unicode del signo Kelvin es la `k`, y el
+                        // ejemplo nombraría a otro programa (X-e45e7450ad).
+                        .map(|p| p.to_ascii_lowercase()),
                 );
             }
             Truth::Yes => own += 1,

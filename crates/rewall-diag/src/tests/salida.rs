@@ -295,3 +295,144 @@ fn status_no_hace_consultas_sin_limite_con_muchos_proveedores() {
     let text = render_status_text(&report);
     assert!(text.contains("no se comprobaron"), "{text}");
 }
+
+/// Auditoría de la fase 1, F-9fc9003852 (W5): `status` no recorre toda la foto por cada
+/// proveedor. Con miles de proveedores, cada uno con su subcapa o sus filtros, el trabajo crece
+/// con el tamaño de la foto y no con su cuadrado: se mide en elementos recorridos
+/// (`rewall_model::work`), no en tiempo. La mitad se presentan como el proveedor de Windows de
+/// GUID cambiante, que antes recorría todas las subcapas y todos los filtros para comprobarlo.
+#[test]
+fn status_no_recorre_toda_la_foto_por_cada_proveedor() {
+    const MANY: u16 = 2000;
+    let volatile = &crate::known::known_volatile_providers()[0];
+    let mut parts = orphan_snapshot().into_parts();
+    let base = parts.providers.len();
+    parts
+        .sublayers
+        .push(sublayer(volatile.sublayer, "Edge traversal", 0x0100, None));
+    for i in 0..MANY {
+        let provider_key =
+            Guid::from_u128(0x0e00_0000_0000_4000_8000_0000_0000_0000 | u128::from(i));
+        let sublayer_key =
+            Guid::from_u128(0x0e10_0000_0000_4000_8000_0000_0000_0000 | u128::from(i));
+        let mut p = provider(provider_key, &format!("Relleno{i}"), None);
+        let mut f = filter(
+            10_000 + u64::from(i),
+            &format!("Relleno{i}"),
+            ActionType::Block,
+            sublayer_key,
+            None,
+        );
+        f.conditions = vec![app_id(&format!(
+            r"\device\harddiskvolume2\relleno{i}\relleno{i}.exe"
+        ))];
+        if i % 2 == 0 {
+            // Como el de Windows: sin subcapa propia y con sus filtros en la de Windows.
+            p.name = volatile.name.to_owned();
+            p.description = volatile.description.to_owned();
+            f.provider_key = Some(Key::Guid(provider_key));
+            f.sublayer_key = Key::Guid(volatile.sublayer);
+        } else {
+            parts.sublayers.push(sublayer(
+                sublayer_key,
+                &format!("Relleno{i}"),
+                0x1000 + i,
+                Some(provider_key),
+            ));
+        }
+        parts.providers.push(p);
+        parts.filters.push(f);
+    }
+    let snap = WfpSnapshot::new(parts);
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let items = snap.providers().len() + snap.sublayers().len() + snap.filters().len();
+    // Unos pocos recorridos de la foto entera, con margen; antes, uno por proveedor.
+    let budget = 20 * items as u64;
+    let (report, used) =
+        rewall_model::work::with_budget(budget, || status_report(&snap, &probe, StateSource::Live));
+    assert!(used <= budget, "{used} pasos");
+    assert_eq!(report.providers.len(), base + usize::from(MANY));
+    // Los que lo cumplen todo son el de Windows, como antes del arreglo.
+    let windows = report
+        .providers
+        .iter()
+        .filter(|p| p.owner.category == OwnerCategory::Windows)
+        .count();
+    assert_eq!(windows, usize::from(MANY / 2));
+    // Cada relleno con subcapa propia la tiene en el informe.
+    assert!(
+        report
+            .providers
+            .iter()
+            .filter(|p| p.name.starts_with("Relleno"))
+            .all(|p| p.sublayers.len() == 1)
+    );
+    let viejo = report
+        .providers
+        .iter()
+        .find(|p| p.name == "ViejoWall")
+        .unwrap();
+    assert!(viejo.orphan, "{:?}", viejo.owner);
+    let text = render_status_text(&report);
+    assert!(text.contains("ViejoWall"), "{text}");
+}
+
+/// Auditoría de la fase 1, F-e51df0231a: las respuestas que no caben en la caché del informe
+/// (tope en bytes) se cuentan y se dicen en las notas; si no hay ninguna, no se dice nada.
+#[test]
+fn status_dice_las_respuestas_que_no_cupieron_en_la_cache() {
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let mut report = status_report(&orphan_snapshot(), &probe, StateSource::Live);
+    assert_eq!(report.uncached_answers, 0);
+    assert!(!render_status_text(&report).contains("no cupieron"));
+    report.uncached_answers = 3;
+    let text = render_status_text(&report).replace('\n', " ");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        text.contains("3 respuestas del sistema no cupieron en la memoria del informe"),
+        "{text}"
+    );
+    let json = render_status_json(&report).unwrap();
+    assert!(json.contains("\"uncached_answers\": 3"), "{json}");
+}
+
+/// Revisión de la rama (prompt 14d, W5): en una copia manipulada, miles de proveedores pueden
+/// llevar la misma clave (WFP no lo permite), y cada uno volvía a recorrer todos los filtros de
+/// esa clave. Se queda el primero, como en los índices de la foto.
+#[test]
+fn regresion_los_proveedores_repetidos_no_disparan_el_trabajo_de_status() {
+    const MANY: u64 = 2000;
+    let key = Guid::from_u128(0x0e20_0000_0000_4000_8000_0000_0000_0000);
+    let mut parts = orphan_snapshot().into_parts();
+    let base = parts.providers.len();
+    for i in 0..MANY {
+        parts
+            .providers
+            .push(provider(key, &format!("Repetido{i}"), None));
+        let mut f = filter(
+            10_000 + i,
+            "Repetido",
+            ActionType::Block,
+            Guid::from_u128(0x0e30_0000_0000_4000_8000_0000_0000_0000),
+            None,
+        );
+        f.provider_key = Some(Key::Guid(key));
+        f.conditions = vec![app_id(r"\device\harddiskvolume2\otro\otro.exe")];
+        parts.filters.push(f);
+    }
+    let snap = WfpSnapshot::new(parts);
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let items = snap.providers().len() + snap.sublayers().len() + snap.filters().len();
+    let budget = 20 * items as u64;
+    let (report, used) =
+        rewall_model::work::with_budget(budget, || status_report(&snap, &probe, StateSource::Live));
+    assert!(used <= budget, "{used} pasos");
+    assert_eq!(report.providers.len(), base + 1);
+    let repeated = report
+        .providers
+        .iter()
+        .find(|p| p.key == Key::Guid(key))
+        .unwrap();
+    assert_eq!(repeated.name, "Repetido0");
+    assert_eq!(repeated.filters, 2000);
+}

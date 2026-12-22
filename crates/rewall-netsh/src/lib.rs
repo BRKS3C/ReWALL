@@ -12,7 +12,8 @@
 //! - Falla, diciendo qué elemento y en qué línea, si falta algo imprescindible (la clave de
 //!   un objeto; el `filterId`, los pesos o la acción de un filtro; el `layerId` de una capa;
 //!   el peso de una subcapa) o si no es un número válido.
-//! - Rechaza las DTD y los archivos de más de [`MAX_STATE_BYTES`].
+//! - Rechaza las DTD, los archivos de más de [`MAX_STATE_BYTES`] y, antes de analizarlas, las
+//!   copias con muchos más nodos de los que escribe netsh (`scan`).
 //!
 //! Formato de netsh: `SKILLS.md`, "Leer una copia de `netsh wfp show state`".
 
@@ -21,6 +22,7 @@
 mod error;
 mod node;
 mod reader;
+mod scan;
 mod trim;
 mod value;
 
@@ -37,6 +39,11 @@ pub use trim::trim_document;
 pub const MAX_STATE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Lee un archivo de `netsh wfp show state`.
+///
+/// Lo abre con `File::open`, que sigue los enlaces (también hasta una ruta de red) y espera al
+/// dueño de un oplock: solo para rutas de confianza, como los fixtures y los ejemplos. La CLI
+/// lee la copia de `--state` con `rewall_sys::read_local_file` y le pasa los bytes a
+/// [`parse_state`] (prompt 14c4, hallazgo `X-e3ce282cb3`).
 pub fn read_state_file(path: impl AsRef<Path>) -> Result<WfpSnapshot, NetshError> {
     let path = path.as_ref();
     let io = |source| NetshError::Io {
@@ -529,6 +536,108 @@ mod tests {
             panic!("esperaba Invalid");
         };
         assert!(context.chars().count() < 120, "{context}");
+    }
+
+    /// Auditoría de la fase 1, `F-6244f84f28` y `F-4c98b15fdb`: los errores de `roxmltree`
+    /// traen nombres del archivo enteros (I5).
+    #[test]
+    fn xml_errors_shorten_names_from_the_file() {
+        let long = "x".repeat(10_000);
+        let cases = [
+            // UnexpectedCloseTag: los dos nombres.
+            format!("<wfpstate><{long}></{long}y></wfpstate>"),
+            // UnknownNamespace: el prefijo.
+            format!("<wfpstate><{long}:a/></wfpstate>"),
+            // DuplicatedAttribute: el nombre del atributo.
+            format!("<wfpstate><a {long}=\"1\" {long}=\"2\"/></wfpstate>"),
+            // UnknownEntityReference: el nombre de la entidad.
+            format!("<wfpstate>&{long};</wfpstate>"),
+        ];
+        for xml in cases {
+            let err = error(&xml);
+            assert!(matches!(err, NetshError::Xml(_)), "{err}");
+            let message = err.to_string();
+            assert!(
+                message.chars().count() < 300,
+                "{} caracteres: {}…",
+                message.chars().count(),
+                message.chars().take(80).collect::<String>()
+            );
+            assert!(message.contains('…'), "{message}");
+        }
+    }
+
+    /// Auditoría de la fase 1, `F-4b4e80e053` y `F-3374329d17`: una copia de menos de
+    /// [`MAX_STATE_BYTES`] hecha de elementos mínimos creaba decenas de millones de nodos
+    /// (varios GB). Con un nodo más que el tope, se rechaza.
+    #[test]
+    fn too_many_nodes_are_rejected() {
+        // El documento, más dos nodos (un elemento y un texto) por cada `<a/>x`.
+        let pairs = usize::try_from(scan::MAX_NODES / 2).unwrap();
+        let mut xml = String::with_capacity(pairs * 5 + 32);
+        xml.push_str("<wfpstate>");
+        xml.push_str(&"<a/>x".repeat(pairs));
+        xml.push_str("</wfpstate>");
+        assert!(xml.len() < 64 * 1024 * 1024, "{} bytes", xml.len());
+        assert!(matches!(
+            error(&xml),
+            NetshError::TooManyNodes { max } if max == scan::MAX_NODES
+        ));
+    }
+
+    /// Auditoría de la fase 1, `X-1bca15e907` (y `X-05877420ca`): roxmltree compara cada
+    /// declaración `xmlns` con las anteriores de la misma etiqueta (coste cuadrático), y netsh
+    /// no declara espacios de nombres. Se rechazan antes de analizar.
+    #[test]
+    fn namespaces_are_rejected() {
+        let many: String = (0..200).map(|i| format!(" xmlns:p{i}=\"u\"")).collect();
+        let cases = [
+            "<wfpstate xmlns=\"urn:x\"/>".to_owned(),
+            "<wfpstate>\n<a xmlns:b=\"urn:x\"/></wfpstate>".to_owned(),
+            format!("<wfpstate>\n\n<a{many}/></wfpstate>"),
+        ];
+        let lines = [1, 2, 3];
+        for (xml, line) in cases.iter().zip(lines) {
+            let err = error(xml);
+            assert!(
+                matches!(err, NetshError::Namespace { line: l } if l == line),
+                "{err}"
+            );
+        }
+        // Dentro de un valor o de un texto no es una declaración.
+        parse("<wfpstate><a b=\"xmlns:c\">xmlns</a></wfpstate>");
+    }
+
+    /// Auditoría de la fase 1, `X-68fa1faa26`: roxmltree compara cada atributo con los
+    /// anteriores de la misma etiqueta (hasta 65 535). netsh escribe como mucho uno.
+    #[test]
+    fn too_many_attributes_in_a_tag_are_rejected() {
+        let attributes = |n: usize| -> String { (0..n).map(|i| format!(" a{i}='='")).collect() };
+        let max = scan::MAX_ATTRIBUTES;
+        parse(&format!("<wfpstate{}/>", attributes(max)));
+        let err = error(&format!(
+            "<wfpstate>\n<b{}/></wfpstate>",
+            attributes(max + 1)
+        ));
+        assert!(
+            matches!(err, NetshError::TooManyAttributes { line: 2, max: m } if m == max),
+            "{err}"
+        );
+    }
+
+    /// Hallazgo nuevo del prompt 14c3: antes de analizar, roxmltree reserva sitio para un
+    /// atributo por cada `=` del texto (hasta uno cada 5 bytes), también los de los textos.
+    /// Con 64 MiB de `=` el pico de memoria comprometida subía unos 800 MB; con 256 MiB, unos
+    /// 3 GB. Con uno más que el tope, se rechaza.
+    #[test]
+    fn too_many_equals_signs_are_rejected() {
+        let max = scan::MAX_EQUALS_SIGNS;
+        let xml = format!("<wfpstate>{}</wfpstate>", "=".repeat(max + 1));
+        assert!(matches!(
+            error(&xml),
+            NetshError::TooManyEqualsSigns { max: m } if m == max
+        ));
+        parse(&format!("<wfpstate>{}</wfpstate>", "=".repeat(max)));
     }
 
     #[test]

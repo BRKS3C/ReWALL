@@ -253,6 +253,26 @@ fn leaf(data: u32) -> Option<u32> {
     (data & HIGH_BIT == 0).then_some(data)
 }
 
+/// `true` si el archivo empieza como una imagen PE: la cabecera DOS (`MZ`), la firma `PE\0\0`
+/// donde dice `e_lfanew` y una cabecera opcional PE32 o PE32+. Es lo que hace que Windows elija
+/// el SIP de PE para verificar su firma, el que la lee del handle (`signature.rs`).
+pub(crate) fn is_image<R: ReadAt + ?Sized>(file: &R) -> bool {
+    let image = || -> Option<bool> {
+        let dos = file.read_at(0, 64)?;
+        if dos.get(..2)? != b"MZ" {
+            return Some(false);
+        }
+        let nt_offset = u32_at(&dos, 0x3C)?;
+        if nt_offset > MAX_NT_OFFSET {
+            return Some(false);
+        }
+        // La firma (4 bytes), la cabecera de archivo (20) y el tipo de la opcional (2).
+        let nt = file.read_at(u64::from(nt_offset), 26)?;
+        Some(nt.get(..4)? == b"PE\0\0" && matches!(u16_at(&nt, 24)?, 0x10B | 0x20B))
+    };
+    image().unwrap_or(false)
+}
+
 /// Los bytes del recurso de versión de un ejecutable; `None` si no tiene, si no es un
 /// ejecutable o si algo no cuadra.
 pub(crate) fn version_resource<R: ReadAt + ?Sized>(file: &R) -> Option<Vec<u8>> {
@@ -405,6 +425,36 @@ pub(crate) mod tests {
         assert_eq!(
             version_resource(pe.as_slice()).as_deref(),
             Some(&b"VERSION!"[..])
+        );
+    }
+
+    #[test]
+    fn una_imagen_pe_se_reconoce() {
+        assert!(is_image(tiny_pe(b"x").as_slice()));
+        let mut pe32 = tiny_pe(b"x");
+        pe32[0x44 + 20..0x44 + 22].copy_from_slice(&0x10Bu16.to_le_bytes());
+        assert!(is_image(pe32.as_slice()));
+    }
+
+    #[test]
+    fn lo_que_no_es_una_imagen_pe_no_se_reconoce() {
+        assert!(!is_image(&b""[..]));
+        assert!(!is_image(&b"MZ"[..]));
+        assert!(!is_image(&[0u8; 4096][..]));
+        assert!(!is_image(&b"[boot loader]\r\ntimeout=30\r\n"[..]));
+        let mut pe = tiny_pe(b"x");
+        pe[0x40] = b'X'; // firma PE rota
+        assert!(!is_image(pe.as_slice()));
+        let mut pe = tiny_pe(b"x");
+        pe[0x44 + 20..0x44 + 22].copy_from_slice(&0x107u16.to_le_bytes()); // ROM, no PE32
+        assert!(!is_image(pe.as_slice()));
+        let mut pe = tiny_pe(b"x");
+        pe[0x3C..0x40].copy_from_slice(&u32::MAX.to_le_bytes()); // e_lfanew fuera de límite
+        assert!(!is_image(pe.as_slice()));
+        let pe = tiny_pe(b"x");
+        assert!(
+            !is_image(&pe[..0x40 + 25]),
+            "cortado antes del tipo de la cabecera opcional"
         );
     }
 

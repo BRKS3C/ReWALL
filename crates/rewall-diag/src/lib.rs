@@ -22,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+mod appid;
 mod cache;
 mod diagnosis;
 mod eval;
@@ -35,6 +36,7 @@ mod simulate;
 mod status;
 mod text;
 
+pub use appid::{app_id_key, windows_fold};
 pub use cache::CachedProbe;
 pub use diagnosis::{
     Action, Arbitration, BlockStrength, Case, CategorySource, Connection, Diagnosis, Evidence,
@@ -46,8 +48,8 @@ pub use diagnosis::{
 pub use eval::{FilterMatch, eval_condition, eval_field, eval_filter};
 pub use explain::{explain_event, explain_program};
 pub use known::{
-    InstallHints, KnownCategory, KnownObject, KnownObjectKind, known_objects, known_provider,
-    known_sublayer,
+    InstallHints, KnownCategory, KnownObject, KnownObjectKind, VolatileProvider, known_objects,
+    known_provider, known_sublayer, known_volatile_provider, known_volatile_providers,
 };
 pub use noise::{
     Destination, DropGroup, DropGroups, DropKey, EventClass, Grouped, LOCAL_DISCOVERY_UDP_PORTS,

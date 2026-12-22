@@ -99,12 +99,28 @@ pub fn run(
 }
 
 /// Lee una copia de `netsh wfp show state`; si falla, lo dice y devuelve el código de salida.
+///
+/// La ruta la escribe el usuario, pero puede estar en una carpeta donde escribe otra cuenta. Por
+/// eso los bytes se leen con [`rewall_sys::read_local_file`] (solo de una unidad local, sin
+/// seguir enlaces, sin esperar al dueño de un oplock y sin que nadie la escriba mientras tanto)
+/// y después se analizan ([`rewall_netsh::parse_state`]). Una ruta relativa se completa antes
+/// con la carpeta actual (`std::path::absolute`, que no abre nada).
 pub(crate) fn read_copy(
     path: &std::path::Path,
     io: &mut Io<'_>,
 ) -> Result<rewall_model::WfpSnapshot, u8> {
-    rewall_netsh::read_state_file(path).map_err(|e| {
-        io.fail(&format!("no se pudo leer la copia de netsh: {e}"));
+    let bytes = std::path::absolute(path)
+        .map_err(|e| e.to_string())
+        .and_then(|full| {
+            rewall_sys::read_local_file(&full, rewall_netsh::MAX_STATE_BYTES).map_err(|e| e.reason)
+        });
+    let snapshot =
+        bytes.and_then(|bytes| rewall_netsh::parse_state(&bytes).map_err(|e| e.to_string()));
+    snapshot.map_err(|reason| {
+        io.fail(&format!(
+            "no se pudo leer la copia de netsh ({}): {reason}",
+            copy_name(path)
+        ));
         exit::ERROR
     })
 }
@@ -146,5 +162,111 @@ pub(crate) fn system_error(error: &SystemError, what: &str, io: &mut Io<'_>) -> 
             io.fail(&format!("no se pudo leer {what}: {message}"));
             exit::ERROR
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use rewall_sys::test_support::{Oplock, query_with_oplock};
+
+    use super::*;
+
+    /// La copia real del caso amwall (`tests/fixtures`).
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(r"..\..\tests\fixtures\wfp\2026-12-18-amwall\state.xml")
+    }
+
+    /// Lee la copia como `--state`: el código de salida si falla, con lo que dijo.
+    fn read(path: &Path) -> Result<(), (u8, String)> {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let result = read_copy(
+            path,
+            &mut Io {
+                out: &mut out,
+                err: &mut err,
+            },
+        );
+        result
+            .map(|_| ())
+            .map_err(|code| (code, String::from_utf8_lossy(&err).into_owned()))
+    }
+
+    /// Una carpeta temporal con `destino\state.xml` (la copia del caso amwall) y `Enlace`, un
+    /// *junction* a `destino` (`mklink /J` no pide privilegios). Se borra al soltarla;
+    /// `remove_dir_all` borra el *junction*, no lo que hay detrás.
+    struct CopyTree {
+        root: PathBuf,
+    }
+
+    impl CopyTree {
+        fn new(tag: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("ReWALL-cli-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let target = root.join("destino");
+            std::fs::create_dir_all(&target).expect("se crea la carpeta temporal");
+            std::fs::copy(fixture(), target.join("state.xml")).expect("se copia el fixture");
+            let status = std::process::Command::new("cmd")
+                .arg("/c")
+                .arg("mklink")
+                .arg("/J")
+                .arg(root.join("Enlace"))
+                .arg(&target)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("se ejecuta mklink");
+            assert!(status.success(), "mklink /J no pide privilegios");
+            Self { root }
+        }
+
+        fn copy(&self) -> PathBuf {
+            self.root.join(r"destino\state.xml")
+        }
+    }
+
+    impl Drop for CopyTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    // --- La copia de `--state` (hallazgos X-e3ce282cb3 y X-ed8fda0091) ----------------------
+    //
+    // La ruta de la copia puede estar en una carpeta donde escribe otra cuenta. Si se siguiera un
+    // enlace, un enlace simbólico a `\\atacante\recurso` haría que Windows se autenticara ante él
+    // con la cuenta de quien ejecuta `rewall` (el enlace a la red se prueba en los tests de
+    // administrador). Y el dueño de la copia podría colgar `rewall` con un oplock.
+
+    #[test]
+    fn la_copia_no_se_lee_a_traves_de_un_enlace() {
+        let tree = CopyTree::new("enlace");
+        assert_eq!(read(&tree.copy()), Ok(()), "sin enlace, la copia se lee");
+        let (code, err) =
+            read(&tree.root.join(r"Enlace\state.xml")).expect_err("el enlace no se sigue");
+        assert_eq!(code, exit::ERROR);
+        // El motivo entero: la carpeta temporal también lleva la palabra «enlace».
+        assert!(err.contains("ReWALL no sigue enlaces"), "{err}");
+    }
+
+    #[test]
+    fn una_copia_con_un_oplock_no_cuelga_rewall() {
+        let tree = CopyTree::new("oplock");
+        let path = tree.copy();
+        let oplock = Oplock::read_write_handle(&path).expect("se concede el oplock");
+        let (code, err) = query_with_oplock(oplock, move || read(&path))
+            .expect_err("con el oplock de otro, no se lee");
+        assert_eq!(code, exit::ERROR);
+        assert!(err.contains("no espera a que lo suelte"), "{err}");
+    }
+
+    #[test]
+    fn la_copia_se_lee_con_una_ruta_relativa() {
+        // `cargo test` ejecuta los tests de este crate en su carpeta.
+        let relative = Path::new(r"..\..\tests\fixtures\wfp\2026-12-18-amwall\state.xml");
+        assert_eq!(read(relative), Ok(()));
     }
 }

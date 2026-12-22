@@ -93,6 +93,35 @@ fn find(key: Guid, object: KnownObjectKind) -> Option<&'static KnownObject> {
     KNOWN.iter().find(|k| k.key == key && k.object == object)
 }
 
+/// Un proveedor de Windows cuyo GUID **cambia en cada arranque**, así que no se puede buscar
+/// por la clave. Se reconoce por su nombre y su descripción exactos (Windows no los traduce),
+/// y solo si además no declara servicio, no es el proveedor de ninguna subcapa y todos sus
+/// filtros están en [`Self::sublayer`], una subcapa de Windows de GUID fijo. Lo comprueba
+/// `owner.rs`; si algo no cuadra, es de otro programa, como cualquier otro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolatileProvider {
+    /// `displayData.name`, exacto.
+    pub name: &'static str,
+    /// `displayData.description`, exacta.
+    pub description: &'static str,
+    /// La subcapa de Windows en la que están todos sus filtros.
+    pub sublayer: Guid,
+    /// Lo que se dice de él: nombre legible y categoría (la clave es la última que se le vio).
+    pub entry: KnownObject,
+}
+
+/// Los proveedores de Windows de GUID cambiante.
+pub fn known_volatile_providers() -> &'static [VolatileProvider] {
+    VOLATILE
+}
+
+/// El proveedor de GUID cambiante con ese nombre y esa descripción exactos.
+pub fn known_volatile_provider(name: &str, description: &str) -> Option<&'static VolatileProvider> {
+    VOLATILE
+        .iter()
+        .find(|v| v.name == name && v.description == description)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Datos
 // ---------------------------------------------------------------------------------------------
@@ -235,8 +264,9 @@ const KNOWN: &[KnownObject] = &[
         Windows,
         H::NONE,
     ),
-    // "Microsoft Windows edge traversal socket option authorization provider". Su GUID cambia:
-    // el fixture del 2026-12-18 trae el primero y este PC, el 2026-12-19, el segundo.
+    // "Microsoft Windows edge traversal socket option authorization provider". Su GUID cambia
+    // en cada arranque: el fixture del 2026-12-18 trae el primero y este PC, el 2026-12-19, el
+    // segundo. Con cualquier otro lo reconoce `VOLATILE`, más abajo.
     provider(
         Guid::from_u128(0x18fd6e34_ab71_460c_95a9_98722f623a20),
         "Autorización de cruce seguro del perímetro de Windows",
@@ -317,7 +347,7 @@ const KNOWN: &[KnownObject] = &[
     ),
     // "Edge traversal Teredo Authorization Sublayer", peso 8.
     sublayer(
-        Guid::from_u128(0x7b6b11f6_cbb5_433c_ae06_6a4f0076e49e),
+        EDGE_TRAVERSAL_SUBLAYER,
         "Autorización de Teredo para el cruce seguro del perímetro",
         Windows,
         H::NONE,
@@ -409,6 +439,29 @@ const KNOWN: &[KnownObject] = &[
     sublayer(TEST_SUBLAYER, "tests de ReWALL", RewallTests, H::NONE),
 ];
 
+/// "Edge traversal Teredo Authorization Sublayer" (peso 8): la subcapa, de GUID fijo, en la que
+/// pone sus filtros el proveedor de autorización de edge traversal.
+const EDGE_TRAVERSAL_SUBLAYER: Guid = Guid::from_u128(0x7b6b11f6_cbb5_433c_ae06_6a4f0076e49e);
+
+/// Proveedores de Windows de GUID cambiante (`SKILLS.md`, "Tabla de proveedores conocidos").
+const VOLATILE: &[VolatileProvider] = &[
+    // "Microsoft Windows edge traversal socket option authorization provider", sin servicio y
+    // con un filtro («Teredo socket option opt out block filter») en la subcapa de edge
+    // traversal: `18fd6e34…` en el fixture del 2026-12-18, `301856d8…` el 2026-12-19 y
+    // `0170acd2…` el 2026-12-20, en este PC.
+    VolatileProvider {
+        name: "Microsoft Corporation",
+        description: "Microsoft Windows edge traversal socket option authorization provider",
+        sublayer: EDGE_TRAVERSAL_SUBLAYER,
+        entry: provider(
+            Guid::from_u128(0x0170acd2_82c8_4e2d_8fa0_0f14dd2fc348),
+            "Autorización de cruce seguro del perímetro de Windows",
+            Windows,
+            H::NONE,
+        ),
+    },
+];
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -487,6 +540,35 @@ mod tests {
                 assert_eq!(k.category, WindowsFirewall, "{}", k.name);
             }
         }
+    }
+
+    #[test]
+    fn los_proveedores_de_guid_cambiante_son_de_windows_y_su_subcapa_esta_en_la_tabla() {
+        assert!(!VOLATILE.is_empty());
+        for v in VOLATILE {
+            assert_eq!(v.entry.category, Windows, "{}", v.description);
+            assert_eq!(v.entry.object, KnownObjectKind::Provider);
+            assert!(!v.name.is_empty() && !v.description.is_empty());
+            let sub = known_sublayer(v.sublayer)
+                .unwrap_or_else(|| panic!("falta la subcapa {} en la tabla", v.sublayer));
+            assert_eq!(sub.category, Windows, "{}", v.description);
+            assert_eq!(known_volatile_provider(v.name, v.description), Some(v));
+            // Nombre y descripción, exactos: ni otra descripción ni otro nombre valen.
+            assert_eq!(known_volatile_provider(v.name, "otra"), None);
+            assert_eq!(known_volatile_provider("Acme", v.description), None);
+        }
+        // El proveedor de edge traversal, con los GUID que se le han visto (SKILLS.md).
+        let edge = known_volatile_provider(
+            "Microsoft Corporation",
+            "Microsoft Windows edge traversal socket option authorization provider",
+        )
+        .expect("edge traversal");
+        assert_eq!(
+            edge.entry.name,
+            known_provider("{301856d8-52a7-49a6-ba11-2275f2d00e23}".parse().unwrap())
+                .unwrap()
+                .name
+        );
     }
 
     #[test]

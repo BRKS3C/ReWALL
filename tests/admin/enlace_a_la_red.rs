@@ -8,10 +8,16 @@
 //! El destino es `\\192.0.2.1\recurso` (TEST-NET-1, RFC 5737: nadie responde). Si alguna
 //! consulta siguiera el enlace, SMB tardaría muchos segundos en rendirse: por eso cada una tiene
 //! que responder en menos de 1 s, además de decir "no se sabe" por el enlace.
+//!
+//! Lo mismo vale para la copia de `--state` (prompt 14c4, hallazgo `X-e3ce282cb3`): su ruta la
+//! escribe el usuario, pero puede estar en una carpeta donde escribe otra cuenta.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use rewall_cli::{LiveSystem, exit, run};
 use rewall_model::{ProbeError, SystemProbe};
 use rewall_sys::LiveProbe;
 
@@ -130,4 +136,44 @@ fn los_enlaces_a_la_red_se_borran_al_acabar() {
         "la carpeta temporal se borra con sus enlaces: {}",
         root.display()
     );
+}
+
+/// `rewall status --state <path>` en otro hilo: el código de salida y la salida de errores. Falla
+/// si tarda [`LIMIT`] o más (si siguió el enlace, el hilo se queda esperando a SMB, y se deja).
+fn status_with_copy(path: PathBuf) -> (u8, String) {
+    let shown = path.display().to_string();
+    let (sender, receiver) = mpsc::channel();
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let args = [OsString::from("status"), "--state".into(), path.into()];
+        let code = run(args, &mut out, &mut err, &LiveSystem::new());
+        let _ = sender.send((code, String::from_utf8_lossy(&err).into_owned()));
+    });
+    let result = receiver.recv_timeout(LIMIT);
+    let elapsed = start.elapsed();
+    println!("status --state (enlace a la red): {elapsed:?}");
+    result.unwrap_or_else(|_| {
+        panic!(
+            "status --state {shown} tardó {LIMIT:?} o más: parece que siguió el enlace hasta la red"
+        )
+    })
+}
+
+#[test]
+fn la_copia_de_state_no_sigue_un_enlace_a_la_red() {
+    require_admin();
+    let links = NetworkLinks::new("enlace-copia");
+    // El enlace de archivo como copia (el nombre da igual) y una copia detrás del de carpeta. El
+    // motivo se busca entero: la carpeta temporal también lleva la palabra «enlace».
+    for path in [links.file_link.clone(), links.dir_link.join("state.xml")] {
+        let (code, err) = status_with_copy(path.clone());
+        assert_eq!(code, exit::ERROR, "{}: {err}", path.display());
+        assert!(
+            err.contains("ReWALL no sigue enlaces"),
+            "{}: {err}",
+            path.display()
+        );
+    }
 }

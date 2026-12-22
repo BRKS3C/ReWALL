@@ -9,10 +9,11 @@
 //!   de WFP (condiciones `ALE_APP_ID`) y de los descartes recientes, con la misma regla.
 //! - Los otros programas que se llaman igual y no se eligieron se citan en una nota.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use rewall_diag::app_id_key;
 use rewall_model::{NetEvent, WfpSnapshot, wellknown as wk};
 
 use crate::system::System;
@@ -81,7 +82,7 @@ impl Origin {
 /// Un programa encontrado.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Candidate {
-    /// Ruta NT de WFP, en minúsculas.
+    /// Ruta NT de WFP, con las letras ASCII en minúsculas.
     pub nt_path: String,
     /// Ruta normal, para enseñarla, si se sabe.
     pub path: Option<PathBuf>,
@@ -155,7 +156,10 @@ fn volume_relative(nt_path: &str) -> Option<&str> {
     rest.split_once('\\').map(|(_, relative)| relative)
 }
 
-/// Las rutas NT de las condiciones `ALE_APP_ID` de las reglas, sin repetir.
+/// Las rutas NT de las condiciones `ALE_APP_ID` de las reglas, sin repetir. Las rutas de WFP se
+/// pasan a minúsculas solo en ASCII: la minúscula Unicode del signo Kelvin es la `k`, y sería la
+/// ruta de otro programa (auditoría de la fase 1, X-e45e7450ad). Para saber si dos son del
+/// mismo programa, [`app_id_key`].
 fn rule_programs(snapshot: &WfpSnapshot) -> BTreeSet<String> {
     snapshot
         .filters()
@@ -163,14 +167,15 @@ fn rule_programs(snapshot: &WfpSnapshot) -> BTreeSet<String> {
         .flat_map(|f| f.conditions.iter())
         .filter(|c| c.field == wk::FWPM_CONDITION_ALE_APP_ID)
         .filter_map(|c| c.value.blob_as_utf16())
-        .map(|p| p.trim_end_matches('\0').to_lowercase())
+        .map(|p| p.trim_end_matches('\0').to_ascii_lowercase())
         .filter(|p| is_nt_path(p))
         .collect()
 }
 
-/// Añade un candidato o, si ya está (misma ruta NT), su origen.
+/// Añade un candidato o, si ya está (la misma ruta NT, con [`app_id_key`]), su origen.
 fn add(list: &mut Vec<Candidate>, candidate: Candidate) {
-    match list.iter_mut().find(|c| c.nt_path == candidate.nt_path) {
+    let key = app_id_key(&candidate.nt_path);
+    match list.iter_mut().find(|c| app_id_key(&c.nt_path) == key) {
         Some(existing) => {
             for origin in candidate.origins {
                 if !existing.origins.contains(&origin) {
@@ -199,7 +204,7 @@ pub(crate) fn resolve(
     let rules = rule_programs(snapshot);
 
     if is_nt_path(&text) {
-        let nt_path = text.to_lowercase();
+        let nt_path = text.to_ascii_lowercase();
         let path = probe.nt_to_dos_path(&nt_path).ok().flatten();
         return Resolution::One {
             chosen: Candidate {
@@ -230,7 +235,7 @@ pub(crate) fn resolve(
             };
         };
         let chosen = Candidate {
-            nt_path: nt_path.to_lowercase(),
+            nt_path: nt_path.to_ascii_lowercase(),
             path: Some(absolute),
             origins: vec![Origin::Given],
             local_nt_path: None,
@@ -248,7 +253,8 @@ pub(crate) fn resolve(
     } else {
         format!("{text}.exe")
     };
-    let same_name = |path: &str| file_name(path).eq_ignore_ascii_case(&name);
+    let name_key = app_id_key(&name);
+    let same_name = |path: &str| app_id_key(file_name(path)) == name_key;
 
     // 1. Lo que ejecutaría Windows: el PATH (el primero que exista) y "App Paths".
     let mut windows: Vec<Candidate> = Vec::new();
@@ -287,7 +293,7 @@ pub(crate) fn resolve(
             &mut windows,
             in_copy(
                 Candidate {
-                    nt_path: nt_path.to_lowercase(),
+                    nt_path: nt_path.to_ascii_lowercase(),
                     path: Some(file),
                     origins: vec![origin],
                     local_nt_path: None,
@@ -300,11 +306,14 @@ pub(crate) fn resolve(
 
     // 2. Los programas de las reglas y de los descartes recientes, como mucho MAX_CANDIDATES.
     let mut seen: Vec<Candidate> = Vec::new();
+    // La posición en `seen` por su clave: calcular la de cada candidato por cada regla costaría
+    // el producto de lo que ocupan (revisión de la rama, prompt 14d).
+    let mut seen_by_key: HashMap<String, usize> = HashMap::new();
     let mut skipped: BTreeSet<String> = BTreeSet::new();
     let recent: BTreeSet<String> = events
         .iter()
         .filter_map(|e| e.app_id.as_deref())
-        .map(|p| p.trim_end_matches('\0').to_lowercase())
+        .map(|p| p.trim_end_matches('\0').to_ascii_lowercase())
         .filter(|p| is_nt_path(p))
         .collect();
     let listed = rules
@@ -315,7 +324,8 @@ pub(crate) fn resolve(
         if !same_name(nt_path) {
             continue;
         }
-        if let Some(existing) = seen.iter_mut().find(|c| &c.nt_path == nt_path) {
+        let key = app_id_key(nt_path);
+        if let Some(existing) = seen_by_key.get(&key).and_then(|&i| seen.get_mut(i)) {
             if !existing.origins.contains(&origin) {
                 existing.origins.push(origin);
             }
@@ -326,6 +336,7 @@ pub(crate) fn resolve(
             continue;
         }
         let path = probe.nt_to_dos_path(nt_path).ok().flatten();
+        seen_by_key.insert(key, seen.len());
         seen.push(Candidate {
             nt_path: nt_path.clone(),
             path,
@@ -403,7 +414,7 @@ impl ProgramFilter {
     pub(crate) fn new(arg: &OsStr, sys: &dyn System) -> Option<Self> {
         let text = arg.to_string_lossy().trim().to_owned();
         if is_nt_path(&text) {
-            return Some(Self::NtPath(text.to_lowercase()));
+            return Some(Self::NtPath(text.to_ascii_lowercase()));
         }
         if is_path(&text) {
             let given = PathBuf::from(text.replace('/', "\\"));
@@ -413,7 +424,7 @@ impl ProgramFilter {
             };
             return sys
                 .dos_to_nt_path(&absolute)
-                .map(|nt| Self::NtPath(nt.to_lowercase()));
+                .map(|nt| Self::NtPath(nt.to_ascii_lowercase()));
         }
         Some(Self::Name(if Path::new(&text).extension().is_some() {
             text
@@ -426,10 +437,12 @@ impl ProgramFilter {
         let Some(app) = event.app_id.as_deref() else {
             return false;
         };
-        let app = app.trim_end_matches('\0');
+        // El kernel escribe en minúsculas letras que la ruta normal o la regla dejan (la `Ñ`),
+        // pero no el signo Kelvin: se compara con [`app_id_key`] (X-e45e7450ad).
+        let app = app_id_key(app.trim_end_matches('\0'));
         match self {
-            Self::NtPath(nt) => app.eq_ignore_ascii_case(nt),
-            Self::Name(name) => file_name(app).eq_ignore_ascii_case(name),
+            Self::NtPath(nt) => app == app_id_key(nt),
+            Self::Name(name) => file_name(&app) == app_id_key(name),
         }
     }
 }
@@ -570,6 +583,131 @@ mod tests {
             "{} traducciones",
             sys.probe.nt_calls.get()
         );
+    }
+
+    /// Revisión de la rama (prompt 14d, W5): buscar cada ruta entre los candidatos no vuelve a
+    /// recorrer las de todos ellos. Con unos candidatos de rutas muy largas y miles de reglas
+    /// con el mismo nombre, el trabajo crece con lo que ocupan las rutas, no con su producto. Se
+    /// mide en bytes recorridos, no en tiempo.
+    #[test]
+    fn regresion_muchas_rutas_con_candidatos_largos_no_disparan_el_trabajo() {
+        let long = "a".repeat(8 * 1024);
+        let paths: Vec<String> = (0..MAX_CANDIDATES)
+            .map(|i| format!(r"\device\harddiskvolume2\{long}{i}\x.exe"))
+            .chain((0..2000).map(|i| format!(r"\device\harddiskvolume2\dir{i}\x.exe")))
+            .collect();
+        let bytes: usize = paths.iter().map(String::len).sum();
+        let snapshot = WfpSnapshot::new(SnapshotParts {
+            filters: (1..).zip(&paths).map(|(i, p)| app_filter(i, p)).collect(),
+            ..SnapshotParts::default()
+        });
+        let sys = Sys::default();
+        let budget = 20 * bytes as u64;
+        let (resolution, used) = rewall_model::work::with_budget(budget, || {
+            resolve(OsStr::new("x.exe"), &sys, &snapshot, &[], true)
+        });
+        assert!(used <= budget, "{used} pasos");
+        match resolution {
+            Resolution::Ambiguous {
+                candidates, more, ..
+            } => {
+                assert_eq!(candidates.len(), MAX_CANDIDATES);
+                assert_eq!(more, 2000);
+            }
+            other => panic!("debería ser ambiguo: {other:?}"),
+        }
+    }
+
+    /// Un descarte del programa `app_id`.
+    fn drop_of(app_id: &str) -> NetEvent {
+        NetEvent {
+            time: rewall_model::UtcTime::from_unix_seconds(1_797_613_014),
+            kind: rewall_model::NetEventKind::ClassifyDrop {
+                filter_id: 1,
+                layer_id: 48,
+                direction: rewall_model::Direction::Outbound,
+                is_loopback: false,
+                reauth_reason: 0,
+                original_profile: 0,
+                current_profile: 0,
+            },
+            ip_protocol: Some(6),
+            local_addr: None,
+            remote_addr: None,
+            local_port: None,
+            remote_port: None,
+            app_id: Some(app_id.to_owned()),
+            user_sid: None,
+            package_sid: None,
+        }
+    }
+
+    /// La `K` de la carpeta es el signo Kelvin (U+212A): para NTFS y para el kernel, que la deja
+    /// tal cual en el appId, es otra carpeta que `keepass`, aunque su minúscula Unicode sea `k`.
+    const KELVIN: &str = "\\device\\harddiskvolume2\\\u{212a}eepass\\x.exe";
+    const KEEPASS: &str = r"\device\harddiskvolume2\keepass\x.exe";
+
+    /// Auditoría de la fase 1, X-e45e7450ad: las rutas de las reglas y de los descartes se
+    /// pasaban a minúsculas Unicode, y el programa de una regla con el signo Kelvin se tomaba
+    /// por el de `keepass`.
+    #[test]
+    fn regresion_el_programa_de_una_regla_no_se_confunde_con_otro_por_el_signo_kelvin() {
+        let snapshot = WfpSnapshot::new(SnapshotParts {
+            filters: vec![app_filter(1, KELVIN)],
+            ..SnapshotParts::default()
+        });
+        let sys = Sys::default();
+        for events in [Vec::new(), vec![drop_of(KELVIN)]] {
+            match resolve(OsStr::new("x.exe"), &sys, &snapshot, &events, false) {
+                Resolution::One { chosen, others, .. } => {
+                    assert_eq!(chosen.nt_path, KELVIN);
+                    assert!(others.is_empty(), "{others:?}");
+                }
+                other => panic!("debería ser uno: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn regresion_el_filtro_de_programa_no_confunde_el_signo_kelvin_con_la_k() {
+        let sys = Sys::default();
+        let filter = ProgramFilter::new(OsStr::new(KELVIN), &sys).expect("ruta NT");
+        assert!(filter.matches(&drop_of(KELVIN)));
+        assert!(!filter.matches(&drop_of(KEEPASS)));
+        let filter = ProgramFilter::new(OsStr::new(KEEPASS), &sys).expect("ruta NT");
+        assert!(!filter.matches(&drop_of(KELVIN)));
+    }
+
+    /// El mismo programa con la `Ñ` de su regla (como la deja `FwpmGetAppIdFromFileName0`) y
+    /// la `ñ` de su descarte (como la escribe el kernel): para NTFS es la misma carpeta.
+    #[test]
+    fn la_n_de_una_regla_y_la_de_un_descarte_son_el_mismo_programa() {
+        let rule = r"\device\harddiskvolume2\carpeta Ñandú\x.exe";
+        let kernel = r"\device\harddiskvolume2\carpeta ñandú\x.exe";
+        let snapshot = WfpSnapshot::new(SnapshotParts {
+            filters: vec![app_filter(1, rule)],
+            ..SnapshotParts::default()
+        });
+        let sys = Sys::default();
+        match resolve(
+            OsStr::new("x.exe"),
+            &sys,
+            &snapshot,
+            &[drop_of(kernel)],
+            false,
+        ) {
+            Resolution::One { chosen, others, .. } => {
+                assert_eq!(chosen.origins, [Origin::Rules, Origin::RecentDrops]);
+                assert!(others.is_empty(), "{others:?}");
+            }
+            other => panic!("debería ser uno: {other:?}"),
+        }
+        // Y el filtro de `--watch` con la ruta de la regla casa con el descarte, igual que un
+        // nombre escrito con la `Ñ`.
+        let filter = ProgramFilter::new(OsStr::new(rule), &sys).expect("ruta NT");
+        assert!(filter.matches(&drop_of(kernel)));
+        let filter = ProgramFilter::new(OsStr::new("Ñandú"), &sys).expect("nombre");
+        assert!(filter.matches(&drop_of(r"\device\harddiskvolume2\carpeta\ñandú.exe")));
     }
 
     #[test]
