@@ -382,7 +382,13 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
   ventana de ReWALL. Se documenta (ver D11).
 - Protocolo: JSON con prefijo de longitud y versión (D10), en `rewall-ipc`. Viajan datos, no
   frases: el idioma lo pone quien los enseña. El servicio nunca abre una ruta que le mande un
-  cliente.
+  cliente. Hecho en el prompt 21:
+  - Los dos lados dicen su versión y, si no es la misma, el cliente pide actualizar. Después, cada
+    petición tiene su respuesta, en orden; tras suscribirse, la conexión solo lleva avisos.
+  - Un cambio llega como `UnverifiedChange` y no se puede leer sin un `VerifiedClient`. En esta fase
+    solo se silencia y se deja de silenciar un programa.
+  - Topes: saludo, 1 KiB; petición, 128 KiB; respuesta o aviso, 2 MiB; texto, 96 KiB; lista, 65 536
+    elementos; 32 niveles, y 100 entradas por página. Cabe la ruta más larga de Windows.
 
 ### Bandeja y ventana (fase 2 y 5)
 

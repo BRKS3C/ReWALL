@@ -893,6 +893,27 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 - **Comprobado**: 2026-12-22 (prompts 18 y 19): 215 y 325 órdenes sobre la copia real, con el `rewall`
   de antes y el nuevo, sin un byte distinto en español.
 
+### Protocolo del named pipe (`rewall-ipc`): usarlo y añadir un mensaje
+- **Cuándo**: el servicio o un cliente hablan por el pipe, o hace falta un mensaje nuevo.
+- **Cómo**:
+  - Sobre cualquier `Read` y `Write`. Cliente: `client::handshake`, `send_query` o `send_change`, y
+    `read_response`; tras `Subscribe`, `read_notice`. Servicio: `server::handshake`, `read_request`,
+    `send_response` y `send_notice`.
+  - Un mensaje nuevo es una variante de `QueryRequest`, `ChangeRequest` (y de `ChangeRequestDef`, o no
+    compila), `Response`, `Notice` o `Refusal`, con su ida y vuelta en `tests/`. Cualquier cambio de
+    formato, también en los tipos de `rewall-diag` o `rewall-model` que viajan, sube
+    `PROTOCOL_VERSION` en cuanto haya una versión publicada.
+  - Los topes de textos, listas y niveles valen solos para los campos nuevos (`json.rs`).
+- **Ojo**:
+  - Tras un error al **leer** se cierra la conexión. Al escribir, si no cabe no ha salido nada: se manda
+    `Refusal::TooLarge` o un aviso más corto, no se calla.
+  - `explain_program` pregunta a su `SystemProbe`: con la ruta de un cliente, el servicio no puede usar
+    `LiveProbe`, que la abriría.
+  - `VerifiedClient` solo lo implementa la verificación de `rewall-sys`, y vale para esa conexión.
+  - JSON no tiene NaN ni infinitos y `serde_json` los escribe como `null`: un campo `f32` o `f64` que
+    viaje necesita `#[serde(with = "float")]` (`rewall-model/src/condition.rs`).
+- **Comprobado**: 2026-12-22 (prompt 21), con la explicación de cada filtro del fixture real.
+
 ### CLI `rewall`: estructura, tests y prueba a mano
 - **Cuándo**: para cambiar `rewall why` o `rewall status`, o probarlos.
 - **Cómo**:
