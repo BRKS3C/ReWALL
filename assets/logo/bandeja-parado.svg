@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <mask id="hueco" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
     <path d="M0 0h16v16H0z" fill="#fff"/>
-    <circle cx="12" cy="4" r="5" fill="#000"/>
+    <circle cx="12" cy="12" r="5" fill="#000"/>
   </mask>
-  <g mask="url(#hueco)" fill="#8C9690">
-    <path d="M8 0 15 4v8l-7 4-7-4V4zM8 1.700 2.500 4.850v6.300L8 14.300l5.500-3.150v-6.300z" fill-rule="evenodd"/>
-    <path d="M5 10V8a3 3 0 0 1 6 0v2zM4 11h8v1H4z"/>
+  <g mask="url(#hueco)">
+    <path d="M8 1c1.800 1.200 3.800 1.800 6 2v5c0 3.400-2.200 5.700-6 7-3.800-1.300-6-3.600-6-7V3c2.200-.2 4.200-.8 6-2z" fill="none" stroke="#8C9690" stroke-width="1.200" stroke-linejoin="round"/>
+    <path d="M0 8.500h16" fill="none" stroke="#8C9690" stroke-width="1.400"/>
   </g>
-  <circle cx="12" cy="4" r="4" fill="#FFB52E"/>
-  <path d="M10 2h1v1h2V2h1v1h-1v2h1v1h-1V5h-2v1h-1V5h1V3h-1z" fill="#04140C"/>
+  <circle cx="12" cy="12" r="4" fill="#FFB52E"/>
+  <path d="M10 10h1v1h2v-1h1v1h-1v2h1v1h-1v-1h-2v1h-1v-1h1v-2h-1z" fill="#04140C"/>
 </svg>
