@@ -279,6 +279,27 @@ Cómo se decide en `rewall-diag` (prompt 07):
   da 10013 y `rewall why --last` encuentra ese filtro y lo atribuye al proveedor de los tests.
 - **CA6 — Rapidez.** Cada diagnóstico tarda menos de 1 s; el tiempo se mide y se anota.
 
+### Criterios de aceptación de la fase 2
+
+Salen de los requisitos de la fase y de las decisiones D18 a D20. Se comprueban en el prompt 33.
+
+- **CA7 — Un solo aviso.** Un programa bloqueado por un filtro de los tests que reintenta sin
+  parar produce un único aviso, que nombra el programa, el filtro y su proveedor, y una única
+  entrada en el historial con las veces que ocurrió (R13–R15).
+- **CA8 — Historial.** Sobrevive a reiniciar el servicio, respeta su límite (D21) y cada usuario
+  ve solo lo suyo y lo del sistema (R17, D19).
+- **CA9 — Solo la interfaz cambia algo.** Un proceso que no es el `rewall-ui.exe` instalado no
+  consigue ningún cambio por el pipe, desde la red no se conecta nadie y un servidor falso no
+  engaña al cliente (R30).
+- **CA10 — Consumo.** El servicio y la bandeja cumplen R35, medidos en reposo y después de una
+  ráfaga de descartes.
+- **CA11 — Idioma.** Menú, avisos, ventana y CLI salen enteros en español o en inglés según el
+  Windows del usuario (R42).
+- **CA12 — Aspecto.** Bandeja, avisos y ventana, mirados en claro y oscuro en Windows 11 y en
+  Windows 10 22H2 (R33, R39, D20).
+- **CA13 — Salida limpia.** `rewall service uninstall` no deja servicio, procesos, carpetas,
+  claves de registro ni avisos, y la recogida de eventos queda como estaba.
+
 ## Arquitectura
 
 ### Piezas
@@ -332,9 +353,10 @@ con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los d
 
 ### Servicio (fase 2)
 
-- Cuenta LocalSystem (ver D7). Se suscribe a los descartes con `FwpmNetEventSubscribe4`,
-  resuelve cada uno al momento (el `filterId` caduca) y guarda su propio historial, limitado,
-  en `%ProgramData%\ReWALL\`, con ACL solo para SYSTEM y Administradores.
+- Cuenta LocalSystem con los privilegios recortados (D7). Se suscribe a los descartes con
+  `FwpmNetEventSubscribe4`, resuelve cada uno al momento (el `filterId` caduca) y guarda su
+  propio historial, limitado a 30 días o 10 MB (D21), en `%ProgramData%\ReWALL\`, con ACL solo
+  para SYSTEM y Administradores.
 - Comprueba que la recogida de eventos está activa y, si no, la activa y lo anota. No cambia
   las palabras clave (afectan a todo el sistema).
 - Agrupa y limita los avisos antes de mandarlos a la bandeja.
@@ -351,10 +373,12 @@ con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los d
   → la ruta del ejecutable debe ser la de `rewall-ui.exe` instalado en `%ProgramFiles%` (solo
   lo escriben los administradores) y, si hay firma, la firma de ReWALL; la sesión del cliente
   debe ser la activa. Las consultas de solo lectura se aceptan de cualquier usuario
-  interactivo.
+  interactivo, y cada uno ve solo lo de sus programas y lo del sistema (D19).
 - **Límite conocido**: un programa malicioso con la misma cuenta del usuario podría manejar la
   ventana de ReWALL. Se documenta (ver D11).
-- Protocolo: ver D10.
+- Protocolo: JSON con prefijo de longitud y versión (D10), en `rewall-ipc`. Viajan datos, no
+  frases: el idioma lo pone quien los enseña. El servicio nunca abre una ruta que le mande un
+  cliente.
 
 ### Bandeja y ventana (fase 2 y 5)
 
@@ -362,8 +386,9 @@ con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los d
   con un AUMID registrado ⚠️). Arranca con la sesión del usuario.
 - Los avisos ofrecen "Permitir siempre", "Permitir hasta reiniciar", "Mantener bloqueado" y
   "Ver por qué" (los botones de acción llegan con las fases 3 y 4).
-- La ventana completa (reglas, registro, "por qué") se abre bajo demanda; el framework se
-  elige con un prototipo (D1).
+- La ventana se abre bajo demanda; el framework se elige con un prototipo (D1). En la fase 2
+  es mínima y de solo lectura ("Por qué" y la lista de bloqueos, D18); la completa (reglas,
+  registro) llega en la fase 5.
 - **Aspecto (R39)**: lo más moderno posible. Los avisos *toast* ya tienen el aspecto del
   sistema; el menú de la bandeja y la ventana deben seguir el estilo de Windows 11 (Fluent,
   modo claro y oscuro, Mica ⚠️ solo en Windows 11) y no parecer una aplicación Win32 antigua.
@@ -407,9 +432,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | D3 | Firma de los ejecutables: certificado comercial, firma en la nube de Microsoft o sin firma (SmartScreen avisará) | Se publica (D8): conviene firmar, para que Windows no avise al descargarlo e instalarlo. Se elige cómo en la fase 5 | Fase 5 |
 | D4 | Peso de la subcapa de ReWALL | **Aprobada**: `0xFFFF`, por encima de todo lo visto (Windows llega a `0xC000`; amwall usaba `0xFFFE`). Si otro usa también `0xFFFF`, el orden no está definido: el diagnóstico lo detectará y lo dirá | Fase 3, tras el test de arbitraje |
 | D5 | `serviceName` del proveedor de ReWALL = su servicio | **Aprobada**: sí. Si el servicio se deshabilita o desaparece sin limpiar, BFE deja de aplicar sus filtros persistentes al arrancar ⚠️. Es la red de seguridad contra la basura, y además un comando de emergencia | Fase 3, con una prueba con reinicio |
-| D7 | Cuenta del servicio | LocalSystem, recortando privilegios con `RequiredPrivileges` si WFP lo permite | Fase 2 |
 | D13 | Licencia y si el repositorio pasa a ser público | Se publica el `.exe` (D8); el código, a decidir. Si se porta código de terceros (por ejemplo, de simplewall), su licencia condiciona la de ReWALL ⚠️ | Fase 5 |
-| D10 | Protocolo del pipe | Mensajes JSON (`serde_json`) con prefijo de longitud y número de versión | Fase 2 |
 
 ## Decisiones tomadas
 
@@ -449,6 +472,12 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D15**: una firma cuya raíz solo admite la cuenta del usuario no es válida, y se acepta cómo se reprodujo el fallo: con un almacén de máquina vacío (test unitario), sin instalar un certificado en el almacén del usuario. El test de administrador con la raíz en el registro del usuario queda solo como vigilancia | Decisión del usuario (prompt 14c7; hallazgo `F-49de038701`). Windows exige pulsar «Sí» en un aviso para confiar en una raíz del usuario |
 | 2026-12-22 | **D16**: solo se verifica la firma de un ejecutable (PE), y no se pasa además a `WinVerifyTrust` un nombre imposible de abrir | Decisión del usuario (prompt 14c7; `F-0b89bb2e65`, `X-ebf7ebaeff`). Dos tests con un oplock comprueban que con un PE Windows no abre el nombre |
 | 2026-12-22 | **D17**: un `.mui` es del mismo firmante si coinciden el DN completo del certificado que firma y la clave de la raíz. No se exige la misma CA intermedia ni el mismo certificado | Decisión del usuario (prompt 14c7; `F-f76bfb6207`). DN y raíz coinciden en 363 de 363 pares de System32, y en 67 de 224 la CA intermedia es distinta: exigirla dejaría en inglés unos 3 de cada 10 programas de Windows |
+| 2026-12-22 | **D7**: el servicio se ejecuta como LocalSystem, recortando con `RequiredPrivileges` los privilegios que no use (la lista se comprueba en vivo en el prompt 24) | Aprobado por el usuario con el desglose de la fase 2 (prompt 15). WFP, desde la fase 3 también para escribir, funciona con esa cuenta sin configurar nada más |
+| 2026-12-22 | **D10**: el pipe lleva mensajes JSON (`serde_json`) con prefijo de longitud y número de versión | Aprobado por el usuario (prompt 15). Se depura fácil y no añade dependencias |
+| 2026-12-22 | **D18**: la fase 2 incluye una **ventana mínima de solo lectura**: "Por qué" y la lista de bloqueos. Las reglas y el resto de la ventana siguen en las fases 3 a 5 | Decisión del usuario (prompt 15): sin ella, "Ver por qué" no tendría qué abrir hasta la fase 5 |
+| 2026-12-22 | **D19**: por el pipe, cada usuario ve **solo los bloqueos de sus programas y los del sistema**; el administrador elevado, todos. Vale para el historial, los avisos y el estado | Decisión del usuario (prompt 15): en un PC compartido, las rutas de los programas de otro son datos suyos (R32, R41) |
+| 2026-12-22 | **D20**: la fase 2 se prueba también en **Windows 10 22H2, en una máquina virtual** (prompt 33) | Decisión del usuario (prompt 15): R33 y R39 lo piden y este PC es Windows 11 |
+| 2026-12-22 | **D21**: el historial del servicio guarda 30 días o 10 MB, lo que llegue antes | Aprobado por el usuario con el desglose (prompt 15) |
 
 ## Fases
 
@@ -475,8 +504,10 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
 - Servicio (sin escribir en WFP, salvo activar la recogida si está apagada), historial
   propio, named pipe con ACL y verificación del cliente, bandeja y avisos agrupados y
   limitados, y comandos de desarrollo para instalar y quitar el servicio.
+- Ventana mínima de solo lectura: "Por qué" y la lista de bloqueos (D18).
+- Desglose aprobado por el usuario el 2026-12-22: prompts 16 a 35, en `prompts/README.md`.
 - Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
-  y la bandeja cumplen R35 (medido).
+  y la bandeja cumplen R35 (medido): CA7–CA13.
 - Visto en la aceptación de la fase 1 (prompt 14): `why --last` agrupa por filtro, así que
   los descartes de filtros dinámicos ya cerrados (caso G) del mismo programa y destino salen
   en bloques iguales, uno por filtro. Los avisos agrupados de esta fase deben juntarlos.
