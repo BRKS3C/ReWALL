@@ -5,6 +5,9 @@
 //! `run-admin-tests.ps1` lo comprueba después.
 
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use rewall_diag::{Case, Diagnosis, DropGroup};
@@ -154,5 +157,79 @@ fn la_recogida_encendida_sigue_encendida_al_quitarlo() {
     assert_eq!(noted, None);
     assert!(trial.uninstall().expect("se quita"));
     assert_eq!(Collection::status(), on);
+    trial.assert_nothing_left();
+}
+
+/// La RAM privada en uso (la del Administrador de tareas), en bytes, y la CPU gastada desde que arrancó.
+fn usage(process: u32) -> (u64, Duration) {
+    let query = format!(
+        "$p = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess={process}'; \
+         \"$($p.WorkingSetPrivate) $($p.PercentProcessorTime)\""
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &query])
+        .output()
+        .expect("se ejecuta powershell");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut numbers = text.split_whitespace().map(|n| n.parse().expect("número"));
+    let (ram, ticks) = (numbers.next(), numbers.next());
+    // El contador va en unidades de 100 ns.
+    let cpu = Duration::from_nanos(ticks.expect("CPU") * 100);
+    (ram.expect("RAM"), cpu)
+}
+
+/// R35: menos de 20 MB y CPU casi a cero en reposo, y sin quedarse con más después de una ráfaga.
+#[test]
+fn en_reposo_gasta_poco_tambien_despues_de_una_rafaga() {
+    const IDLE: Duration = Duration::from_secs(8);
+    const PROGRAMS: usize = 40;
+    const MB: u64 = 1_000_000;
+    require_admin();
+    let trial = Trial::installed();
+    let process = trial.service().status().expect("se consulta").process;
+    let measure = |when: &str| {
+        let (_, before) = usage(process);
+        let start = Instant::now();
+        thread::sleep(IDLE);
+        let (ram, after) = usage(process);
+        let cpu = (after - before).as_secs_f64() / start.elapsed().as_secs_f64() * 100.0;
+        println!(
+            "servicio: {when}, {:.1} MB y {cpu:.2} % de un núcleo",
+            ram as f64 / 1e6
+        );
+        assert!(ram < 20 * MB, "{when}: {ram} bytes");
+        assert!(cpu < 1.0, "{when}: {cpu} % de CPU");
+    };
+    measure("recién arrancado");
+
+    let block = TestBlockSession::open().expect("se crea el bloqueo de prueba");
+    for _ in 0..2000 {
+        connect_blocked();
+    }
+    // Muchos programas distintos: cada uno se mira y se explica.
+    let curl = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"))
+        .join(r"System32\curl.exe");
+    let url = format!("http://{TEST_BLOCK_ADDR}:{TEST_BLOCK_PORT}");
+    let running: Vec<_> = (0..PROGRAMS)
+        .map(|i| {
+            let copy = trial.from.path().join(format!("programa-{i}.exe"));
+            std::fs::copy(&curl, &copy).expect("se copia");
+            Command::new(copy)
+                .args(["--silent", "--noproxy", "*", "--max-time", "5", &url])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("se lanza")
+        })
+        .collect();
+    for mut program in running {
+        let status = program.wait().expect("termina");
+        assert!(!status.success(), "está bloqueado");
+    }
+    // Los descartes llegan un segundo después.
+    thread::sleep(Duration::from_secs(4));
+    measure("después de una ráfaga");
+    drop(block);
+    assert!(trial.uninstall().expect("se quita"));
     trial.assert_nothing_left();
 }
