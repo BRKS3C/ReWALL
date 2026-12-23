@@ -9,6 +9,7 @@ derecha hasta el cursor de una terminal, por dos huecos del marco. Elegido por e
 | `rewall.svg` | Logo grande: 32 px o más |
 | `rewall-pequeno.svg` | Simplificado, con el marco cerrado y sin cursor: 16 a 24 px |
 | `rewall.ico` | Icono del programa, la ventana y el instalador |
+| `rewall-aviso.png` | El logo en los avisos de Windows (256 px), que la instalación copia a su carpeta |
 | `bandeja-activo.ico` | Bandeja: funcionando. Es el logo pequeño |
 | `bandeja-bloqueos.svg`, `.ico` | Bandeja: bloqueos nuevos. Disco rojo con «!» que muerde el escudo |
 | `bandeja-parado.svg`, `.ico` | Bandeja: servicio parado. Escudo hueco y gris, con el pulso plano, y disco ámbar con «×» |
@@ -28,7 +29,7 @@ El de la interfaz (texto, bordes y botones). El logo lleva además tonos más cl
 
 ## Cambiarlo
 
-Los `.ico` no se editan: se cambia el SVG y se generan otra vez.
+Los `.ico` y el `.png` no se editan: se cambia el SVG y se generan otra vez.
 
 ```
 cargo run --release --manifest-path scripts/logo/Cargo.toml

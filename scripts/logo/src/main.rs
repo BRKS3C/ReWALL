@@ -1,5 +1,5 @@
 //! Genera los iconos de `assets/logo/` a partir de sus SVG, para no retocar nunca un `.ico` a
-//! mano. Uso, desde cualquier carpeta del repositorio:
+//! mano (y el PNG del logo que Windows enseña en los avisos). Uso, desde cualquier carpeta del repositorio:
 //!
 //! ```text
 //! cargo run --release --manifest-path scripts/logo/Cargo.toml              # genera los .ico
@@ -19,6 +19,9 @@ type Resultado<T> = Result<T, Box<dyn Error>>;
 
 /// Los que usa Windows entre el 100 % y el 300 % de escala, y 256 para el Explorador.
 const LADOS: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
+
+/// El logo de los avisos de Windows: la ruta de su registro pide una imagen, no un `.ico`.
+const AVISO: (&str, &str, u32) = ("rewall-aviso.png", "rewall.svg", 256);
 
 /// Icono, SVG pequeño, SVG grande y el último tamaño que sale del pequeño. Los de la bandeja parten del logo
 /// pequeño en todos.
@@ -74,6 +77,15 @@ fn generar(solo_comprobar: bool) -> Resultado<()> {
         } else if std::fs::read(&destino).ok().as_ref() != Some(&nuevo) {
             viejos.push(nombre);
         }
+    }
+    let (nombre, svg, lado) = AVISO;
+    let nuevo = dibujar(&logo.join(svg), lado)?.encode_png()?;
+    let destino = logo.join(nombre);
+    if !solo_comprobar {
+        std::fs::write(&destino, &nuevo)?;
+        println!("{nombre}: {} bytes", nuevo.len());
+    } else if std::fs::read(&destino).ok().as_ref() != Some(&nuevo) {
+        viejos.push(nombre);
     }
     if viejos.is_empty() {
         return Ok(());

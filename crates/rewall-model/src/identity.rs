@@ -14,6 +14,13 @@ pub const REWALL_SUBLAYER: Guid = Guid::from_u128(0x352516a2_27b9_4e09_9d28_1d51
 /// empata, y el orden entre los dos no está definido.
 pub const REWALL_SUBLAYER_WEIGHT: u16 = 0xFFFF;
 
+/// El AUMID con el que Windows conoce los avisos de ReWALL (sin empaquetar, registrado en el registro).
+/// **No cambia**: de él dependen los avisos que haya y las preferencias del usuario sobre ellos.
+pub const TOAST_AUMID: &str = "ReWALL";
+
+/// El CLSID del activador COM de los avisos, el que recibe los clics (`rewall_sys::ui`).
+pub const TOAST_ACTIVATOR: Guid = Guid::from_u128(0xd80aeb1e_7237_4f8e_ac4a_0cd71cd66a6f);
+
 /// Proveedor de los tests: nunca puede tocar una instalación real de ReWALL.
 pub const TEST_PROVIDER: Guid = Guid::from_u128(0x3d4d005d_b15a_424e_adae_662b52d73c33);
 

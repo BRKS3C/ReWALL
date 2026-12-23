@@ -124,6 +124,7 @@ dependencies = [
 name = "rewall-ui"
 version = "0.1.0"
 dependencies = [
+ "rewall-diag",
  "rewall-ipc",
  "rewall-model",
  "rewall-sys",

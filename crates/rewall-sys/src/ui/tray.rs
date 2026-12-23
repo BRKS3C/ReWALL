@@ -28,7 +28,7 @@ use windows::core::{HSTRING, w};
 
 use super::menu::{self, MENU_CHOSEN, MENU_CLOSED};
 use super::{App, Flow, View, ico};
-use crate::ui_setup::TRAY_CLASS;
+use crate::ui_setup::{TRAY_CLASS, UNINSTALL_MESSAGE};
 
 const ICON_EVENT: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;
@@ -219,6 +219,11 @@ extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM
                 let _ = unsafe { Shell_NotifyIconW(NIM_SETFOCUS, &raw const data) };
             }
             refresh(hwnd, &tray);
+        }
+        UNINSTALL_MESSAGE => {
+            tray.app.uninstalling();
+            // SAFETY: nuestra ventana.
+            let _ = unsafe { DestroyWindow(hwnd) };
         }
         MENU_CHOSEN => {
             if tray.app.choose(wparam.0 as u32) == Flow::Exit {

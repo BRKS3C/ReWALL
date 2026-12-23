@@ -476,8 +476,21 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
   - `rewall service install` la copia y la deja en `HKLM\…\Run`; `uninstall` la cierra y borra su arranque
     y lo que Windows apuntó de su icono en los usuarios con sesión.
   - Medido: 11,4 MB (1,4 de *working set* privado) y 17,3 tras abrir el menú, sin crecer; 16 ms de CPU en 60 s.
-- Los avisos ofrecen "Permitir siempre", "Permitir hasta reiniciar", "Mantener bloqueado" y
-  "Ver por qué" (los botones de acción llegan con las fases 3 y 4).
+- **Los avisos, hechos en el prompt 31** (`rewall_ui::toast` y `rewall_sys::ui`):
+  - Sin empaquetar: AUMID `ReWALL` y su activador COM en `HKLM`, que escribe `rewall service install` y
+    quita `uninstall` (con los avisos que queden). Un clic llega a la bandeja; si no está en marcha, Windows
+    la arranca.
+  - Qué dicen: programa, quién lo bloquea y, si se sabe, que su dueño ya no está (con su certeza), el
+    filtro y, si no casa por las mayúsculas, que hay un permiso que Windows no aplica (D14). El editor, solo
+    con firma válida. Más de una vez, el pie se pone al día sin volver a enseñarlo.
+  - Un aviso por programa (misma etiqueta: el nuevo sustituye al anterior) y un solo resumen. "No molestar"
+    lo aplica Windows: ningún aviso pide saltárselo.
+  - Botón: "Silenciar este programa". "Ver por qué" llega con la ventana (prompt 32); permitir y bloquear,
+    en las fases 3 y 4.
+- Los botones que dejen pasar tráfico **no actúan desde el aviso**: cualquier programa del usuario puede
+  llamar al activador (N2). Abren la ventana y se confirman en ella (fases 3 y 4).
+- En las fases 3 y 4, los avisos ofrecen además "Permitir siempre", "Permitir hasta reiniciar" y
+  "Mantener bloqueado".
 - La ventana, en **Slint** (D1), se abre bajo demanda como otro proceso del mismo
   `rewall-ui.exe`; al cerrarla, termina y devuelve su memoria. En la fase 2 es mínima y de solo lectura ("Por qué" y la lista de bloqueos, D18); la completa (reglas,
   registro) llega en la fase 5.
@@ -579,6 +592,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D26**: la interfaz instalada vale para pedir cambios aunque se lance **a través de un enlace** (simbólico o *junction*). No valen una copia, un enlace duro ni un programa que se cambie después por un enlace | Aprobado por el usuario. El proceso es la interfaz instalada: Windows da su ruta de verdad y el servicio no tiene una forma fiable de distinguirlo. Que no cargue DLL de la carpeta del enlace lo hace la interfaz (prompt 30) |
 | 2026-12-22 | **D27**: una entrada del historial es **un usuario, un programa y una causa** (el nombre del filtro, su proveedor, el caso y si entraba o salía). El destino no cuenta: se ve el de la última vez | Elección de Claude (prompt 26), para que la mire el usuario. Un programa sin red prueba con muchos destinos: con una entrada por destino llenaría la lista y echaría lo demás. A cambio, no queda la lista de todos los destinos |
 | 2026-12-23 | **D28**: los bloqueos de **entrada** (conexiones que llegan y ponerse a escuchar) **no avisan**: van al historial. Avisan los de salida, los de abrir un puerto y los que no dicen el sentido | Delegada por el usuario (prompt 27: «haz lo que veas mejor para evitar malware»): cualquiera de la red puede provocar bloqueos de entrada, y un aviso invitaría a abrir el puerto. Medido en este PC (de madrugada): en 21 min, 0 avisos con entrantes o sin ellos, y 289 eventos de WFP, todos ruido |
+| 2026-12-23 | **D29**: los avisos son de una aplicación sin empaquetar (AUMID `ReWALL` y activador COM en `HKLM`), y desde un aviso solo se puede silenciar: nunca dejar pasar tráfico. La interfaz no arranca con integridad baja y abre a SYSTEM la consulta de su propio proceso | Elección de Claude (prompt 31), sobre la documentación de Microsoft y probado: es la forma de que un clic llegue con la bandeja cerrada. Cualquier programa del usuario puede llamar al activador (N2), así que lo que deje pasar tráfico se confirma en la ventana. Sin lo de integridad y DACL, el clic no funcionaba y un proceso aislado podía dejar sin bandeja al usuario |
 
 ## Fases
 
@@ -621,7 +635,7 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
   porque compara la ruta letra a letra. Hecho en el diagnóstico (prompt 20): `Note::PermitLetterCase`,
   con la regla, su dueño y la letra. No cambia el veredicto. Se dice de los permisos de la misma capa
   que podrían valer para esa conexión, y solo con letras que está comprobado que el kernel pasa a
-  minúsculas. Falta el aviso (prompt 31).
+  minúsculas. El aviso también (prompt 31).
 
 ### Fase 3 — Reglas propias
 

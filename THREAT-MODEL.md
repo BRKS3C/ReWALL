@@ -8,7 +8,8 @@ de los prompts 14c1 a 14c6 (I39–I43 y los cambios de I1, I5, I13, I23, I24, I2
 I37 e I38), y también la superficie S7, N2 y los cambios de System, W1, S2 e I46 (prompt 23).
 El 2026-12-23 (prompt 29b) aprobó lo que añade el servicio: System, P2, A9, A10, las superficies S8 a
 S11 (I59–I77), los cambios de I9, I10, I28, I47, G1 y S7, y la ampliación de N2.
-Lo del prompt 30 (S12, I78–I84 y los añadidos de S9 y G1) lleva `(assumed)`: falta que lo revise.
+Lo del prompt 30 (S12, I78–I84 y los añadidos de S9 y G1) y lo del 31 (S13, I85–I94, el nuevo I79, los
+añadidos de S9 y la ampliación de N2) llevan `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -119,6 +120,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   separa los programas de una misma cuenta. Siguen contando que lo consiga
   otra cuenta (P1) o la red, y que un programa pida el cambio al pipe sin pasar por la interfaz (W1).
   Source: D11 en `PLANS.md`.
+  Con los avisos (prompt 31) (assumed): también llama a su activador COM o borra sus avisos, así que puede
+  silenciar un programa sin abrir ninguna ventana. Silenciar no deja pasar tráfico y el bloqueo sigue en el
+  historial.
 
 ## Validation
 - V1 Un hallazgo nombra el principal (P1–P5) que controla la entrada, la entrada concreta (bytes
@@ -557,8 +561,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I78 (assumed) Solo carga DLL de System32, las importadas y las que se carguen después, y lleva el
     manifiesto dentro. Enforced: `crates/rewall-ui/build.rs` (`/DEPENDENTLOADFLAG:0x800`,
     `/MANIFEST:EMBED`), `crates/rewall-sys/src/ui/process.rs` `restrict_dll_search`.
-  - I79 (assumed) De un aviso solo usa cuántos bloqueos trae: ningún texto de fuera se pinta ni llega al
-    icono. Enforced: `crates/rewall-ui/src/state.rs` `blocks_in`, `crates/rewall-ui/src/view.rs` `view`.
+  - I79 (assumed) Al icono y a su menú solo llega cuántos bloqueos trae un aviso: ningún texto de fuera.
+    Enforced: `crates/rewall-ui/src/state.rs` `blocks_in`, `crates/rewall-ui/src/view.rs` `view`. Los textos
+    de fuera van a los avisos (S13).
   - I80 (assumed) Sin una conexión con el servicio que conteste, el icono y su texto lo dicen. Enforced:
     `crates/rewall-ui/src/state.rs` `State::status`, `crates/rewall-ui/src/link.rs` `check`.
   - I83 (assumed) El código de la interfaz no tiene `unsafe`: está en `rewall-sys`, tras la *feature*
@@ -567,8 +572,47 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I84 (assumed) Una sola interfaz por sesión. Enforced: `crates/rewall-sys/src/ui/process.rs`
     `SingleInstance::acquire`.
 - límite: un programa de la misma cuenta puede cerrarla, abrir su menú o elegir sus órdenes (N2). Hoy las
-  órdenes no cambian nada; las que añadan los prompts 31 y 32 cuentan con ello (D11).
+  órdenes no cambian nada; desde los avisos se silencia (S13) y las que añada el prompt 32 cuentan con ello (D11).
 - sinks: `Shell_NotifyIconW`, el menú y, desde los prompts 31 y 32, los cambios que pida al servicio.
+
+### S13 Los avisos de Windows y su activador COM (prompt 31) (assumed)
+- paths: `crates/rewall-ui/src/toast.rs`, `crates/rewall-ui/src/app.rs`, `crates/rewall-ui/src/live.rs`,
+  `crates/rewall-sys/src/ui/toast.rs`, `crates/rewall-sys/src/ui_setup.rs` (registro y borrado)
+- reached by: P1 y P3 (los nombres de programas, filtros y dueños que acaban en un aviso), P2 (llama al
+  activador, que es un servidor COM de su usuario, o se inventa lo que llega), P5 (instalar y quitar)
+- input: los avisos del servicio y lo que Windows entrega al pulsar uno.
+- invariants:
+  - I85 (assumed) Lo de fuera va al XML como texto del DOM, limpio y cortado; el aviso no lleva imágenes,
+    enlaces ni activación `protocol`. Enforced: `crates/rewall-sys/src/ui/toast.rs` `document`,
+    `crates/rewall-ui/src/toast.rs` `clean`.
+  - I86 (assumed) Cada línea empieza con palabras de ReWALL, así que un nombre no pasa por un recurso
+    (`ms-resource:`). Enforced: `crates/rewall-ui/src/toast.rs` `block`, `cause`, `summary`.
+  - I87 (assumed) El editor solo se cita con una firma válida. Enforced: `crates/rewall-ui/src/toast.rs`
+    `foot`.
+  - I88 (assumed) Por el activador solo se silencia: **nunca** se deja pasar tráfico. Los botones de
+    permitir (fase 3) abrirán la ventana y se confirmarán allí. Enforced: `crates/rewall-ui/src/toast.rs`
+    `activation`, `crates/rewall-ui/src/app.rs` `act`.
+  - I89 (assumed) De un clic solo se lee `verbo=número`, con tope de longitud; el programa a silenciar lo
+    dice el historial del servicio para ese número, nunca el clic. Enforced:
+    `crates/rewall-sys/src/ui/toast.rs` `bounded`, `crates/rewall-ui/src/toast.rs` `activation`,
+    `crates/rewall-ui/src/live.rs` `Pipe::mute`.
+  - I90 (assumed) Los números de bloqueo no se reutilizan: un botón viejo no silencia otro programa.
+    Enforced: `crates/rewall-service/src/history/mod.rs` `History::open`.
+  - I91 (assumed) Instalar registra el activador en `HKLM` (solo administradores) con la ruta instalada
+    entre comillas, y quitar solo borra el registro si arranca ese programa. Enforced:
+    `crates/rewall-sys/src/ui_setup.rs` `register_toasts`, `unregister_toasts`.
+  - I92 (assumed) Al borrar lo que Windows apuntó de los avisos en la colmena de un usuario no se sigue
+    ningún enlace del registro. Enforced: `crates/rewall-sys/src/ui_setup.rs` `open_without_links`,
+    `forget_toast_settings`.
+  - I93 (assumed) La interfaz no arranca con integridad baja: un proceso aislado puede activar el CLSID y
+    Windows la arrancaría así, sin poder hablar con el servicio y con la instancia única cogida. Enforced:
+    `crates/rewall-sys/src/ui/process.rs` `has_medium_integrity`, `crates/rewall-ui/src/app.rs` `run`.
+  - I94 (assumed) La interfaz solo añade a su proceso la consulta limitada y la espera para SYSTEM, sin las
+    que el servicio no puede identificar (R30) a la que Windows arranca para un clic. Enforced:
+    `crates/rewall-sys/src/ui/process.rs` `allow_service_to_identify`.
+- límite: los avisos de otro usuario sin su interfaz abierta se quedan hasta que caducan (3 días) y sus
+  botones ya no hacen nada. Windows decide si un aviso se ve: con "No molestar", va al centro.
+- sinks: `ToastNotifier`, el cambio de silenciar por el pipe y el registro.
 
 ## Global invariants
 - G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:

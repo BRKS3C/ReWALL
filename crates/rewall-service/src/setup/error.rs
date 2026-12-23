@@ -20,6 +20,8 @@ pub enum Leftover {
     Folder(PathBuf),
     /// La recogida de eventos de WFP, que estaba apagada antes de instalar ReWALL.
     Collection,
+    /// El registro de los avisos, o los que queden.
+    Toasts,
 }
 
 #[derive(Debug)]
@@ -59,6 +61,8 @@ pub enum SetupError {
     Collection(WfpReason),
     /// No se pudo dejar la interfaz arrancando con la sesión, o quitarla.
     Autostart(ProbeReason),
+    /// No se pudieron registrar los avisos, o quitarlos.
+    Toasts(ProbeReason),
 }
 
 impl SetupError {
@@ -145,6 +149,14 @@ impl SetupError {
                     "could not change the startup of the ReWALL icon: {reason}"
                 )
             }
+            Self::Toasts(reason) => {
+                let reason = reason.text(lang);
+                tr!(
+                    lang,
+                    "no se pudieron registrar o quitar los avisos de ReWALL: {reason}",
+                    "could not register or remove the ReWALL notifications: {reason}"
+                )
+            }
             Self::Collection(reason) => {
                 let reason = reason.text(lang);
                 tr!(
@@ -172,6 +184,14 @@ impl Failure {
                     let path = path.display();
                     tr!(lang, ". Queda por borrar {path}", ". {path} is still there")
                 }
+                Leftover::Toasts => lang
+                    .pick(
+                        ". Puede quedar algo de los avisos de ReWALL en el registro o en el centro \
+                         de notificaciones",
+                        ". Something of the ReWALL notifications may remain in the registry or in \
+                         the notification center",
+                    )
+                    .to_owned(),
                 Leftover::Collection => lang
                     .pick(
                         ". La recogida de eventos de WFP sigue encendida. Para apagarla: \

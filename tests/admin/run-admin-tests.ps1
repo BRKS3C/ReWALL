@@ -19,7 +19,8 @@
 # 5. Servicio (tests/admin/servicio.rs): ningun servicio ReWALL-test* ni su clave del registro, y su
 #    carpeta, la de su historial en %ProgramData% (tests/admin/historial.rs) y su proceso, con los del
 #    punto 4. Tiene que haber cero. Tampoco un arranque con la sesion (clave Run) ni un icono de
-#    bandeja apuntado de ReWALL-test*.
+#    bandeja apuntado de ReWALL-test*, ni el registro de sus avisos (AppUserModelId en HKLM) o lo que
+#    Windows apunta de ellos en el usuario.
 # 6. Recogida de eventos de WFP (tests/admin/servicio_descartes.rs): igual que antes de los tests, con sus
 #    palabras clave. Si no, se deja como estaba y es un fallo: la tenia que dejar asi el test.
 # 7. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
@@ -162,7 +163,11 @@ try {
     $values = @($run.PSObject.Properties | Where-Object { $_.Name -like 'ReWALL-test*' })
     $icons = @(Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction Stop | Where-Object {
         $_.GetValue('ExecutablePath') -like '*ReWALL-test*' })
-    $uiLeft = $values.Count + $icons.Count
+    $toasts = @(Get-ChildItem 'HKLM:\SOFTWARE\Classes\AppUserModelId' -ErrorAction SilentlyContinue)
+    $toasts += @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings' -ErrorAction SilentlyContinue)
+    $toasts += @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications\Backup' -ErrorAction SilentlyContinue)
+    $toasts = @($toasts | Where-Object { $_.PSChildName -like 'ReWALL-test*' })
+    $uiLeft = $values.Count + $icons.Count + $toasts.Count
 }
 catch {
     $uiLeft = -1
@@ -171,10 +176,10 @@ if ($uiLeft -lt 0) {
     $uiLine = 'RESTOS: no se pudieron comprobar los de la interfaz'
 }
 elseif ($uiLeft -eq 0) {
-    $uiLine = 'RESTOS: 0 de la interfaz (arranques con la sesion e iconos de bandeja apuntados)'
+    $uiLine = 'RESTOS: 0 de la interfaz (arranques con la sesion, iconos de bandeja y avisos apuntados)'
 }
 else {
-    $uiLine = "RESTOS: de la interfaz, $uiLeft entre arranques e iconos apuntados: QUEDAN RESTOS"
+    $uiLine = "RESTOS: de la interfaz, $uiLeft entre arranques, iconos y avisos apuntados: QUEDAN RESTOS"
 }
 Add-Content -Path $log -Value $uiLine -Encoding ASCII
 
