@@ -7,7 +7,8 @@
 //! cargo run --release --manifest-path scripts/logo/Cargo.toml -- <svg> <lado> <png>
 //! ```
 //!
-//! Los tamaños de 16 a 24 px salen del SVG pequeño: el grande no se lee ahí.
+//! Los tamaños pequeños salen de su propio SVG: el grande no se lee ahí. Hasta 24 px en general; en el
+//! icono de servicio parado, hasta 20, porque su «×», dibujada píxel a píxel, se ve a cuadros a partir de 24.
 
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::Tree;
@@ -19,23 +20,27 @@ type Resultado<T> = Result<T, Box<dyn Error>>;
 /// Los que usa Windows entre el 100 % y el 300 % de escala, y 256 para el Explorador.
 const LADOS: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
 
-/// Icono, SVG de 16 a 24 px y SVG del resto. Los de la bandeja usan siempre el pequeño.
-const ICONOS: [(&str, &str, &str); 4] = [
-    ("rewall.ico", "rewall-pequeno.svg", "rewall.svg"),
+/// Icono, SVG pequeño, SVG grande y el último tamaño que sale del pequeño. Los de la bandeja parten del logo
+/// pequeño en todos.
+const ICONOS: [(&str, &str, &str, u32); 4] = [
+    ("rewall.ico", "rewall-pequeno.svg", "rewall.svg", 24),
     (
         "bandeja-activo.ico",
         "rewall-pequeno.svg",
         "rewall-pequeno.svg",
+        24,
     ),
     (
         "bandeja-bloqueos.ico",
         "bandeja-bloqueos.svg",
         "bandeja-bloqueos.svg",
+        24,
     ),
     (
         "bandeja-parado.ico",
         "bandeja-parado.svg",
-        "bandeja-parado.svg",
+        "bandeja-parado-grande.svg",
+        20,
     ),
 ];
 
@@ -55,10 +60,10 @@ fn main() -> Resultado<()> {
 fn generar(solo_comprobar: bool) -> Resultado<()> {
     let logo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/logo");
     let mut viejos = Vec::new();
-    for (nombre, pequeno, grande) in ICONOS {
+    for (nombre, pequeno, grande, hasta) in ICONOS {
         let mut imagenes = Vec::new();
         for lado in LADOS {
-            let svg = if lado <= 24 { pequeno } else { grande };
+            let svg = if lado <= hasta { pequeno } else { grande };
             imagenes.push(dibujar(&logo.join(svg), lado)?);
         }
         let nuevo = ico(&imagenes)?;
