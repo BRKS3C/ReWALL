@@ -6,8 +6,9 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
-- **Último hito**: prompt 32b, fondos y apariencia (`feat/fondos`, fusionada en `main`; informe
-  `tests/reports/2026-12-23-feat-fondos.md`).
+- **Último hito**: prompt 33, **aceptación de la fase 2**: CA7–CA13 cumplidos en Windows 11 y Windows 10
+  (`feat/fase2-aceptacion`, fusionada; informe `tests/reports/2026-12-23-feat-fase2-aceptacion.md`).
+- **Antes**: prompt 32b, fondos y apariencia (`feat/fondos`, informe `tests/reports/2026-12-23-feat-fondos.md`).
 - **Hito anterior**: prompt 32, la ventana «Por qué» (`feat/ventana`, informe
   `tests/reports/2026-12-23-feat-ventana.md`).
 - **Antes**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
@@ -60,22 +61,21 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   historial, que sobrevive a un reinicio, y decide cuándo avisar (D28: solo lo de salida). Se consulta por el pipe; la
   bandeja cuenta los avisos y enseña los *toast* (prompt 31). Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
   reposo, 2,9 MB y 0,04 % de un núcleo (R35). LocalSystem con un solo privilegio (D7, comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
-  instalado**. **Sin probar**: un arranque del PC con él puesto, que vuelva a
-  conectar si BFE se cae de verdad (solo con un PC falso), y Windows 10 (prompt 33).
+  instalado**. Probado en Windows 10 con reinicio (prompt 33). **Sin probar**: que vuelva a
+  conectar si BFE se cae de verdad (solo con un PC falso).
 - **Bandeja** (prompt 30, fusionada): `rewall-ui.exe` pone el icono, que dice si el servicio funciona, si hay
   bloqueos nuevos o si está parado o no responde, con menú propio accesible. `rewall service install` la deja
   arrancando con la sesión y `uninstall` la quita entera. En este PC **no está instalada**. **Sin probar**:
-  Windows 10 (prompt 33), un lector de pantalla real (solo el árbol de UI Automation), escalas mayores del 100 %
-  en pantalla y el reinicio del Explorador (solo con su mensaje).
+  un lector de pantalla real (solo el árbol de UI Automation), escalas mayores del 100 % en pantalla y el
+  reinicio del Explorador (solo con su mensaje).
 - **Avisos** (prompt 31, fusionada): la bandeja enseña un *toast* por programa con la explicación, lo pone al día
   sin volver a enseñarlo y junta varios en un resumen. «Silenciar este programa» funciona con la bandeja abierta
-  o cerrada. `uninstall` quita el registro, los avisos y lo que Windows apuntó. **Sin probar**: Windows 10, «No
+  o cerrada. `uninstall` quita el registro, los avisos y lo que Windows apuntó. **Sin probar**: «No
   molestar» activado, un lector de pantalla con el aviso y los avisos de otro usuario sin su bandeja (caducan
   solos a los 3 días).
 - **Named pipe** (prompts 21 a 23, 28 y 29): el servicio lo atiende (estado, historial, explicar, avisos y
-  silenciar) y `rewall log`, `status` y `why` le preguntan sin administrador. **Sin probar**: el rechazo de
-  una conexión por la red (SMB está deshabilitado en este PC; va en el prompt 33) y dos usuarios a la vez
-  contra el servicio de verdad.
+  silenciar) y `rewall log`, `status` y `why` le preguntan sin administrador. El rechazo por la red, probado en
+  Windows 10. **Sin probar**: dos usuarios a la vez contra el servicio de verdad.
 - **Límites a resolver**: el servicio es LocalSystem y no ve lo instalado solo para un usuario (su `HKCU` es
   otro): **antes de ofrecer borrar nada** (fase 4) hay que resolverlo.
 - **Para que lo mire el usuario** (prompts 18 a 21, 26, 27 y 30):
@@ -94,17 +94,34 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
 - **Ventana** (prompt 32, fusionada): `rewall-ui.exe --window`, en Slint, con la lista de bloqueos, la
-  explicación de `rewall why --last`, silenciar y «Acerca de». **Sin probar**: Windows 10, una máquina sin
-  OpenGL, Windows en inglés, contraste alto y 200 % reales (solo simulados) y un lector de pantalla. Para el
+  explicación de `rewall why --last`, silenciar y «Acerca de». Probada en Windows 10, sin OpenGL y en inglés.
+  **Sin probar**: contraste alto y 200 % reales (solo simulados) y un lector de pantalla. Para el
   usuario: I95–I98 de `THREAT-MODEL.md`, con `(assumed)`.
 - **Apariencia** (prompt 32b, D31): página «Apariencia» con los siete fondos quietos y los temas Como
   Windows, Claro, Oscuro y Modo hacker; Mica con «El de Windows»; ajustes por usuario que desinstalar quita.
   Medido: CPU 0 en reposo y 89–103 MB con la ventana abierta. **Para que lo mire el usuario**: el aspecto
   (capturas en `Escritorio\ReWALL-capturas`; delegó el visto bueno) e I99–I102 de `THREAT-MODEL.md`, con
   `(assumed)`.
-- **Siguiente paso**: `prompts/33-aceptacion-fase2.md`.
+- **Para que lo mire el usuario** (prompt 33):
+  - el visto bueno del aspecto: capturas en `Escritorio\ReWALL-capturas` (con las de Windows 10);
+  - en Windows 10 fallan 9 tests unitarios y 1 de administrador que dan por hecho este PC (lista en el informe):
+    ¿se hacen portables? Cambiar lo que esperan necesita su aprobación;
+  - la máquina virtual (14 GB) y la ISO (6 GB) siguen en `C:\VMs`, y VirtualBox instalado.
+- **Siguiente paso**: `prompts/34-auditoria-fase2.md`. Pide su aprobación antes de lanzar agentes.
 
 ## Historial
+
+### 2026-12-23 — Prompt 33: aceptación de la fase 2
+
+- **CA7–CA13 cumplidos** en Windows 11 y Windows 10 22H2 (máquina virtual en VirtualBox, preparada en el
+  prompt por Claude: el usuario delegó las decisiones). `feat/fase2-aceptacion`, fusionada en `main`.
+- **Un fallo de verdad**: los `.exe` no arrancaban en un Windows recién instalado (faltaba `VCRUNTIME140.dll`);
+  la biblioteca de C va ahora dentro (D32). También, la miniatura de «Lluvia» sin OpenGL.
+- CA10: tras 30 min en reposo, servicio 12,9 MB y bandeja 15,1 MB, con la CPU a cero; 15,3 y 2,9 MB después de
+  una ráfaga.
+- 875 tests y 81 de administrador en verde en Windows 11; en Windows 10, 80 de 81 de administrador (el otro pide
+  un Windows que no esté en inglés).
+- **Sin probar**: lector de pantalla y contraste alto reales, dos usuarios a la vez, escalas en Windows 10.
 
 ### 2026-12-23 — Prompt 32b: fondos y apariencia
 

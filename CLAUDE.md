@@ -348,6 +348,8 @@ fallo y devuelve su código de salida).
 ## Entorno
 
 - **Equipo**: Windows 11 Pro, Ryzen 5 5600 y 32 GB de RAM.
+- **Windows 10**: máquina virtual `ReWALL-Win10` en VirtualBox, con `scripts/vm/vm.sh` (receta en
+  `SKILLS.md`, "Windows 10 en máquina virtual").
 - **Herramientas**: Rust 1.100.1 (stable, MSVC), Visual Studio 2022 Build Tools (MSVC 14.44),
   git y gh (cuenta `BRKS3C`). Shells: PowerShell 5.1 y Git Bash.
 - **Trampas conocidas** (detalle en el `SKILLS.md` de ProDOCS):

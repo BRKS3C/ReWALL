@@ -603,6 +603,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-23 | **D29**: los avisos son de una aplicación sin empaquetar (AUMID `ReWALL` y activador COM en `HKLM`), y desde un aviso solo se puede silenciar: nunca dejar pasar tráfico. La interfaz no arranca con integridad baja y abre a SYSTEM la consulta de su propio proceso | Elección de Claude (prompt 31), sobre la documentación de Microsoft y probado: es la forma de que un clic llegue con la bandeja cerrada. Cualquier programa del usuario puede llamar al activador (N2), así que lo que deje pasar tráfico se confirma en la ventana. Sin lo de integridad y DACL, el clic no funcionaba y un proceso aislado podía dejar sin bandeja al usuario |
 | 2026-12-23 | **D30**: con Windows en claro, la ventana usa la **variante clara del tema propio** (mismo dibujo, verde `#007A41`), no el aspecto de Windows | R39 pide claro y oscuro y D25 solo describía el oscuro. Elegido por Claude en el prompt 32 y **aprobado por el usuario** con las capturas |
 | 2026-12-23 | **D31**: la página «Apariencia» elige fondo y tema. Tema **Como Windows** (de fábrica: el propio, claro u oscuro según Windows, D30), **Claro**, **Oscuro** y **Modo hacker** (fósforo verde sobre negro, todo en letra de máquina). Con el fondo «El de Windows» los colores son los de Windows 11 y, donde exista, **Mica**. Los ajustes van en `%LOCALAPPDATA%\ReWALL\settings.json` de cada usuario y desinstalar los quita de todos los perfiles. Las celdas de `muro` y el sol de `rejilla` son el escudo del logo (D24). Nombres visibles: «Liso», «Radar de puertos», «El de Windows» | Delegado por el usuario (prompt 32b: «decide lo que veas mejor»). Falta su visto bueno al aspecto |
+| 2026-12-23 | **D32**: la biblioteca de C va **dentro** de los `.exe` (`crt-static`, `.cargo/config.toml`) | En un Windows recién instalado no arrancaban sin el redistribuible de Visual C++ (R41). Encontrado en la aceptación (prompt 33) |
 
 ## Fases
 
@@ -633,7 +634,8 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
 - Desglose aprobado por el usuario el 2026-12-22: prompts 16 a 35, en `prompts/README.md`. El mismo
   día pidió el logo, el estilo y los fondos: hechos en los prompts 17b y 17c (D24, D25), y 32b.
 - Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
-  y la bandeja cumplen R35 (medido): CA7–CA13.
+  y la bandeja cumplen R35 (medido): CA7–CA13. **Aceptada en el prompt 33** (2026-12-23), en Windows 11 y
+  Windows 10 (`tests/reports/2026-12-23-feat-fase2-aceptacion.md`); quedan la auditoría (34) y el cierre (35).
 - **Bloques repetidos** (visto en la aceptación de la fase 1; hecho en el prompt 20): los descartes
   de filtros que ya no existen (caso G) se juntan en uno por programa, destino, capa y dirección, que
   suma las veces y dice cuántos filtros eran (`DropGroup::gone_filters`, hasta 64; a partir de ahí,
