@@ -5,7 +5,7 @@ use rewall_diag::{
 };
 
 use crate::args::StatusArgs;
-use crate::system::{System, SystemError};
+use crate::system::System;
 use crate::texts;
 use crate::{Io, copy_name, exit, read_copy, read_live};
 
@@ -24,19 +24,7 @@ pub(crate) fn run(args: &StatusArgs, io: &mut Io<'_>, sys: &dyn System) -> u8 {
         None => match read_live(sys, io) {
             Ok(snapshot) => {
                 let events = match sys.event_collection() {
-                    Ok(status) => match status.is_collecting() {
-                        Some(true) => EventCollection::On {
-                            keywords: if status.has_default_keywords() {
-                                Vec::new()
-                            } else {
-                                status.keyword_names()
-                            },
-                        },
-                        Some(false) => EventCollection::Off,
-                        None => EventCollection::Unknown {
-                            reason: SystemError::NoOptionValue,
-                        },
-                    },
+                    Ok(status) => EventCollection::of(&status),
                     Err(reason) => EventCollection::Unknown { reason },
                 };
                 (snapshot, StateSource::Live, events)

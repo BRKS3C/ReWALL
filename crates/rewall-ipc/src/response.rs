@@ -29,8 +29,10 @@ pub enum Response {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Notice {
-    /// Un programa bloqueado. Con el `id` de un aviso anterior, lo pone al día.
+    /// Un programa bloqueado.
     Block(Box<BlockEntry>),
+    /// El bloqueo de un aviso anterior, con más veces: se pone al día sin volver a enseñarlo.
+    Update(Box<BlockEntry>),
     /// Varios a la vez, en un solo aviso.
     Many {
         blocks: Vec<BlockBrief>,
