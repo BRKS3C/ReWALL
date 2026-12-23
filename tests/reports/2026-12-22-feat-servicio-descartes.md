@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-22
 - **Rama**: `feat/servicio-descartes`
-- **Commit probado**: `0f13e61`
+- **Commit probado**: `19fc9f9`
 - **Qué cambia**: el servicio recibe los descartes de WFP y explica cada grupo una vez, y enciende la recogida de
   eventos si está apagada; al quitar ReWALL queda como estaba.
 
