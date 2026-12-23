@@ -6,6 +6,8 @@ invariantes I23–I27, y añadió N1 a `Not wanted`. El 2026-12-22 (prompt 14c7)
 añadidos de los prompts 10c a 13 (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó los
 de los prompts 14c1 a 14c6 (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26, I28, I33, I34,
 I37 e I38), y también la superficie S7, N2 y los cambios de System, W1, S2 e I46 (prompt 23).
+El 2026-12-23 (prompt 29b) aprobó lo que añade el servicio: System, P2, A9, A10, las superficies S8 a
+S11 (I59–I77), los cambios de I9, I10, I28, I47, G1 y S7, y la ampliación de N2.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -17,13 +19,13 @@ producto y ofrece el arreglo. Se publicará como `.exe` para cualquier PC y usua
 administrador, o sin ella con `--state <copia de netsh>`), el lector de `netsh wfp show state`,
 el motor de diagnóstico (Rust puro) y `rewall-sys`, el único crate con `unsafe`, que consulta
 Windows: rutas, archivos, servicios, registro e identidad del programa (versión y firma).
-De la fase 2 ya hay dos piezas, que todavía no usa ningún programa: el protocolo del named pipe
-(`rewall-ipc`, S6) y el propio pipe `\\.\pipe\ReWALL` (`rewall_sys::pipe`, S7).
+De la fase 2 ya está el servicio `ReWALL` (LocalSystem, un solo privilegio): recibe los descartes,
+explica cada bloqueo, guarda el historial y atiende el named pipe `\\.\pipe\ReWALL` (`rewall-ipc`, S6;
+`rewall_sys::pipe`, S7). Le preguntan `rewall status`, `why` y `log`, sin administrador.
 
-Piezas previstas, todavía sin código (no son superficies): el servicio de Windows como
-LocalSystem (fase 2), que atenderá el named pipe, leerá y escribirá WFP y se suscribirá a los
-descartes; la bandeja y la ventana por usuario; las reglas propias (fase 3), y borrar o desactivar
-filtros ajenos con confirmación y copia previa (fase 4, D11).
+Piezas previstas, todavía sin código (no son superficies): la bandeja y la ventana por usuario; las
+reglas propias (fase 3), y borrar o desactivar filtros ajenos con confirmación y copia previa (fase 4,
+D11).
 
 No se publica: `tests/` (crate `rewall-tests`, fixtures y golden), `scripts/`, `prompts/` y
 `crates/*/examples/`. `scripts/claude-admin/` no es parte de ReWALL:
@@ -41,7 +43,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 - P2 Programas que se ejecutan con la cuenta del usuario (malware; D11 en `PLANS.md`).
   Controls: todo lo de P1, más el perfil y el `HKCU` del usuario, las copias de `show state` que
   se pasen con `--state`, los trabajos de `%LOCALAPPDATA%\ClaudeAdmin` y, en la fase 2, la
-  ventana de ReWALL. Trusted for: nada; nunca para conseguir que ReWALL permita tráfico.
+  ventana de ReWALL. Puede preguntar al servicio como cualquier programa de su sesión. Trusted for:
+  nada; nunca para conseguir que ReWALL permita tráfico.
 - P3 Quien escribe filtros, proveedores, subcapas y eventos de WFP: otros cortafuegos, VPN,
   antivirus, el Firewall de Windows y los restos de productos desinstalados. Controls: nombres,
   descripciones, claves, pesos, flags, `serviceName`, condiciones (rutas `ALE_APP_ID`, también
@@ -73,6 +76,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   `\Claude\AdminRunner` o sus archivos ejecuta código elevado.
 - A8 La privacidad: el estado de WFP tiene rutas de usuario, SID y el nombre del equipo, y nada
   sale del PC.
+- A9 El historial de cada usuario, con las rutas de sus programas.
+- A10 Que el servicio siga vigilando y atendiendo.
 
 ## Wanted
 - W1 Un programa (P2) o una cuenta sin administrador (P1) consigue que ReWALL lo desbloquee, o
@@ -109,7 +114,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   2026-12-20 (prompt 10b2); `scripts/claude-admin/README.md`, "Riesgo".
 - N2 Un programa que se ejecuta con la cuenta del usuario (P2) maneja la ventana de ReWALL, se mete
   en su proceso, la cierra, ocupa las conexiones de ese usuario o reutiliza el número de un proceso
-  suyo. Reason: Windows no separa los programas de una misma cuenta. Siguen contando que lo consiga
+  suyo, o gasta los puntos de su usuario y deja a la interfaz con «ocupado». Reason: Windows no
+  separa los programas de una misma cuenta. Siguen contando que lo consiga
   otra cuenta (P1) o la red, y que un programa pida el cambio al pipe sin pasar por la interfaz (W1).
   Source: D11 en `PLANS.md`.
 
@@ -177,10 +183,13 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I8 Ningún texto con un carácter nulo dentro llega a la API de Windows. Enforced:
     `crates/rewall-sys/src/lib.rs` `wide`.
   - I9 Un nombre de servicio se valida (como mucho 256 caracteres, sin `/` ni `\`) antes de
-    consultarlo. Enforced: `crates/rewall-sys/src/services.rs` `service_state`.
+    consultarlo o de abrir su clave. Enforced: `crates/rewall-sys/src/services.rs` `service_state`,
+    `wide_name`; `crates/rewall-sys/src/service/parameters.rs` `open`.
   - I10 El registro se lee solo con `KEY_READ` y con límites: `MAX_SUBKEYS` entradas por vista,
     valores de `MAX_VALUE_BYTES` y textos de `MAX_TEXT_CHARS`. Enforced:
     `crates/rewall-sys/src/registry.rs` `uninstall_entries`, `RegKey::subkeys`, `RegKey::string`.
+    La única escritura es un número que el servicio apunta en la clave `Parameters` de su propio
+    servicio. Enforced: `crates/rewall-sys/src/service/parameters.rs` `set_parameter`.
   - I11 Los handles de Windows se liberan con `Drop`. Enforced:
     `crates/rewall-sys/src/services.rs` `ScHandle`, `crates/rewall-sys/src/registry.rs` `RegKey`,
     `crates/rewall-sys/src/files.rs` `OwnedHandle`.
@@ -211,7 +220,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I28 La lectura de WFP en vivo no cambia nada: sesión normal (no dinámica) y transacción de
     solo lectura; el motor, los handles de enumeración, la transacción y la memoria de WFP se
     liberan con `Drop`. Enforced: `crates/rewall-sys/src/wfp/mod.rs` `Engine::open`,
-    `Engine::snapshot`, `EnumHandle`, `ReadTransaction`, `FwpMemory`. La única
+    `Engine::snapshot`, `EnumHandle`, `ReadTransaction`, `FwpMemory`. Lo que se publica solo
+    cambia una cosa, la recogida de eventos de red (`crates/rewall-sys/src/wfp/events.rs`
+    `set_event_collection`, I76). La otra
     excepción es `wfp::test_support` (feature `test-support`, que solo activa `admin-tests` de
     `rewall-tests` y no se publica): una sesión
     dinámica con el proveedor y la subcapa de los tests y un único bloqueo fijo de TCP a
@@ -379,9 +390,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-ipc/src/change.rs` `UnverifiedChange::authorize`,
     `crates/rewall-sys/src/pipe/verify.rs` `VerifiedUi`.
   - I47 La ruta que manda un cliente es solo texto: el servicio la compara y nunca la abre, tampoco a
-    través de un `SystemProbe` (W3). Hoy es una regla escrita en el tipo; la cumplirá el servicio
-    (prompt 28) (assumed). Enforced: `crates/rewall-ipc/src/program.rs` `ProgramPath` (sin
-    `AsRef<Path>`).
+    través de un `SystemProbe` (W3). Enforced: `crates/rewall-ipc/src/program.rs` `ProgramPath` (sin
+    `AsRef<Path>`), `crates/rewall-service/src/server/limits.rs` `Timed::nt_to_dos_path`.
   - I48 Una entrada del historial demasiado grande no esconde a las demás: pasan a otra página, y la que
     no cabe ni sola se cuenta (assumed). Enforced: `crates/rewall-ipc/src/response.rs`
     `HistoryPage::fill`.
@@ -443,12 +453,95 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   `CreateFileW` sobre el pipe, `OpenProcess`, `OpenProcessToken`, `QueryServiceStatusEx` y
   `WTSQuerySessionInformationW`.
 - sin probar: el rechazo real de una conexión por la red (I50; en el PC de desarrollo SMB está
-  deshabilitado; prompt 33) y el servicio de verdad como servidor (I55; prompts 24 a 29).
+  deshabilitado; prompt 33).
+
+### S8 El servicio atendiendo el pipe (prompts 28 y 29)
+- paths: `crates/rewall-service/src/server/**`
+- reached by: P1, P2, P4
+- input: las peticiones de cualquier proceso de una sesión interactiva (estado, historial, explicar,
+  suscribirse y cambios), cuántas, a qué ritmo y la ruta del programa que mandan.
+- invariants:
+  - I59 Quién pregunta lo dice Windows y se contrasta con el token de la conexión antes de atender
+    nada. Enforced: `crates/rewall-sys/src/pipe/server.rs` `Connection::authenticate`;
+    `crates/rewall-service/src/server/mod.rs` `Server::serve`.
+  - I60 Solo la interfaz cambia algo (I52). Enforced: `crates/rewall-service/src/server/mod.rs`
+    `Server::change`; `crates/rewall-service/src/server/live.rs` `Piped::authorize`.
+  - I61 La ruta que manda un cliente no se abre (cumple I47). Enforced:
+    `crates/rewall-service/src/server/limits.rs` `Timed`.
+  - I62 Quien no es administrador no recibe rutas de programas ajenos. Enforced:
+    `crates/rewall-service/src/server/privacy.rs` `entry`, `status`, `diagnosis`.
+  - I63 Lo que cuesta preguntar tiene tope: 40 puntos por usuario y 4 por segundo, un trabajo caro a
+    la vez, 5 s de plazo y 16 avisos pendientes por dueño. Enforced:
+    `crates/rewall-service/src/server/limits.rs` `Budget`, `Slot`;
+    `crates/rewall-service/src/server/mod.rs` `WORK_LIMIT`; `crates/rewall-service/src/server/hub.rs`
+    `MAX_PENDING`.
+- sinks: las respuestas y los avisos que salen por el pipe, las consultas al sistema (S2) y el cambio
+  de `silenciar`.
+
+### S9 Instalación del servicio (prompt 24)
+- paths: `crates/rewall-service/src/setup/**`, `crates/rewall-sys/src/service/**`
+- reached by: P5, P1
+- input: los programas de al lado de `rewall.exe`, lo que ya haya con el nombre del servicio o de su
+  carpeta y los programas de la carpeta que un usuario tenga en marcha al quitarlo.
+- invariants:
+  - I64 El servicio tiene un solo privilegio y SID propio, y su ruta va entre comillas. Enforced:
+    `crates/rewall-service/src/setup/mod.rs` `PRIVILEGES`;
+    `crates/rewall-sys/src/service/manage.rs` `Service::configure`, `quoted`.
+  - I65 `%ProgramFiles%` sale del registro, no del entorno. Enforced:
+    `crates/rewall-service/src/setup/mod.rs` `Setup::of_this_pc`.
+  - I66 Los programas se leen con I23 antes de crear nada. Enforced:
+    `crates/rewall-service/src/setup/mod.rs` `build`.
+  - I67 Solo se borra un servicio que ejecuta el programa de ReWALL y una carpeta que no es un enlace.
+    Enforced: `crates/rewall-service/src/setup/mod.rs` `runs`, `has_folder`.
+  - I68 Un usuario sin administrador no puede impedir que se quite el servicio. Enforced:
+    `crates/rewall-service/src/setup/mod.rs` `uninstall`, `remove_folder`.
+- límite: quien pueda cambiar los programas de al lado de `rewall.exe` ya puede cambiar `rewall.exe`.
+- sinks: `CreateServiceW`, la copia a `%ProgramFiles%` y el borrado de archivos y del servicio.
+
+### S10 Historial del servicio (prompt 26)
+- paths: `crates/rewall-service/src/history/**`, `crates/rewall-sys/src/private_folder.rs`
+- reached by: P1, P2, P3
+- input: los descartes y sus explicaciones (datos de P1 y P3), y lo que haya en `%ProgramData%\ReWALL`
+  antes de arrancar.
+- invariants:
+  - I69 La carpeta se crea con dueño y ACL de una vez, y si ya existe solo se usa con esos exactos y
+    sin ser un enlace. Enforced: `crates/rewall-sys/src/private_folder.rs`
+    `PrivateFolder::open_or_create`.
+  - I70 Cada usuario ve lo suyo y lo del sistema. Enforced: `crates/rewall-service/src/history/mod.rs`
+    `Viewer::sees`.
+  - I71 Como mucho 10 MB en disco y 2 MiB en memoria, y si falta sitio sale lo del que más ocupa.
+    Enforced: `crates/rewall-service/src/history/mod.rs` `MAX_BYTES`, `MAX_MEMORY`, `make_room`,
+    `trim_memory`.
+- límite conocido: cualquiera puede crear la carpeta antes y dejarlo sin historial en disco (`status`
+  lo dice).
+- sinks: los archivos `history-<n>.jsonl` y las páginas del historial que salen por el pipe.
+
+### S11 Vigilancia y avisos (prompts 25 y 27)
+- paths: `crates/rewall-service/src/watch/**`, `crates/rewall-service/src/alerts/**`,
+  `crates/rewall-service/src/desk/**`, `crates/rewall-service/src/collection.rs`
+- reached by: P1, P3
+- input: los descartes en vivo, sin tope de ritmo, y las rutas de programa que llevan.
+- invariants:
+  - I72 Solo mira programas con `LiveProbe` (I6, I23). Enforced:
+    `crates/rewall-service/src/watch/live.rs` `LiveSystem`.
+  - I73 Los grupos y la espera tienen tope, con turnos entre usuarios. Enforced:
+    `crates/rewall-service/src/watch/mod.rs` `MAX_GROUPS`, `MAX_GROUP_BYTES`;
+    `crates/rewall-service/src/watch/waiting.rs` `Waiting`.
+  - I74 El trabajo de explicar tiene tope. Enforced: `crates/rewall-service/src/watch/effort.rs`
+    `Effort`.
+  - I75 Un filtro solo se da por desaparecido si WFP lo confirma (completa I33). Enforced:
+    `crates/rewall-service/src/watch/state.rs` `State`.
+  - I76 La única escritura en WFP es encender la recogida de eventos. Enforced:
+    `crates/rewall-service/src/watch/mod.rs` `keep_collecting`.
+  - I77 La recogida solo se enciende con la nota ya guardada, y al quitar ReWALL queda como estaba.
+    Enforced: `crates/rewall-service/src/collection.rs` `note_was_off`, `restore`.
+- sinks: `set_event_collection`, el historial (S10) y los avisos (S8).
 
 ## Global invariants
 - G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:
   `#![forbid(unsafe_code)]` en `crates/rewall-model/src/lib.rs`, `crates/rewall-netsh/src/lib.rs`,
   `crates/rewall-diag/src/lib.rs`, `crates/rewall-ipc/src/lib.rs` (assumed),
+  `crates/rewall-service/src/lib.rs`, `crates/rewall-service/src/main.rs`,
   `crates/rewall-cli/src/lib.rs` y `crates/rewall-cli/src/main.rs`.
 - G2 `SystemProbe` nunca toca la red, y "no se pudo comprobar" (`ProbeError`) no es lo mismo que
   "no existe". Enforced: `crates/rewall-model/src/probe.rs` `SystemProbe`,
