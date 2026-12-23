@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-23
 - **Rama**: `feat/servicio-avisos`
-- **Commit probado**: `e13161c`
+- **Commit probado**: `9f0d3ea`
 - **Qué cambia**: el servicio decide cuándo avisar de un bloqueo (`alerts` y `desk`, D28) y explica
   primero los programas instalados (`Protected`). Todavía no entrega los avisos a nadie.
 
@@ -31,7 +31,7 @@ entra en el paquete: `avisos.rs` se leyó aparte.
 | Lo que esperaba y lo avisado tenían tope de cuenta, no de bytes (R35) | 256 KiB cada uno |
 | Lo que un resumen solo contaba se daba por avisado: un programa real podía no salir nunca | solo lo nombrado cuenta como avisado; el resto sale si se repite |
 
-En la segunda pasada se leyó entero el commit del arreglo (`e13161c`); lo demás no había cambiado.
+En la segunda pasada se leyó entero el commit del arreglo (`9f0d3ea`); lo demás no había cambiado.
 
 **Límite que queda** (`PLANS.md`, "Servicio (fase 2)"): mientras otro programa de la misma cuenta
 invente miles, uno sin firmar y fuera de Archivos de programa y `System32` puede quedarse sin

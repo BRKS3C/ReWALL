@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-23
 - **Rama**: `feat/fondos`
-- **Commit probado**: `ee30c0a`
+- **Commit probado**: `f3e7480`
 - **Qué cambia**: página «Apariencia» en la ventana (siete fondos quietos de D25 y cuatro temas), Mica con el
   fondo de Windows, ajustes por usuario y su borrado al desinstalar (prompt 32b).
 
