@@ -64,7 +64,7 @@ pub use noise::{
     is_inbound_block,
 };
 pub use query::{NULL_SID, Query, Truth};
-pub use render::{TextOptions, render_text, render_text_with};
+pub use render::{Actions, Explanation, TextOptions, explanation, render_text, render_text_with};
 pub use simulate::simulate_layer;
 pub use status::{
     EventCollection, HistoryProblem, HistoryStatus, ProviderStatus, StateSource, StatusReport,

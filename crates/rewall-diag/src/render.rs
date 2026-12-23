@@ -50,14 +50,84 @@ pub fn render_text(diagnosis: &Diagnosis, lang: Lang) -> String {
 
 /// Como [`render_text`], con opciones: los detalles, la orden que los enseña y más notas.
 pub fn render_text_with(diagnosis: &Diagnosis, lang: Lang, options: &TextOptions) -> String {
+    let explanation = explanation(diagnosis, lang, options);
     let mut out = String::new();
+    out.push_str(&explanation.headline);
+    out.push('\n');
+    if let Some(actions) = &explanation.actions {
+        out.push('\n');
+        for (label, values) in &explanation.rows {
+            put_row(&mut out, label, values);
+        }
+        heading(&mut out, summary::what_to_do_heading(lang));
+        for (i, text) in actions.items.iter().enumerate() {
+            let marker = if actions.numbered {
+                format!("{}.", i + 1)
+            } else {
+                "-".to_owned()
+            };
+            list_item(&mut out, &marker, text);
+        }
+    }
+    if !explanation.notes.is_empty() {
+        heading(&mut out, summary::notes_heading(lang));
+        for note in &explanation.notes {
+            list_item(&mut out, "-", note);
+        }
+    }
+    if let Some(details) = &explanation.details {
+        out.push_str(details);
+    }
+    out
+}
+
+/// La explicación troceada: lo mismo que dice [`render_text_with`], sin colocar, para quien lo
+/// dibuja (la ventana). Los textos ya van limpios ([`crate::display_text`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Explanation {
+    /// El titular (`java.exe no tiene internet.`), o que no hay nada que explicar.
+    pub headline: String,
+    /// Las filas, con su etiqueta. Cada valor es un párrafo.
+    pub rows: Vec<(String, Vec<String>)>,
+    /// `None` si no hay nada que explicar.
+    pub actions: Option<Actions>,
+    pub notes: Vec<String>,
+    /// La sección "Detalles", tal como la pinta la consola.
+    pub details: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actions {
+    /// Se numeran: son órdenes a elegir, no la frase de que no hay ninguna.
+    pub numbered: bool,
+    pub items: Vec<String>,
+}
+
+impl Explanation {
+    fn row(&mut self, lang: Lang, label: Label, values: &[String]) {
+        if !values.is_empty() {
+            let values = values.iter().map(|v| display_text(v)).collect();
+            self.rows.push((label.text(lang).to_owned(), values));
+        }
+    }
+}
+
+/// Lo que se explica de `diagnosis`, en el idioma `lang`.
+pub fn explanation(diagnosis: &Diagnosis, lang: Lang, options: &TextOptions) -> Explanation {
+    let mut explanation = Explanation::default();
     let program = program_name(lang, diagnosis);
+    let notes = |explanation: &mut Explanation| {
+        let own = diagnosis.notes.iter().map(|note| notes::note(lang, note));
+        explanation.notes = own
+            .chain(options.extra_notes.iter().cloned())
+            .map(|note| display_text(&note))
+            .collect();
+    };
 
     if diagnosis.verdict == Verdict::Unknown {
-        out.push_str(summary::nothing_to_explain(lang));
-        out.push('\n');
-        write_notes(&mut out, lang, diagnosis, options);
-        return out;
+        explanation.headline = summary::nothing_to_explain(lang).to_owned();
+        notes(&mut explanation);
+        return explanation;
     }
 
     let inbound = diagnosis
@@ -67,15 +137,9 @@ pub fn render_text_with(diagnosis: &Diagnosis, lang: Lang, options: &TextOptions
         .or_else(|| diagnosis.query.as_ref().and_then(|q| q.direction))
         == Some(Direction::Inbound);
     let who = headline_name(diagnosis, program);
-    out.push_str(&display_text(&summary::headline(
-        lang,
-        diagnosis.verdict,
-        inbound,
-        &who,
-    )));
-    out.push_str("\n\n");
+    explanation.headline = display_text(&summary::headline(lang, diagnosis.verdict, inbound, &who));
 
-    let mut row = |label: Label, values: &[String]| row(&mut out, lang, label, values);
+    let mut row = |label: Label, values: &[String]| explanation.row(lang, label, values);
     row(Label::Program, &program_lines(lang, diagnosis, program));
     if let Some(connection) = &diagnosis.connection {
         row(Label::Connection, &[summary::connection(lang, connection)]);
@@ -134,35 +198,33 @@ pub fn render_text_with(diagnosis: &Diagnosis, lang: Lang, options: &TextOptions
         row(Label::Rewall, &[summary::rewall(lang, arbitration)]);
     }
 
-    heading(&mut out, summary::what_to_do_heading(lang));
-    if diagnosis.actions.is_empty() {
-        let text = summary::no_action(lang, diagnosis.verdict, diagnosis.case);
-        list_item(&mut out, "-", text);
-    }
-    for (i, action) in diagnosis.actions.iter().enumerate() {
-        list_item(
-            &mut out,
-            &format!("{}.", i + 1),
-            &summary::action(lang, action, program),
-        );
+    let mut items: Vec<String> = diagnosis
+        .actions
+        .iter()
+        .map(|action| summary::action(lang, action, program))
+        .collect();
+    let numbered = !items.is_empty();
+    if items.is_empty() {
+        items.push(summary::no_action(lang, diagnosis.verdict, diagnosis.case).to_owned());
     }
     if let Some(command) = options
         .details_command
         .as_deref()
         .filter(|_| !options.details)
     {
-        let marker = if diagnosis.actions.is_empty() {
-            "-".to_owned()
-        } else {
-            format!("{}.", diagnosis.actions.len() + 1)
-        };
-        list_item(&mut out, &marker, &summary::see_details(lang, command));
+        items.push(summary::see_details(lang, command));
     }
-    write_notes(&mut out, lang, diagnosis, options);
+    explanation.actions = Some(Actions {
+        numbered,
+        items: items.iter().map(|item| display_text(item)).collect(),
+    });
+    notes(&mut explanation);
     if options.details {
-        details(&mut out, lang, diagnosis);
+        let mut text = String::new();
+        details(&mut text, lang, diagnosis);
+        explanation.details = Some(text);
     }
-    out
+    explanation
 }
 
 /// Quién, en el titular: el nombre legible y, si es otro, el ejecutable entre paréntesis
@@ -255,7 +317,10 @@ fn primary(diagnosis: &Diagnosis) -> Option<&LayerSimulation> {
 /// Una fila con etiqueta: cada elemento de `values` empieza en una línea nueva y se parte al
 /// ancho del texto.
 fn row(out: &mut String, lang: Lang, label: Label, values: &[String]) {
-    let label = label.text(lang);
+    put_row(out, label.text(lang), values);
+}
+
+fn put_row(out: &mut String, label: &str, values: &[String]) {
     let pad = INDENT.len() + LABEL_WIDTH + GAP.len();
     let width = TEXT_WIDTH.saturating_sub(pad);
     let mut first = true;
@@ -292,19 +357,6 @@ fn list_item(out: &mut String, marker: &str, text: &str) {
         } else {
             let _ = writeln!(out, "{:pad$}{line}", "");
         }
-    }
-}
-
-fn write_notes(out: &mut String, lang: Lang, diagnosis: &Diagnosis, options: &TextOptions) {
-    if diagnosis.notes.is_empty() && options.extra_notes.is_empty() {
-        return;
-    }
-    heading(out, summary::notes_heading(lang));
-    for note in &diagnosis.notes {
-        list_item(out, "-", &notes::note(lang, note));
-    }
-    for note in &options.extra_notes {
-        list_item(out, "-", note);
     }
 }
 
