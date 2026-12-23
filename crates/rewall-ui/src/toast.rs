@@ -45,13 +45,18 @@ pub enum Message {
 pub enum Activation {
     /// "Silenciar este programa".
     Mute(BlockId),
-    /// El aviso mismo. Abrirá la ventana (prompt 32).
+    /// El aviso mismo o "Ver por qué": abre la ventana con ese bloqueo.
     Open(BlockId),
+    /// Un resumen: abre la ventana, sin elegir ninguno.
+    Show,
 }
 
 /// Lee lo que Windows devuelve al pulsar, que cualquier programa del usuario puede inventarse (N2): solo
 /// vale exactamente lo que ReWALL escribe.
 pub fn activation(arguments: &str) -> Option<Activation> {
+    if arguments == SHOW {
+        return Some(Activation::Show);
+    }
     let (verb, number) = arguments.split_once('=')?;
     let id = block_id(number.as_ref())?;
     match verb {
@@ -60,6 +65,9 @@ pub fn activation(arguments: &str) -> Option<Activation> {
         _ => None,
     }
 }
+
+/// Lo que lleva un aviso que abre la ventana sin un bloqueo en concreto.
+const SHOW: &str = "show";
 
 /// Los clics que esperan a que se atiendan: una persona no pulsa tantos a la vez.
 const MAX_CLICKS: usize = 16;
@@ -109,7 +117,7 @@ pub fn mute_failed(lang: Lang) -> Toast {
         ],
         foot: String::new(),
         actions: Vec::new(),
-        launch: String::new(),
+        launch: SHOW.to_owned(),
     }
 }
 
@@ -123,13 +131,13 @@ fn block(entry: &BlockEntry, lang: Lang) -> Toast {
     )];
     lines.extend(cause(diagnosis, lang));
     let id = entry.id.0;
+    let why = lang.pick("Ver por qué", "See why");
+    let mut actions = vec![(why.to_owned(), format!("open={id}"))];
     // Sin ruta no hay a quién silenciar.
-    let actions = if diagnosis.program.nt_path.is_some() {
+    if diagnosis.program.nt_path.is_some() {
         let label = lang.pick("Silenciar este programa", "Mute this program");
-        vec![(label.to_owned(), format!("mute={id}"))]
-    } else {
-        Vec::new()
-    };
+        actions.push((label.to_owned(), format!("mute={id}")));
+    }
     Toast {
         tag: tag(entry),
         lines,
@@ -376,7 +384,7 @@ fn summary<'a>(programs: impl Iterator<Item = &'a Program>, more: u64, lang: Lan
         lines: vec![title.to_owned(), list],
         foot: String::new(),
         actions: Vec::new(),
-        launch: String::new(),
+        launch: SHOW.to_owned(),
     }
 }
 

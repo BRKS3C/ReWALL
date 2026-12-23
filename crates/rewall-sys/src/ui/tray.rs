@@ -200,12 +200,11 @@ extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM
                     let keyboard = !tray.mouse.replace(false);
                     open_menu(hwnd, &tray, anchor, keyboard);
                 }
-                // Hasta que haya ventana (prompt 32), el clic abre el menú.
                 NIN_SELECT => {
                     tray.mouse.set(false);
-                    open_menu(hwnd, &tray, anchor, false);
+                    tray.app.activate();
                 }
-                NIN_KEYSELECT => open_menu(hwnd, &tray, anchor, true),
+                NIN_KEYSELECT => tray.app.activate(),
                 _ => {}
             }
         }

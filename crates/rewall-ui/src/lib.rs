@@ -3,6 +3,7 @@
 //!
 //! - [`args`]: con qué se arranca el programa.
 //! - [`browse`]: qué enseña la ventana en cada caso.
+//! - [`palette`]: sus colores.
 //! - [`state`]: lo que se sabe del servicio y de los bloqueos.
 //! - [`link`]: la conexión con el servicio, que se rehace sola.
 //! - [`live`]: esa conexión, por el named pipe.
@@ -23,6 +24,8 @@ pub mod browse;
 pub mod link;
 #[forbid(unsafe_code)]
 pub mod live;
+#[forbid(unsafe_code)]
+pub mod palette;
 #[forbid(unsafe_code)]
 pub mod state;
 #[forbid(unsafe_code)]

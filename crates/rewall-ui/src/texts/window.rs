@@ -6,8 +6,12 @@ use crate::state::Down;
 
 pub fn blocked_programs(lang: Lang, n: usize) -> String {
     match n {
-        0 => lang.pick("Ningún programa bloqueado", "No blocked programs").to_owned(),
-        1 => lang.pick("1 programa bloqueado", "1 blocked program").to_owned(),
+        0 => lang
+            .pick("Ningún programa bloqueado", "No blocked programs")
+            .to_owned(),
+        1 => lang
+            .pick("1 programa bloqueado", "1 blocked program")
+            .to_owned(),
         _ => tr!(lang, "{n} programas bloqueados", "{n} blocked programs"),
     }
 }
@@ -146,4 +150,44 @@ pub fn mute_failed(lang: Lang) -> &'static str {
         "No se pudo cambiar. Comprueba que el servicio de ReWALL funciona.",
         "It could not be changed. Check that the ReWALL service is running.",
     )
+}
+
+pub fn search(lang: Lang) -> &'static str {
+    lang.pick("Buscar programa o filtro", "Search program or filter")
+}
+
+pub fn list(lang: Lang) -> &'static str {
+    lang.pick("Bloqueos", "Blocks")
+}
+
+pub fn why(lang: Lang) -> &'static str {
+    lang.pick("Por qué", "Why")
+}
+
+pub fn actions_heading(lang: Lang) -> &'static str {
+    lang.pick("Qué se puede hacer", "What you can do")
+}
+
+pub fn notes_heading(lang: Lang) -> &'static str {
+    lang.pick("Notas", "Notes")
+}
+
+pub fn detail(lang: Lang) -> &'static str {
+    lang.pick("Explicación", "Explanation")
+}
+
+pub fn menu(lang: Lang) -> &'static str {
+    lang.pick("Menú principal", "Main menu")
+}
+
+pub fn about(lang: Lang) -> &'static str {
+    lang.pick("Acerca de ReWALL", "About ReWALL")
+}
+
+pub fn back(lang: Lang) -> &'static str {
+    lang.pick("Volver", "Back")
+}
+
+pub fn version(lang: Lang, version: &str) -> String {
+    tr!(lang, "Versión {version}", "Version {version}")
 }

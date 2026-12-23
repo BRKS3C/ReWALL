@@ -146,24 +146,33 @@ fn si_se_pierde_el_servicio_queda_lo_ultimo_que_se_vio_y_se_avisa() {
     assert_eq!(screen.subtitle, "El servicio no responde");
     let notice = screen.notice.expect("avisa");
     assert!(notice.contains("lo último que se vio"), "{notice}");
-    assert!(screen.detail.expect("se puede leer").mute.is_none(), "sin servicio no se silencia");
+    assert!(
+        screen.detail.expect("se puede leer").mute.is_none(),
+        "sin servicio no se silencia"
+    );
 }
 
 #[test]
 fn con_el_historial_vacio_lo_dice() {
     let screen = screen(&loaded(History::default()), Lang::En);
-    assert_eq!(screen.placeholder.expect("lo dice").title, "No blocks recorded");
+    assert_eq!(
+        screen.placeholder.expect("lo dice").title,
+        "No blocks recorded"
+    );
     assert_eq!(screen.subtitle, "No blocked programs");
     assert!(screen.detail.is_none());
 }
 
 #[test]
 fn la_lista_va_del_bloqueo_mas_nuevo_al_mas_viejo_y_elige_el_primero() {
-    let screen = screen(&loaded(history(vec![
-        entry(1, None, "git.exe"),
-        entry(3, None, "java.exe"),
-        entry(2, None, "brave.exe"),
-    ])), Lang::Es);
+    let screen = screen(
+        &loaded(history(vec![
+            entry(1, None, "git.exe"),
+            entry(3, None, "java.exe"),
+            entry(2, None, "brave.exe"),
+        ])),
+        Lang::Es,
+    );
     assert_eq!(ids(&screen), [3, 2, 1]);
     assert_eq!(chosen(&screen), Some(3));
     assert_eq!(screen.subtitle, "3 programas bloqueados");
@@ -174,23 +183,35 @@ fn cada_fila_dice_programa_ejecutable_hora_y_veces() {
     let mut again = entry(3, Some("Java(TM) Platform SE binary"), "java.exe");
     again.count = 12;
     again.muted = true;
-    let screen = screen(&loaded(history(vec![again, entry(1, None, "git.exe")])), Lang::Es);
+    let screen = screen(
+        &loaded(history(vec![again, entry(1, None, "git.exe")])),
+        Lang::Es,
+    );
     let row = &screen.rows[0];
     assert_eq!(row.title, "Java(TM) Platform SE binary");
     assert_eq!((row.exe.as_str(), row.when.as_str()), ("java.exe", "h3"));
     assert_eq!(row.count, "12 veces");
     assert!(row.muted);
-    assert_eq!(row.accessible, "Java(TM) Platform SE binary, java.exe, h3, 12 veces, silenciado");
+    assert_eq!(
+        row.accessible,
+        "Java(TM) Platform SE binary, java.exe, h3, 12 veces, silenciado"
+    );
     let row = &screen.rows[1];
-    assert_eq!((row.title.as_str(), row.count.as_str()), ("git.exe", "1 vez"));
+    assert_eq!(
+        (row.title.as_str(), row.count.as_str()),
+        ("git.exe", "1 vez")
+    );
 }
 
 #[test]
 fn dos_causas_del_mismo_programa_son_un_programa() {
-    let screen = screen(&loaded(history(vec![
-        entry(2, None, "java.exe"),
-        entry(1, None, "java.exe"),
-    ])), Lang::Es);
+    let screen = screen(
+        &loaded(history(vec![
+            entry(2, None, "java.exe"),
+            entry(1, None, "java.exe"),
+        ])),
+        Lang::Es,
+    );
     assert_eq!(screen.rows.len(), 2);
     assert_eq!(screen.subtitle, "1 programa bloqueado");
 }
@@ -241,7 +262,11 @@ fn sin_resultados_se_dice_y_al_borrar_vuelve_lo_elegido() {
     let empty = screen(&browser, Lang::Es);
     assert!(empty.rows.is_empty() && empty.detail.is_none());
     let placeholder = empty.placeholder.expect("lo dice");
-    assert!(placeholder.title.contains("nada de nada"), "{}", placeholder.title);
+    assert!(
+        placeholder.title.contains("nada de nada"),
+        "{}",
+        placeholder.title
+    );
     // Lo escrito sigue contando programas de todo el historial.
     assert_eq!(empty.subtitle, "3 programas bloqueados");
     browser.search("java");
@@ -255,7 +280,11 @@ fn las_flechas_recorren_lo_que_se_ve_sin_salirse() {
     let mut browser = loaded(three());
     for (step, expected) in [(1, 2), (1, 1), (1, 1), (-1, 2), (-10, 3)] {
         browser.step(step);
-        assert_eq!(chosen(&screen(&browser, Lang::Es)), Some(expected), "{step}");
+        assert_eq!(
+            chosen(&screen(&browser, Lang::Es)),
+            Some(expected),
+            "{step}"
+        );
     }
 }
 
@@ -296,15 +325,22 @@ fn la_explicacion_dice_lo_mismo_que_rewall_why() {
                 details,
                 ..TextOptions::default()
             };
-            let cli = render_text_with(&diagnosis(Some("Java(TM) Platform SE binary"), "java.exe"), lang, &options);
+            let cli = render_text_with(
+                &diagnosis(Some("Java(TM) Platform SE binary"), "java.exe"),
+                lang,
+                &options,
+            );
             let squeeze = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
             let cli = squeeze(&cli);
             let explanation = &detail.explanation;
             let actions = explanation.actions.as_ref().expect("hay qué hacer");
             let parts = std::iter::once(&explanation.headline)
-                .chain(explanation.rows.iter().flat_map(|(label, values)| {
-                    std::iter::once(label).chain(values)
-                }))
+                .chain(
+                    explanation
+                        .rows
+                        .iter()
+                        .flat_map(|(label, values)| std::iter::once(label).chain(values)),
+                )
                 .chain(&actions.items)
                 .chain(&explanation.notes)
                 .chain(&explanation.details);
@@ -327,16 +363,28 @@ fn se_silencia_o_se_deja_de_silenciar_el_elegido() {
     let mut nameless = entry(1, None, "x.exe");
     nameless.diagnosis.program.nt_path = None;
     let mut browser = loaded(history(vec![entry(3, None, "java.exe"), muted, nameless]));
-    let button = screen(&browser, Lang::Es).detail.and_then(|d| d.mute).expect("se puede");
+    let button = screen(&browser, Lang::Es)
+        .detail
+        .and_then(|d| d.mute)
+        .expect("se puede");
     assert_eq!(button, "Silenciar este programa");
     assert_eq!(browser.mute_change(), Some((BlockId(3), true)));
     browser.select(BlockId(2));
-    let button = screen(&browser, Lang::En).detail.and_then(|d| d.mute).expect("se puede");
+    let button = screen(&browser, Lang::En)
+        .detail
+        .and_then(|d| d.mute)
+        .expect("se puede");
     assert_eq!(button, "Unmute this program");
     assert_eq!(browser.mute_change(), Some((BlockId(2), false)));
     // Sin ruta no hay a quién silenciar.
     browser.select(BlockId(1));
-    assert!(screen(&browser, Lang::Es).detail.expect("se explica").mute.is_none());
+    assert!(
+        screen(&browser, Lang::Es)
+            .detail
+            .expect("se explica")
+            .mute
+            .is_none()
+    );
     assert_eq!(browser.mute_change(), None);
 }
 
@@ -357,7 +405,10 @@ fn los_textos_de_fuera_no_traen_controles_a_la_ventana() {
     let screen = screen(&loaded(history(vec![bad])), Lang::Es);
     let row = &screen.rows[0];
     for text in [&row.title, &row.exe, &row.accessible] {
-        assert!(!text.chars().any(|c| c.is_control() || c == '\u{202E}'), "{text:?}");
+        assert!(
+            !text.chars().any(|c| c.is_control() || c == '\u{202E}'),
+            "{text:?}"
+        );
     }
 }
 
@@ -374,7 +425,9 @@ fn se_dice_lo_que_no_cabe() {
 }
 
 /// Las páginas del servicio, por su número de `from`.
-fn pages(pages: &RefCell<Vec<(Option<u64>, HistoryPage)>>) -> impl FnMut(Option<BlockId>) -> Result<HistoryPage, Down> {
+fn pages(
+    pages: &RefCell<Vec<(Option<u64>, HistoryPage)>>,
+) -> impl FnMut(Option<BlockId>) -> Result<HistoryPage, Down> {
     move |from| {
         let (expected, page) = pages.borrow_mut().remove(0);
         assert_eq!(from.map(|id| id.0), expected);
@@ -398,7 +451,10 @@ fn se_leen_todas_las_paginas() {
         (Some(1), page(&[1], None, 0)),
     ]);
     let history = collect(pages(&served)).expect("se leen");
-    assert_eq!(history.entries.iter().map(|e| e.id.0).collect::<Vec<_>>(), [5, 4, 3, 1]);
+    assert_eq!(
+        history.entries.iter().map(|e| e.id.0).collect::<Vec<_>>(),
+        [5, 4, 3, 1]
+    );
     assert_eq!((history.skipped, history.truncated), (3, false));
 }
 

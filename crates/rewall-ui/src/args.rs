@@ -33,7 +33,9 @@ pub fn start<A: AsRef<OsStr>>(args: impl IntoIterator<Item = A>) -> Start {
     }
     match (args.next(), args.next()) {
         (None, _) => Start::Window(None),
-        (Some(id), None) => block_id(id.as_ref()).map_or(Start::Refused, |id| Start::Window(Some(id))),
+        (Some(id), None) => {
+            block_id(id.as_ref()).map_or(Start::Refused, |id| Start::Window(Some(id)))
+        }
         _ => Start::Refused,
     }
 }
@@ -68,9 +70,21 @@ mod tests {
         assert_eq!(of(&["--window"]), Start::Window(None));
         assert_eq!(of(&["--window", "12"]), Start::Window(Some(BlockId(12))));
         let max = u64::MAX.to_string();
-        assert_eq!(of(&["--window", &max]), Start::Window(Some(BlockId(u64::MAX))));
+        assert_eq!(
+            of(&["--window", &max]),
+            Start::Window(Some(BlockId(u64::MAX)))
+        );
         for bad in [
-            "", "-1", "+1", "1.5", " 1", "1 ", "0x1", "abc", r"C:\x", "18446744073709551616",
+            "",
+            "-1",
+            "+1",
+            "1.5",
+            " 1",
+            "1 ",
+            "0x1",
+            "abc",
+            r"C:\x",
+            "18446744073709551616",
             "000000000000000000001",
         ] {
             assert_eq!(of(&["--window", bad]), Start::Refused, "{bad:?}");

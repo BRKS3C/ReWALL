@@ -1,0 +1,499 @@
+// La ventana de solo lectura (D18): la lista de bloqueos y, del elegido, la explicacion. Los textos y los
+// colores los pone Rust (R42, D25).
+import { ScrollView, ListView, AboutSlint, Palette } from "std-widgets.slint";
+
+export global Theme {
+    in property <bool> dark;
+    in property <color> background-0;
+    in property <color> background-1;
+    in property <color> background-2;
+    in property <color> card;
+    in property <color> border;
+    in property <color> button-border;
+    in property <color> selected;
+    in property <color> selected-text;
+    in property <color> hover;
+    in property <color> text;
+    in property <color> text-2;
+    in property <color> accent;
+    in property <color> accent-text;
+    in property <color> on-accent;
+    in property <color> critical;
+    in property <color> critical-card;
+    in property <color> warning;
+    in property <color> warning-card;
+    in property <string> mono;
+    in property <string> sans;
+    in property <string> icons;
+    out property <length> radius: 4px;
+}
+
+export global Strings {
+    in property <string> search;
+    in property <string> list;
+    in property <string> why;
+    in property <string> menu;
+    in property <string> about;
+    in property <string> back;
+    in property <string> version;
+    in property <string> detail;
+}
+
+export struct RowData {
+    title: string,
+    exe: string,
+    when: string,
+    count: string,
+    muted: bool,
+    muted-label: string,
+    accessible: string,
+}
+
+export struct Section { label: string, lines: [string] }
+
+component Body inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+component Note inherits Text {
+    color: Theme.text-2;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+component Data inherits Note {
+    font-family: Theme.mono;
+}
+
+component Glyph inherits Text {
+    font-family: Theme.icons;
+    font-size: 16px;
+    color: Theme.text-2;
+    vertical-alignment: center;
+    horizontal-alignment: center;
+    accessible-role: none;
+    accessible-label: "";
+}
+
+component FocusRing inherits Rectangle {
+    border-radius: Theme.radius + 2px;
+    border-width: 2px;
+    border-color: Theme.text;
+}
+
+component Button inherits Rectangle {
+    in property <string> label;
+    in property <string> accessible: label;
+    in property <bool> enabled-focus: true;
+    callback pressed;
+    accessible-role: button;
+    accessible-label: accessible;
+    accessible-action-default => { pressed(); }
+    height: 30px;
+    min-width: 116px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.button-border;
+    background: touch.has-hover ? Theme.hover : Theme.card;
+    focus := FocusScope {
+        enabled: root.enabled-focus;
+        key-pressed(e) => {
+            if (e.text == Key.Space || e.text == Key.Return) { root.pressed(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.pressed(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-family: Theme.mono;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+    if focus.has-focus: FocusRing { x: -2px; y: -2px; width: parent.width + 4px; height: parent.height + 4px; }
+}
+
+// Rotulo de una seccion, como una pestana de terminal.
+component Heading inherits HorizontalLayout {
+    in property <string> text;
+    alignment: start;
+    Rectangle {
+        background: Theme.card;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        height: 26px;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: "> " + root.text;
+                font-family: Theme.mono;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.accent-text;
+                vertical-alignment: center;
+                accessible-label: root.text;
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    // Esquina iluminada, como el marco de una mira.
+    Rectangle { x: 0px; y: 0px; width: 22px; height: 1px; background: Theme.accent; }
+    Rectangle { x: 0px; y: 0px; width: 1px; height: 14px; background: Theme.accent; }
+}
+
+component Row inherits Rectangle {
+    in property <RowData> data;
+    in property <bool> chosen;
+    in property <string> mute-label;
+    callback pressed;
+    callback mute;
+    private property <color> ink: chosen ? Theme.selected-text : Theme.text;
+    accessible-role: list-item;
+    accessible-label: data.accessible;
+    accessible-item-selectable: true;
+    accessible-item-selected: chosen;
+    accessible-action-default => { pressed(); }
+    height: chosen && mute-label != "" ? 102px : 64px;
+    TouchArea { clicked => { root.pressed(); } }
+    Rectangle {
+        y: 2px;
+        height: parent.height - 4px;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: root.chosen ? Theme.accent : Theme.border;
+        background: root.chosen ? Theme.selected : Theme.card;
+        z: -1;
+    }
+    if chosen: Rectangle { x: 0px; y: 12px; width: 3px; height: 40px; background: Theme.accent; }
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text { text: root.data.title; color: root.ink; font-size: 14px; overflow: elide; accessible-role: none; }
+                Data { text: root.data.exe; color: root.ink; wrap: no-wrap; overflow: elide; accessible-role: none; }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                Data { text: root.data.when; color: root.ink; wrap: no-wrap; horizontal-alignment: right; accessible-role: none; }
+                Data {
+                    text: (root.data.muted ? root.data.muted-label + " · " : "") + root.data.count;
+                    color: root.ink;
+                    wrap: no-wrap;
+                    horizontal-alignment: right;
+                    accessible-role: none;
+                }
+            }
+        }
+        if chosen && mute-label != "": HorizontalLayout {
+            alignment: start;
+            Button { label: root.mute-label; pressed => { root.mute(); } }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <[RowData]> rows;
+    in property <int> selected: -1;
+    in property <string> subtitle;
+    in property <bool> has-detail;
+    in property <string> headline;
+    in property <string> times;
+    in property <string> notice;
+    in property <string> placeholder-title;
+    in property <string> placeholder-text;
+    in property <string> mute-label;
+    in property <string> details-label;
+    in property <[Section]> sections;
+    in property <string> actions-heading;
+    in property <[string]> actions;
+    in property <string> notes-heading;
+    in property <[string]> notes;
+    in property <string> details;
+    in property <bool> about;
+    in-out property <string> search;
+
+    callback searched(string);
+    callback picked(int);
+    callback step(int);
+    callback mute;
+    callback toggle-details;
+    callback show-about(bool);
+
+    /// Deja a la vista la fila elegida y sube la explicacion al principio.
+    public function reveal() {
+        if (root.about) { return; }
+        main.reveal();
+    }
+
+    title: "ReWALL";
+    icon: @image-url("../../../assets/logo/rewall.svg");
+    preferred-width: 1040px;
+    preferred-height: 760px;
+    min-width: 720px;
+    min-height: 460px;
+    default-font-family: Theme.sans;
+    default-font-size: 14px;
+    background: Theme.background-1;
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    property <bool> dark: Theme.dark;
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    Rectangle {
+        background: @linear-gradient(170deg, Theme.background-0 0%, Theme.background-1 45%, Theme.background-2 100%);
+    }
+
+    if root.about: FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.show-about(false); return accept; }
+            reject
+        }
+        init => { self.focus(); }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            alignment: center;
+            Text { text: "ReWALL"; font-family: Theme.mono; font-size: 24px; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
+            Data { text: Strings.version; horizontal-alignment: center; }
+            HorizontalLayout { alignment: center; AboutSlint { } }
+            HorizontalLayout { alignment: center; Button { label: Strings.back; pressed => { root.show-about(false); } } }
+        }
+    }
+
+    main := HorizontalLayout {
+        visible: !root.about;
+        public function reveal() {
+            blocks.reveal();
+            scroll.content-y = 0px;
+        }
+        // La columna de la lista.
+        VerticalLayout {
+            width: 332px;
+            padding: 8px;
+            padding-top: 12px;
+            spacing: 6px;
+            Rectangle {
+                height: 60px;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.border;
+                background: Theme.card;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Image { source: @image-url("../../../assets/logo/rewall.svg"); width: 40px; height: 40px; y: 10px; accessible-role: none; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: "ReWALL"; font-family: Theme.mono; font-size: 20px; font-weight: 700; color: Theme.text; }
+                        Text { text: root.subtitle; font-family: Theme.mono; font-size: 12px; color: Theme.accent-text; overflow: elide; }
+                    }
+                }
+            }
+            Rectangle {
+                height: 34px;
+                border-radius: Theme.radius;
+                border-width: field.has-focus ? 2px : 1px;
+                border-color: field.has-focus ? Theme.text : Theme.button-border;
+                background: Theme.card;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Glyph { text: "\u{E721}"; width: 18px; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        clip: true;
+                        if field.text == "": Text {
+                            x: 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            text: Strings.search;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                        field := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            text <=> root.search;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accessible-role: text-input;
+                            accessible-label: Strings.search;
+                            accessible-value: self.text;
+                            edited => { root.searched(self.text); }
+                        }
+                    }
+                }
+            }
+            blocks := FocusScope {
+                vertical-stretch: 1;
+                accessible-role: list;
+                accessible-label: Strings.list;
+                key-pressed(e) => {
+                    if (e.text == Key.UpArrow) { root.step(-1); return accept; }
+                    if (e.text == Key.DownArrow) { root.step(1); return accept; }
+                    if (e.text == Key.PageUp) { root.step(-8); return accept; }
+                    if (e.text == Key.PageDown) { root.step(8); return accept; }
+                    reject
+                }
+                public function reveal() {
+                    // Las filas que no estan elegidas miden 64px.
+                    scroller.content-y = max(min(0px, scroller.content-y), -root.selected * 64px);
+                    if (-scroller.content-y + scroller.visible-height < (root.selected * 64px) + 102px) {
+                        scroller.content-y = min(0px, scroller.visible-height - (root.selected * 64px) - 102px);
+                    }
+                }
+                scroller := ListView {
+                    for row[i] in root.rows: Row {
+                        data: row;
+                        chosen: i == root.selected;
+                        mute-label: root.mute-label;
+                        pressed => { blocks.focus(); root.picked(i); }
+                        mute => { root.mute(); }
+                    }
+                }
+                if blocks.has-focus: Rectangle { border-width: 1px; border-color: Theme.text; border-radius: Theme.radius; }
+            }
+            Button {
+                label: Strings.about;
+                accessible: Strings.menu + ": " + Strings.about;
+                pressed => { root.show-about(true); }
+            }
+        }
+        // La explicacion del elegido.
+        detail := FocusScope {
+            horizontal-stretch: 1;
+            accessible-role: groupbox;
+            accessible-label: Strings.detail;
+            key-pressed(e) => {
+                if (e.text == Key.UpArrow) { scroll.move(48px); return accept; }
+                if (e.text == Key.DownArrow) { scroll.move(-48px); return accept; }
+                if (e.text == Key.PageUp) { scroll.move(scroll.visible-height); return accept; }
+                if (e.text == Key.PageDown) { scroll.move(-scroll.visible-height); return accept; }
+                if (e.text == Key.Home) { scroll.content-y = 0px; return accept; }
+                if (e.text == Key.End) { scroll.move(-scroll.content-height); return accept; }
+                reject
+            }
+            scroll := ScrollView {
+                public function move(by: length) {
+                    self.content-y = max(min(0px, self.content-y + by), min(0px, self.visible-height - self.content-height));
+                }
+                VerticalLayout {
+                    width: scroll.visible-width;
+                    padding: 20px;
+                    spacing: 14px;
+                    alignment: start;
+                    if root.notice != "": Rectangle {
+                        background: Theme.warning-card;
+                        border-radius: Theme.radius;
+                        border-width: 1px;
+                        border-color: Theme.warning;
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 12px;
+                            Glyph { text: "\u{E7BA}"; color: Theme.warning; width: 20px; }
+                            Body { text: root.notice; horizontal-stretch: 1; }
+                        }
+                    }
+                    if !root.has-detail: VerticalLayout {
+                        spacing: 8px;
+                        padding-top: 40px;
+                        Body { text: root.placeholder-title; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+                        Note { text: root.placeholder-text; font-size: 14px; horizontal-alignment: center; }
+                    }
+                    if root.has-detail: Rectangle {
+                        background: Theme.critical-card;
+                        border-radius: Theme.radius;
+                        border-width: 1px;
+                        border-color: Theme.critical;
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 14px;
+                            VerticalLayout { alignment: start; Glyph { text: "\u{ECE4}"; font-size: 20px; color: Theme.critical; width: 24px; height: 24px; } }
+                            VerticalLayout {
+                                spacing: 4px;
+                                horizontal-stretch: 1;
+                                Body { text: root.headline; font-size: 17px; font-weight: 600; }
+                                Data { text: root.times; color: Theme.text; }
+                            }
+                        }
+                    }
+                    if root.has-detail && root.sections.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Heading { text: Strings.why; }
+                        Card {
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 14px;
+                                for section in root.sections: VerticalLayout {
+                                    spacing: 3px;
+                                    Text { text: section.label; font-family: Theme.mono; font-size: 12px; font-weight: 600; color: Theme.accent-text; }
+                                    for line in section.lines: Body { text: line; }
+                                }
+                            }
+                        }
+                    }
+                    if root.has-detail && root.actions.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Heading { text: root.actions-heading; }
+                        Card {
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+                                for action in root.actions: Body { text: action; }
+                            }
+                        }
+                    }
+                    if root.has-detail && root.notes.length > 0: VerticalLayout {
+                        spacing: 8px;
+                        Heading { text: root.notes-heading; }
+                        Card {
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+                                for note in root.notes: Note { text: note; font-size: 13px; }
+                            }
+                        }
+                    }
+                    if root.has-detail: HorizontalLayout {
+                        alignment: start;
+                        Button { label: root.details-label; pressed => { root.toggle-details(); } }
+                    }
+                    if root.has-detail && root.details != "": Card {
+                        VerticalLayout {
+                            padding: 14px;
+                            Data { text: root.details; color: Theme.text; }
+                        }
+                    }
+                }
+            }
+            if detail.has-focus: Rectangle { border-width: 1px; border-color: Theme.text; }
+        }
+    }
+}

@@ -9,8 +9,8 @@ use std::time::Duration;
 use rewall_diag::{Diagnosis, Program, Verdict};
 use rewall_ipc::server::{handshake, read_request, send_notice, send_response};
 use rewall_ipc::{
-    BlockEntry, BlockId, ChangeRequest, HistoryPage, Notice, ProgramPath, QueryRequest, Refusal,
-    Request, Response, VerifiedClient,
+    BlockEntry, BlockId, ChangeRequest, HistoryPage, Notice, PageLimit, ProgramPath, QueryRequest,
+    Refusal, Request, Response, VerifiedClient,
 };
 use rewall_model::UtcTime;
 use rewall_sys::pipe::{Endpoint, PipeServer, TestServer};
@@ -185,6 +185,35 @@ fn silenciar_pide_el_programa_del_bloqueo_que_se_pulso() {
             Some(ChangeRequest::Mute { program })
         );
     }
+}
+
+#[test]
+fn dejar_de_silenciar_pide_lo_contrario() {
+    let endpoint = endpoint("volver");
+    let service = muting_service(&endpoint, vec![entry(7, Some(PROGRAM))], Response::Done);
+    assert_eq!(Pipe::new(endpoint).set_muted(BlockId(7), false), Ok(()));
+    let program = ProgramPath::new(PROGRAM).expect("vale");
+    assert_eq!(
+        service.join().expect("acaba"),
+        Some(ChangeRequest::Unmute { program })
+    );
+}
+
+#[test]
+fn lee_el_historial_para_la_ventana() {
+    let endpoint = endpoint("historial");
+    let page = HistoryPage {
+        entries: vec![entry(2, Some(PROGRAM))],
+        ..HistoryPage::default()
+    };
+    let service = fake_service(&endpoint, Response::History(page), Vec::new());
+    let history = Pipe::new(endpoint).history().expect("se lee");
+    assert_eq!(history.entries, [entry(2, Some(PROGRAM))]);
+    let asked = service.join().expect("acaba");
+    assert!(
+        matches!(asked, QueryRequest::History { from: None, limit } if limit == PageLimit::MAX),
+        "{asked:?}"
+    );
 }
 
 /// El bloqueo ya no está (sale el siguiente), no hay ruta o no hay nada: no se pide ningún cambio.

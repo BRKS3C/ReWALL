@@ -230,7 +230,9 @@ impl Browser {
         let shown = self.shown();
         let selected = self.chosen(&shown);
         let rows = shown.iter().map(|entry| line(entry, lang, when)).collect();
-        let down = self.down.map(|down| texts::status(crate::state::Status::Down(down), lang));
+        let down = self
+            .down
+            .map(|down| texts::status(crate::state::Status::Down(down), lang));
         let subtitle = down.clone().unwrap_or_else(|| match &self.history {
             None => texts::status(crate::state::Status::Connecting, lang),
             Some(history) => words::blocked_programs(lang, programs(&history.entries)),
@@ -245,7 +247,12 @@ impl Browser {
                 .then(|| words::mute(lang, entry.muted).to_owned());
             Detail {
                 id: entry.id,
-                times: words::times(lang, entry.count, &when(entry.first_seen), &when(entry.last_seen)),
+                times: words::times(
+                    lang,
+                    entry.count,
+                    &when(entry.first_seen),
+                    &when(entry.last_seen),
+                ),
                 explanation: explanation(&entry.diagnosis, lang, &options),
                 mute,
                 details_shown: self.details,
