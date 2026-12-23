@@ -8,7 +8,7 @@ de los prompts 14c1 a 14c6 (I39–I43 y los cambios de I1, I5, I13, I23, I24, I2
 I37 e I38), y también la superficie S7, N2 y los cambios de System, W1, S2 e I46 (prompt 23).
 El 2026-12-23 (prompt 29b) aprobó lo que añade el servicio: System, P2, A9, A10, las superficies S8 a
 S11 (I59–I77), los cambios de I9, I10, I28, I47, G1 y S7, y la ampliación de N2.
-Lo del prompt 30 (S12, I78–I84 y los añadidos de S9 y G1) y lo del 31 (S13, I85–I92, el nuevo I79, los
+Lo del prompt 30 (S12, I78–I84 y los añadidos de S9 y G1) y lo del 31 (S13, I85–I94, el nuevo I79, los
 añadidos de S9 y la ampliación de N2) llevan `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
@@ -604,6 +604,12 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I92 (assumed) Al borrar lo que Windows apuntó de los avisos en la colmena de un usuario no se sigue
     ningún enlace del registro. Enforced: `crates/rewall-sys/src/ui_setup.rs` `open_without_links`,
     `forget_toast_settings`.
+  - I93 (assumed) La interfaz no arranca con integridad baja: un proceso aislado puede activar el CLSID y
+    Windows la arrancaría así, sin poder hablar con el servicio y con la instancia única cogida. Enforced:
+    `crates/rewall-sys/src/ui/process.rs` `has_medium_integrity`, `crates/rewall-ui/src/app.rs` `run`.
+  - I94 (assumed) La interfaz solo añade a su proceso la consulta limitada y la espera para SYSTEM, sin las
+    que el servicio no puede identificar (R30) a la que Windows arranca para un clic. Enforced:
+    `crates/rewall-sys/src/ui/process.rs` `allow_service_to_identify`.
 - límite: los avisos de otro usuario sin su interfaz abierta se quedan hasta que caducan (3 días) y sus
   botones ya no hacen nada. Windows decide si un aviso se ve: con "No molestar", va al centro.
 - sinks: `ToastNotifier`, el cambio de silenciar por el pipe y el registro.

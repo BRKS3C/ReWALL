@@ -1645,10 +1645,23 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
     `PushNotifications\Backup\<AUMID>` y no lo quita solo.
   - Cualquier programa del usuario puede llamar al activador o enseñar avisos con ese AUMID (N2): por ahí no
     se permite tráfico.
+  - **El proceso que Windows arranca para un clic** tiene una DACL que a SYSTEM solo le deja `SYNCHRONIZE`: el
+    servicio (sin `SeDebugPrivilege`) no puede identificarlo y le cierra el pipe (error 233 en el saludo).
+    Hay que abrirle la consulta limitada a SYSTEM al arrancar (`allow_service_to_identify`).
+  - **Un proceso de integridad baja puede activar el CLSID** y Windows arranca el `.exe` también en baja. La
+    interfaz no arranca así. Probar: copiar `powershell.exe`, `icacls <copia> /setintegritylevel low` y, desde
+    ella, `[Activator]::CreateInstance([type]::GetTypeFromCLSID(<clsid>))`. Un script que llame además a
+    `Activate` con C# lo borra Defender.
   - `windows-core` 0.101: `#[implement]` exige `Send + Sync`; el cierre del activador, `Arc<dyn Fn + Send + Sync>`.
   - La documentación de Microsoft de las apps sin empaquetar sin el Windows App SDK ya no está en
     `learn.microsoft.com`; sirve el código de `ToastNotificationManagerCompat` (Windows Community Toolkit,
     rama `rel/7.1.3`) y "Respond to toast activations" (`previous-versions`).
+  - Comprobarlo en vivo: `rewall service install`, `cargo build --release -p rewall-ui --example provocar` y
+    ejecutarlo como administrador (`provocar.exe 75` reintenta). El aviso, con `History.GetHistory`; el botón,
+    abriendo el centro con Win+N y usando UI Automation sobre la ventana con el foco ("Centro de
+    notificaciones"): `ExpandCollapse` en el aviso y después `Invoke` en el botón.
+  - La bandeja se queda en unos 20 MB de *working set* tras un aviso (23 con el menú): devuelve la memoria con
+    `SetProcessWorkingSetSize` en la comprobación de cada 30 s (0,5 MB en reposo, 2,9 privados).
 - **Comprobado**: 2026-12-23 (prompt 31), Windows 11.
 
 ### Iconos: del SVG al `.ico`, y que se lean a 16 px
