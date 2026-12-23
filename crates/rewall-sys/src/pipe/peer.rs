@@ -30,6 +30,7 @@ pub struct Peer {
     program: PathBuf,
     user_sid: String,
     elevated: bool,
+    administrator: bool,
     session: u32,
 }
 
@@ -57,6 +58,7 @@ impl Peer {
             program: program_of(&process)?,
             user_sid: token.user()?,
             elevated: token.is_elevated()?,
+            administrator: token.is_administrator()?,
             session,
             process,
         })
@@ -81,6 +83,12 @@ impl Peer {
     /// todos los usuarios (D19).
     pub fn is_elevated(&self) -> bool {
         self.elevated
+    }
+
+    /// Su token tiene el grupo Administradores activado (un administrador elevado, o SYSTEM): solo
+    /// a él se le enseña lo de los programas de todos los usuarios (D19).
+    pub fn is_administrator(&self) -> bool {
+        self.administrator
     }
 
     /// Su sesión de Windows.

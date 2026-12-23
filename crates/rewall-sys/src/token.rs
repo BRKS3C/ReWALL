@@ -1,18 +1,25 @@
 //! Lo que dice el token de un proceso: de quién es, en qué sesión está y si está elevado.
 
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
-use windows::Win32::Foundation::{ERROR_INVALID_SID, HANDLE};
+use windows::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_INVALID_SID, HANDLE};
 use windows::Win32::Security::{
-    GetTokenInformation, SECURITY_MAX_SID_SIZE, TOKEN_ELEVATION, TOKEN_INFORMATION_CLASS,
-    TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenSessionId, TokenUser,
+    GetTokenInformation, IsWellKnownSid, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+    TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+    TokenElevation, TokenGroups, TokenSessionId, TokenUser, WinBuiltinAdministratorsSid,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::Result;
 
 use crate::handle::raw;
 use crate::sid;
+
+/// `SE_GROUP_ENABLED` y `SE_GROUP_USE_FOR_DENY_ONLY`.
+const GROUP_ENABLED: u32 = 0x4;
+const GROUP_DENY_ONLY: u32 = 0x10;
+/// Lo más que se acepta que ocupen los grupos de un token: Windows admite unos mil.
+const MAX_GROUPS_BYTES: usize = 256 * 1024;
 
 /// El token de un proceso, abierto para consultarlo.
 pub(crate) struct Token(OwnedHandle);
@@ -75,6 +82,49 @@ impl Token {
         Ok(elevation.TokenIsElevated != 0)
     }
 
+    /// `true` si tiene el grupo Administradores activado: un administrador con el UAC aceptado, o
+    /// SYSTEM. [`Self::is_elevated`] también es `true` con otros grupos, como Operadores de copia, y
+    /// en un administrador sin elevar el grupo está, pero solo para denegar.
+    pub(crate) fn is_administrator(&self) -> Result<bool> {
+        let mut needed = 0u32;
+        // SAFETY: sin memoria de salida: solo pregunta cuánto ocupa, y por eso falla.
+        let _ = unsafe { GetTokenInformation(raw(&self.0), TokenGroups, None, 0, &mut needed) };
+        let size = usize::try_from(needed).unwrap_or(usize::MAX);
+        if size < size_of::<TOKEN_GROUPS>() || size > MAX_GROUPS_BYTES {
+            return Err(ERROR_INVALID_DATA.into());
+        }
+        // De `u64` para que quede alineada como TOKEN_GROUPS, que lleva punteros.
+        let mut buffer = vec![0u64; size.div_ceil(size_of::<u64>())];
+        // SAFETY: `buffer` es nuestro y mide al menos `needed`, que es lo que se le dice a Windows.
+        unsafe {
+            GetTokenInformation(
+                raw(&self.0),
+                TokenGroups,
+                Some(buffer.as_mut_ptr().cast()),
+                needed,
+                &mut needed,
+            )
+        }?;
+        let groups = buffer.as_ptr().cast::<TOKEN_GROUPS>();
+        // SAFETY: Windows ha escrito un TOKEN_GROUPS al principio de `buffer`, alineado.
+        let count = unsafe { (&raw const (*groups).GroupCount).read() };
+        let count = usize::try_from(count).unwrap_or(usize::MAX);
+        let room = size.saturating_sub(offset_of!(TOKEN_GROUPS, Groups));
+        if count > room / size_of::<SID_AND_ATTRIBUTES>() {
+            return Err(ERROR_INVALID_DATA.into());
+        }
+        // SAFETY: igual que arriba; `Groups` es el primero de `count` elementos seguidos.
+        let first = unsafe { (&raw const (*groups).Groups) }.cast::<SID_AND_ATTRIBUTES>();
+        Ok((0..count).any(|i| {
+            // SAFETY: `i < count`, y los `count` elementos caben en lo que escribió Windows.
+            let group = unsafe { first.add(i).read() };
+            let active =
+                group.Attributes & GROUP_ENABLED != 0 && group.Attributes & GROUP_DENY_ONLY == 0;
+            // SAFETY: el SID de un grupo del token apunta dentro de `buffer`, aún vivo.
+            active && unsafe { IsWellKnownSid(group.Sid, WinBuiltinAdministratorsSid) }.as_bool()
+        }))
+    }
+
     pub(crate) fn session(&self) -> Result<u32> {
         let mut session = 0u32;
         // SAFETY: `TokenSessionId` escribe un u32.
@@ -102,4 +152,31 @@ pub fn is_elevated() -> bool {
     Token::of_this_process()
         .and_then(|token| token.is_elevated())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Security::{CheckTokenMembership, CreateWellKnownSid, PSID};
+    use windows::core::BOOL;
+
+    use super::*;
+
+    /// Lo mismo que dice Windows del token de este proceso, esté elevado o no.
+    #[test]
+    fn es_administrador_solo_quien_tiene_el_grupo_activado() {
+        let mut sid = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let sid = PSID(sid.as_mut_ptr().cast());
+        let mut size = SECURITY_MAX_SID_SIZE;
+        // SAFETY: cabe el SID más largo y `size` lo dice.
+        unsafe { CreateWellKnownSid(WinBuiltinAdministratorsSid, None, Some(sid), &mut size) }
+            .expect("se crea el SID");
+        let mut member = BOOL::default();
+        // SAFETY: sin token, pregunta por el de este hilo; el SID y la salida son válidos.
+        unsafe { CheckTokenMembership(None, sid, &mut member) }.expect("se pregunta");
+        let token = Token::of_this_process().expect("su token");
+        assert_eq!(
+            token.is_administrator().expect("sus grupos"),
+            member.as_bool()
+        );
+    }
 }

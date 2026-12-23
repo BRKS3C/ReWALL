@@ -67,6 +67,7 @@ struct Seen {
     user: String,
     session: u32,
     elevated: bool,
+    administrator: bool,
     program: PathBuf,
     /// Consultas contestadas.
     queries: usize,
@@ -198,6 +199,7 @@ fn serve(
         user: peer.user_sid().to_owned(),
         session: peer.session(),
         elevated: peer.is_elevated(),
+        administrator: peer.is_administrator(),
         program: peer.program().to_path_buf(),
         queries: 0,
         changes: Vec::new(),
@@ -606,6 +608,8 @@ fn un_cliente_sin_elevar_consulta_pero_no_crea_instancias() {
         !seen.elevated,
         "el cliente de este test no lleva administrador"
     );
+    // Ni es administrador, aunque su usuario lo sea: sin elevar, el grupo solo sirve para denegar (D19).
+    assert!(!seen.administrator);
     assert_eq!(seen.user, whoami());
     assert_ne!(seen.session, 0);
     assert_eq!(
@@ -620,6 +624,16 @@ fn un_cliente_sin_elevar_consulta_pero_no_crea_instancias() {
     // Un administrador sí tiene permiso: lo que le para es que ya están todas creadas.
     let elevated = create_instance(&server.endpoint, None).map(drop);
     assert_eq!(created(&elevated), format!("error {PIPE_BUSY}"));
+    server.stop();
+}
+
+#[test]
+fn un_cliente_elevado_es_administrador() {
+    require_admin();
+    let server = Server::start("elevado", None);
+    assert_eq!(query(&server.endpoint), "Subscribed");
+    let seen = server.seen_pid(std::process::id());
+    assert!(seen.elevated && seen.administrator);
     server.stop();
 }
 
