@@ -75,5 +75,7 @@ se borra.
 - GitHub: cuenta `BRKS3C`, repositorio **privado** `BRKS3C/ReWALL`, rama `main`. Los commits
   usan el email *noreply* de GitHub, configurado solo en este repositorio.
 - Carpeta local: `C:\Users\zJuanlx\Desktop\A\VM\ReWALL`.
+- Hay una máquina virtual de Windows 10 para probar: VirtualBox, `ReWALL-Win10` en `C:\VMs` (la preparó
+  Claude en el prompt 33; receta en `SKILLS.md`). (2026-12-23)
 - Copia del estado de WFP de antes de la limpieza (fixture real):
   `%LOCALAPPDATA%\wfp-backup-2026-12-18`.

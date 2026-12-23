@@ -19,6 +19,8 @@ use super::{UI, preview};
 
 /// El tamaño para el que se calculan las miniaturas: el de la ventana de fábrica.
 const THUMBNAIL: (f32, f32) = (1040.0, 760.0);
+/// El de la lluvia, más pequeño: sus letras encogidas a la miniatura no llegarían a verse sin OpenGL.
+const RAIN_THUMBNAIL: (f32, f32) = (416.0, 304.0);
 
 /// Lo que ya se dibujó: otra vez con lo mismo no cambia nada.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -293,9 +295,14 @@ fn fill_page(window: &AppWindow) {
                     ..settings
                 },
             );
+            let (width, height) = if background == Background::Rain {
+                RAIN_THUMBNAIL
+            } else {
+                THUMBNAIL
+            };
             Thumbnail {
                 label: words::background(lang, background).into(),
-                picture: picture(look.background, THUMBNAIL.0, THUMBNAIL.1),
+                picture: picture(look.background, width, height),
                 colors: colors(&look.palette, appearance.mono),
                 selected: background == settings.background,
             }

@@ -11,76 +11,14 @@ use std::time::{Duration, Instant};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_rewall-ui");
 
-fn u16_at(bytes: &[u8], at: usize) -> usize {
-    usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
-}
+#[path = "../../../tests/support/pe.rs"]
+mod pe;
+use pe::{Pe, u16_at, u32_at};
 
-fn u32_at(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
-}
-
-/// Lo justo de un PE de 64 bits: dónde está cada directorio de datos en el archivo.
-struct Pe {
-    bytes: Vec<u8>,
-    optional: usize,
-    sections: Vec<(usize, usize, usize)>,
-}
-
-impl Pe {
-    fn read(path: &Path) -> Self {
-        let bytes = std::fs::read(path).unwrap();
-        let header = u32_at(&bytes, 0x3C);
-        assert_eq!(&bytes[header..header + 4], b"PE\0\0");
-        let count = u16_at(&bytes, header + 6);
-        let optional = header + 24;
-        assert_eq!(u16_at(&bytes, optional), 0x20B, "de 64 bits");
-        let table = optional + u16_at(&bytes, header + 20);
-        let sections = (0..count)
-            .map(|index| {
-                let at = table + index * 40;
-                (
-                    u32_at(&bytes, at + 12),
-                    u32_at(&bytes, at + 8).max(u32_at(&bytes, at + 16)),
-                    u32_at(&bytes, at + 20),
-                )
-            })
-            .collect();
-        Self {
-            bytes,
-            optional,
-            sections,
-        }
-    }
-
-    fn offset(&self, address: usize) -> usize {
-        let (start, _, file) = self
-            .sections
-            .iter()
-            .find(|(start, size, _)| address >= *start && address < start + size)
-            .unwrap();
-        file + address - start
-    }
-
-    /// Dónde empieza el directorio `index` y lo que mide.
-    fn directory(&self, index: usize) -> Option<(usize, usize)> {
-        let at = self.optional + 112 + index * 8;
-        let address = u32_at(&self.bytes, at);
-        (address != 0).then(|| (self.offset(address), u32_at(&self.bytes, at + 4)))
-    }
-
-    /// Los nombres de las DLL que importa al arrancar.
-    fn imports(&self) -> Vec<String> {
-        let (mut at, _) = self.directory(1).unwrap();
-        let mut names = Vec::new();
-        while u32_at(&self.bytes, at + 12) != 0 {
-            let start = self.offset(u32_at(&self.bytes, at + 12));
-            let length = self.bytes[start..].iter().position(|&b| b == 0).unwrap();
-            let name = String::from_utf8(self.bytes[start..start + length].to_vec()).unwrap();
-            names.push(name);
-            at += 20;
-        }
-        names
-    }
+/// R41: el `.exe` publicado arranca en cualquier Windows 10 22H2 u 11, también recién instalado.
+#[test]
+fn arranca_en_un_windows_limpio() {
+    assert_eq!(Pe::read(Path::new(PROGRAM)).redistributables(), [""; 0]);
 }
 
 #[test]
