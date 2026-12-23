@@ -39,6 +39,8 @@ mod signature;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod token;
+#[cfg(feature = "ui")]
+pub mod ui;
 mod version;
 pub mod wfp;
 

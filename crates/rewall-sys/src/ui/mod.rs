@@ -1,0 +1,66 @@
+//! La parte de Windows de la interfaz (R16, R39): el icono de bandeja, su menú propio con acrílico (D23),
+//! accesible con lector de pantalla, la instancia única y de dónde se cargan las DLL. Solo con la
+//! *feature* `ui`, que activa `rewall-ui` y no el servicio.
+//!
+//! Quien la usa dice cómo se ve ([`View`]) y qué hace cada orden ([`App`]); aquí no hay textos.
+
+mod accessible;
+mod canvas;
+mod ico;
+mod menu;
+mod process;
+mod theme;
+mod tray;
+
+pub use menu::{Picture, picture};
+pub use process::{SingleInstance, restrict_dll_search};
+pub use tray::{TRAY_CLASS, Waker, run};
+
+/// Cómo se ve la bandeja ahora.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    /// El contenido de un `.ico`, del que sale el icono al tamaño que toque y el del menú.
+    pub icon: &'static [u8],
+    pub tooltip: String,
+    pub menu: Menu,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Menu {
+    pub title: String,
+    /// La línea de estado, debajo del título.
+    pub status: String,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    Item {
+        id: u32,
+        /// Un glifo de Segoe Fluent Icons o de Segoe MDL2 Assets.
+        glyph: char,
+        label: String,
+        enabled: bool,
+    },
+    Separator,
+}
+
+/// Lo que hay detrás del icono. Todo se llama desde el hilo de [`run`].
+pub trait App {
+    fn view(&self) -> View;
+
+    /// Se va a enseñar el menú.
+    fn menu_opened(&self) {}
+
+    /// Se ha cerrado el menú.
+    fn menu_closed(&self) {}
+
+    /// Se ha elegido una orden activada.
+    fn choose(&self, id: u32) -> Flow;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    Continue,
+    Exit,
+}
