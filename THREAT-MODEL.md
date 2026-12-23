@@ -552,7 +552,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 - sinks: `set_event_collection`, el historial (S10) y los avisos (S8).
 
 ### S12 La interfaz `rewall-ui.exe`: icono de bandeja y menú (prompt 30) (assumed)
-- paths: `crates/rewall-ui/src/**`, `crates/rewall-sys/src/ui/**`, `crates/rewall-ui/build.rs`
+- paths: `crates/rewall-ui/src/**`, `crates/rewall-ui/ui/**`, `crates/rewall-sys/src/ui/**`, `crates/rewall-ui/build.rs`
 - reached by: P2 (mensajes de ventana y UI Automation desde la misma sesión), P1 y P2 (la carpeta desde
   la que se lanza, D26), y el servicio
 - input: los avisos del servicio, los mensajes a sus ventanas, las preguntas de UI Automation y las DLL
@@ -571,6 +571,19 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `#[forbid(unsafe_code)]` en cada módulo.
   - I84 (assumed) Una sola interfaz por sesión. Enforced: `crates/rewall-sys/src/ui/process.rs`
     `SingleInstance::acquire`.
+- additions (prompt 32) (assumed): la ventana es otro proceso del mismo programa (`--window`), con una ventana
+  oculta `ReWALL.Window` a la que cualquier programa de la sesión puede mandar un número de bloqueo. Desde ella
+  se silencia y se deja de silenciar. I95 a I98, abajo.
+  - I95 (assumed) A la ventana solo se le puede pedir un bloqueo por su número, validado: ni por la línea de
+    órdenes ni por su ventana oculta. Enforced: `crates/rewall-ui/src/args.rs` `block_id`,
+    `crates/rewall-sys/src/ui/window.rs` `proc`.
+  - I96 (assumed) La bandeja lanza el archivo que se está ejecutando, no el camino por el que se lanzó ella:
+    un enlace que se cambie después no ejecuta otro programa. Enforced: `crates/rewall-sys/src/ui/process.rs`
+    `own_image`, `crates/rewall-ui/src/app.rs` `open_window`.
+  - I97 (assumed) Lo de fuera llega a la ventana sin caracteres de control ni de dirección. Enforced:
+    `crates/rewall-diag/src/render.rs` `explanation`, `crates/rewall-ui/src/browse.rs` `line`.
+  - I98 (assumed) Entre dos lecturas del historial pasa un rato, y un servicio ocupado no es uno caído.
+    Enforced: `crates/rewall-ui/src/browse.rs` `pause`, `crates/rewall-ui/src/live.rs` `Pipe::history`.
 - límite: un programa de la misma cuenta puede cerrarla, abrir su menú o elegir sus órdenes (N2). Hoy las
   órdenes no cambian nada; desde los avisos se silencia (S13) y las que añada el prompt 32 cuentan con ello (D11).
 - sinks: `Shell_NotifyIconW`, el menú y, desde los prompts 31 y 32, los cambios que pida al servicio.

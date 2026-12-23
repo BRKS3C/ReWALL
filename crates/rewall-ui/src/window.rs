@@ -182,7 +182,7 @@ fn palette_of(appearance: &Appearance) -> Palette {
     }
 }
 
-/// Solo en la compilación de desarrollo, para mirar la ventana en inglés (`REWALL_PREVIEW=en`) o en
+/// Solo en la compilación de desarrollo, para mirar la ventana en inglés (`REWALL_PREVIEW=english`) o en
 /// contraste alto (`contrast`) sin cambiar Windows. En la que se publica no existe.
 fn preview(what: &str) -> bool {
     cfg!(debug_assertions) && std::env::var("REWALL_PREVIEW").is_ok_and(|list| list.contains(what))
@@ -449,7 +449,7 @@ fn host(window: &AppWindow) -> Option<WindowHost> {
 }
 
 fn show(wanted: Option<BlockId>) -> Result<(), slint::PlatformError> {
-    let lang = if preview("en") {
+    let lang = if preview("english") {
         Lang::En
     } else {
         rewall_sys::ui_lang()
