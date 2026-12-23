@@ -13,6 +13,7 @@
 //! cerrar la sesión o si el proceso muere. `servicio_descartes` apaga además la recogida de eventos, y la deja
 //! como estaba.
 
+mod avisos;
 mod cli;
 #[path = "../integration/cli_json.rs"]
 mod cli_json;
