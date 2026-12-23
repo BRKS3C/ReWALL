@@ -1,7 +1,7 @@
 //! Lo que se guarda de los avisos, en la carpeta del historial ([`STATE_FILE`]): los programas que cada usuario
 //! ha silenciado y los bloqueos de los que aún no se ha avisado. Todo con tope.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rewall_ipc::Refusal;
 use serde::{Deserialize, Serialize};
@@ -86,14 +86,27 @@ impl State {
         self.dirty |= self.unalerted.remove(&id).is_some();
     }
 
-    /// Fuera los más antiguos, hasta que quepan.
+    /// Hasta que quepan, fuera el más antiguo del usuario que más tiene: ninguno borra lo de otro inventando
+    /// programas.
     fn trim_unalerted(&mut self) {
-        let mut bytes = bytes_of(self.unalerted.values().map(|b| &b.program));
-        while self.unalerted.len() > MAX_UNALERTED || bytes > MAX_UNALERTED_BYTES {
-            let Some((_, out)) = self.unalerted.pop_first() else {
+        loop {
+            let bytes = bytes_of(self.unalerted.values().map(|b| &b.program));
+            let too_many = self.unalerted.len() > MAX_UNALERTED;
+            if !too_many && bytes <= MAX_UNALERTED_BYTES {
                 return;
-            };
-            bytes -= out.program.len();
+            }
+            let mut used: HashMap<&Owner, usize> = HashMap::new();
+            for block in self.unalerted.values() {
+                let weight = if too_many { 1 } else { block.program.len() };
+                *used.entry(&block.owner).or_default() += weight;
+            }
+            let most = used.into_iter().max_by_key(|(_, weight)| *weight);
+            let oldest = most.and_then(|(owner, _)| {
+                let mut theirs = self.unalerted.iter().filter(|(_, b)| b.owner == *owner);
+                theirs.next().map(|(id, _)| *id)
+            });
+            let Some(oldest) = oldest else { return };
+            self.unalerted.remove(&oldest);
         }
     }
 

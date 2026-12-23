@@ -515,3 +515,68 @@ fn el_estado_guardado_no_crece_sin_tope() {
     let size = disk.read(STATE_FILE).unwrap().len();
     assert!(size <= 1024 * 1024, "{size}");
 }
+
+/// Lo que se recuerda de los bloqueos sin avisar tiene tope, repartido: una cuenta no borra lo de otra.
+#[test]
+fn la_inundacion_de_un_usuario_no_olvida_lo_de_otro() {
+    let start = Instant::now();
+    let mut alerts = Alerts::open(None);
+    let program = ProgramPath::new(JAVA).unwrap();
+    alerts.mute(OTHER, &program).unwrap();
+    Block::new(1, JAVA).of(OTHER).tell(&mut alerts, true, start);
+    let long = "x".repeat(30_000);
+    for id in 2..2000 {
+        Block::new(id, &format!("{long}{id}")).tell(&mut alerts, true, start);
+    }
+    alerts.unmute(OTHER, &program);
+    alerts.repeated(BlockId(1), start);
+    let sent = run(&mut alerts, start, 0, 10);
+    let other = Owner::User(OTHER.to_owned());
+    assert!(sent.iter().any(|(_, d)| d.to == other), "{}", sent.len());
+}
+
+/// Rutas enormes no hacen crecer la memoria sin tope (R35).
+#[test]
+fn lo_que_espera_y_lo_avisado_tienen_tope_de_bytes() {
+    const TOPE: usize = 512 * 1024;
+    let start = Instant::now();
+    let mut alerts = Alerts::open(None);
+    let long = "x".repeat(30_000);
+    for id in 1..2000 {
+        Block::new(id, &format!("{long}{id}")).tell(&mut alerts, true, start);
+    }
+    let waiting: usize = alerts
+        .channels
+        .values()
+        .flat_map(|channel| channel.pending.values())
+        .map(|pending| pending.program.len())
+        .sum();
+    assert!(waiting <= TOPE, "{waiting}");
+    // Uno a uno, para que se recuerden como avisados.
+    for id in 2000..2600 {
+        let at = start + secs(100 * id);
+        Block::new(id, &format!("{long}{id}")).tell(&mut alerts, true, at);
+        alerts.due(at + GATHER);
+    }
+    let shown: usize = alerts.shown.values().map(|shown| shown.program.len()).sum();
+    assert!(shown <= TOPE, "{shown}");
+}
+
+/// Los que un resumen solo cuenta no se dan por avisados: si siguen, salen en otro.
+#[test]
+fn los_que_el_resumen_no_nombra_salen_despues_si_siguen() {
+    let start = Instant::now();
+    let mut alerts = Alerts::open(None);
+    for id in 1..=40 {
+        Block::new(id, &format!("{id}.exe")).tell(&mut alerts, true, start);
+    }
+    let sent = run(&mut alerts, start, 0, 10);
+    let (named, more) = summaries(&sent).remove(0);
+    assert_eq!((named.len(), more), (32, 8));
+    for id in 1..=40 {
+        alerts.repeated(BlockId(id), start + secs(20));
+    }
+    let sent = run(&mut alerts, start, 20, 40);
+    let (rest, more) = summaries(&sent).remove(0);
+    assert_eq!((rest, more), ((33..=40).collect(), 0));
+}

@@ -42,10 +42,15 @@ const MINUTE: Duration = Duration::from_secs(60);
 const UPDATE_EVERY: Duration = Duration::from_secs(60);
 /// Los que se nombran en un resumen; los demás, solo se cuentan.
 const MAX_NAMED: usize = 32;
-/// Los que esperan de un usuario. Los que no caben, del último de la fila, van a la cuenta del resumen.
+/// Los que esperan de un usuario, y lo que ocupan sus programas (R35). Los que no caben, del último de la
+/// fila, van a la cuenta del resumen.
 const MAX_PENDING: usize = 256;
-/// Los avisos dados de los que aún se pone al día la cuenta.
+const MAX_PENDING_BYTES: usize = 256 * 1024;
+/// Los que ya se han contado y no han cabido: para no contarlos otra vez hasta que salga su resumen.
+const MAX_COUNTED: usize = 1024;
+/// Los avisos dados de los que aún se pone al día la cuenta, y lo que ocupan sus programas.
 const MAX_SHOWN: usize = 256;
+const MAX_SHOWN_BYTES: usize = 256 * 1024;
 /// Cada cuánto, como mucho, se escribe lo que se guarda.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// El nombre de un editor, cortado: viene de un certificado de fuera.
@@ -100,10 +105,13 @@ struct Pending {
 /// Lo que espera salir para un usuario, y lo que ya ha salido.
 struct Channel {
     pending: BTreeMap<Rank, Pending>,
+    /// Lo que ocupan sus programas.
+    bytes: usize,
     /// Cuántos esperan de cada editor.
     publishers: HashMap<Option<String>, usize>,
-    /// Los que no han cabido.
+    /// Los que no han cabido, y sus números.
     more: u64,
+    counted: Vec<u64>,
     /// Desde cuándo espera el primero.
     since: Instant,
     /// Los avisos del último minuto.
@@ -114,8 +122,10 @@ impl Channel {
     fn new(now: Instant) -> Self {
         Self {
             pending: BTreeMap::new(),
+            bytes: 0,
             publishers: HashMap::new(),
             more: 0,
+            counted: Vec::new(),
             since: now,
             sent: VecDeque::new(),
         }
@@ -126,6 +136,7 @@ impl Channel {
     }
 
     fn left(&mut self, out: &Pending) {
+        self.bytes = self.bytes.saturating_sub(out.program.len());
         if let Some(count) = self.publishers.get_mut(&out.publisher) {
             *count = count.saturating_sub(1);
         }
@@ -235,15 +246,21 @@ impl Alerts {
             program: block.program,
             publisher: block.publisher,
         };
+        channel.bytes += pending.program.len();
         channel.pending.insert(rank, pending);
         self.queued.insert(id);
-        if channel.pending.len() > MAX_PENDING
-            && let Some((_, out)) = channel.pending.pop_last()
-        {
+        while channel.pending.len() > MAX_PENDING || channel.bytes > MAX_PENDING_BYTES {
+            let Some((_, out)) = channel.pending.pop_last() else {
+                return;
+            };
             channel.left(&out);
             channel.more = channel.more.saturating_add(1);
-            self.queued.remove(&out.id);
-            self.state.forget(out.id);
+            // No se da por avisado: si sigue, sale en otro resumen.
+            if channel.counted.len() < MAX_COUNTED {
+                channel.counted.push(out.id);
+            } else {
+                self.queued.remove(&out.id);
+            }
         }
     }
 
@@ -266,9 +283,13 @@ impl Alerts {
             let alone = channel.more == 0 && channel.pending.len() <= ALONE.min(free);
             let pending = std::mem::take(&mut channel.pending);
             channel.publishers.clear();
-            for one in pending.values() {
-                self.queued.remove(&one.id);
-                self.state.forget(one.id);
+            channel.bytes = 0;
+            for id in pending
+                .values()
+                .map(|one| one.id)
+                .chain(channel.counted.drain(..))
+            {
+                self.queued.remove(&id);
             }
             let named = |one: &Pending| Named {
                 id: BlockId(one.id),
@@ -280,6 +301,7 @@ impl Alerts {
             };
             if alone {
                 for one in pending.into_values() {
+                    self.state.forget(one.id);
                     channel.sent.push_back(now);
                     send(Alert::Show(named(&one)));
                     let shown = Shown {
@@ -291,7 +313,11 @@ impl Alerts {
                     self.shown.insert(one.id, shown);
                 }
             } else {
+                // Avisados son los que se nombran; los demás, si siguen, salen en otro.
                 let blocks: Vec<Named> = pending.values().take(MAX_NAMED).map(named).collect();
+                for block in &blocks {
+                    self.state.forget(block.id.0);
+                }
                 let unnamed = pending.len().saturating_sub(blocks.len());
                 let unnamed = u64::try_from(unnamed).unwrap_or(u64::MAX);
                 let more = std::mem::take(&mut channel.more).saturating_add(unnamed);
@@ -301,8 +327,12 @@ impl Alerts {
         }
         self.channels
             .retain(|_, channel| channel.is_waiting() || !channel.sent.is_empty());
-        while self.shown.len() > MAX_SHOWN {
-            self.shown.pop_first();
+        let mut bytes: usize = self.shown.values().map(|shown| shown.program.len()).sum();
+        while self.shown.len() > MAX_SHOWN || bytes > MAX_SHOWN_BYTES {
+            let Some((_, out)) = self.shown.pop_first() else {
+                break;
+            };
+            bytes -= out.program.len();
         }
         for (id, shown) in &mut self.shown {
             if shown.changed && now.saturating_duration_since(shown.sent) >= UPDATE_EVERY {
