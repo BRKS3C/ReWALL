@@ -201,6 +201,9 @@ fn cada_fila_dice_programa_ejecutable_hora_y_veces() {
         (row.title.as_str(), row.count.as_str()),
         ("git.exe", "1 vez")
     );
+    // Sin nombre, el ejecutable ya es el título: no se repite.
+    assert_eq!(row.exe, "");
+    assert_eq!(row.accessible, "git.exe, h1, 1 vez");
 }
 
 #[test]

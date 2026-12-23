@@ -340,7 +340,9 @@ fn line(entry: &BlockEntry, lang: Lang, when: &dyn Fn(UtcTime) -> String) -> Lin
         .filter(|name| !name.trim().is_empty())
         .or_else(|| exe.clone())
         .unwrap_or_else(|| words::unnamed(lang, program.package_sid.is_some()).to_owned());
-    let exe = exe.unwrap_or_default();
+    let exe = exe
+        .filter(|exe| !exe.eq_ignore_ascii_case(&title))
+        .unwrap_or_default();
     let when = when(entry.last_seen);
     let count = words::count(lang, entry.count);
     let mut accessible = [title.as_str(), &exe, &when, &count]

@@ -86,8 +86,8 @@ component FocusRing inherits Rectangle {
 component Button inherits Rectangle {
     in property <string> label;
     in property <string> accessible: label;
-    in property <bool> enabled-focus: true;
     callback pressed;
+    callback got-focus;
     accessible-role: button;
     accessible-label: accessible;
     accessible-action-default => { pressed(); }
@@ -98,7 +98,7 @@ component Button inherits Rectangle {
     border-color: Theme.button-border;
     background: touch.has-hover ? Theme.hover : Theme.card;
     focus := FocusScope {
-        enabled: root.enabled-focus;
+        changed has-focus => { if (self.has-focus) { root.got-focus(); } }
         key-pressed(e) => {
             if (e.text == Key.Space || e.text == Key.Return) { root.pressed(); return accept; }
             reject
@@ -117,6 +117,7 @@ component Button inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             accessible-role: none;
+            accessible-label: "";
         }
     }
     if focus.has-focus: FocusRing { x: -2px; y: -2px; width: parent.width + 4px; height: parent.height + 4px; }
@@ -189,22 +190,18 @@ component Row inherits Rectangle {
         alignment: start;
         HorizontalLayout {
             spacing: 12px;
-            VerticalLayout {
-                spacing: 2px;
-                horizontal-stretch: 1;
-                Text { text: root.data.title; color: root.ink; font-size: 14px; overflow: elide; accessible-role: none; }
-                Data { text: root.data.exe; color: root.ink; wrap: no-wrap; overflow: elide; accessible-role: none; }
-            }
-            VerticalLayout {
-                spacing: 4px;
-                Data { text: root.data.when; color: root.ink; wrap: no-wrap; horizontal-alignment: right; accessible-role: none; }
-                Data {
-                    text: (root.data.muted ? root.data.muted-label + " · " : "") + root.data.count;
-                    color: root.ink;
-                    wrap: no-wrap;
-                    horizontal-alignment: right;
-                    accessible-role: none;
-                }
+            Text { text: root.data.title; color: root.ink; font-size: 14px; overflow: elide; horizontal-stretch: 1; accessible-role: none; accessible-label: ""; }
+            Data { text: root.data.when; color: root.ink; wrap: no-wrap; accessible-role: none; accessible-label: ""; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Data { text: root.data.exe; color: root.ink; wrap: no-wrap; overflow: elide; horizontal-stretch: 1; accessible-role: none; accessible-label: ""; }
+            Data {
+                text: (root.data.muted ? root.data.muted-label + " · " : "") + root.data.count;
+                color: root.ink;
+                wrap: no-wrap;
+                accessible-role: none;
+                accessible-label: "";
             }
         }
         if chosen && mute-label != "": HorizontalLayout {
@@ -257,6 +254,8 @@ export component AppWindow inherits Window {
     default-font-family: Theme.sans;
     default-font-size: 14px;
     background: Theme.background-1;
+    // Sin ratón: las flechas valen nada más abrir.
+    forward-focus: blocks;
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     property <bool> dark: Theme.dark;
     changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
@@ -401,6 +400,13 @@ export component AppWindow inherits Window {
                 reject
             }
             scroll := ScrollView {
+                // Los textos se parten al ancho: nunca hay que moverse de lado.
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                content-width: self.visible-width;
+                // Lo que coge el foco con el teclado, que se vea.
+                public function show(top: length, size: length) {
+                    self.content-y = max(min(self.content-y, self.visible-height - top - size - 16px), -top + 16px);
+                }
                 public function move(by: length) {
                     self.content-y = max(min(0px, self.content-y + by), min(0px, self.visible-height - self.content-height));
                 }
@@ -481,9 +487,13 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    if root.has-detail: HorizontalLayout {
+                    if root.has-detail: details-row := HorizontalLayout {
                         alignment: start;
-                        Button { label: root.details-label; pressed => { root.toggle-details(); } }
+                        Button {
+                            label: root.details-label;
+                            pressed => { root.toggle-details(); }
+                            got-focus => { scroll.show(details-row.y, details-row.height); }
+                        }
                     }
                     if root.has-detail && root.details != "": Card {
                         VerticalLayout {

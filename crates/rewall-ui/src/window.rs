@@ -14,13 +14,14 @@ use rewall_ipc::BlockId;
 use rewall_model::{Lang, UtcTime};
 use rewall_sys::pipe::Endpoint;
 use rewall_sys::ui::{
-    self, Appearance, HostEvent, Rgb, SingleInstance, WINDOW_CLASS, WindowHost,
+    self, Appearance, HighContrast, HostEvent, Rgb, SingleInstance, WINDOW_CLASS, WindowHost,
     allow_service_to_identify, has_medium_integrity,
 };
 use rewall_ui::browse::{Browser, Screen};
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
 use rewall_ui::palette::{Color, Palette, System};
+use rewall_ui::single::{self, Claim};
 use rewall_ui::state::Update;
 use rewall_ui::texts::window as words;
 use slint::{ComponentHandle as _, Model as _, ModelRc, SharedString, VecModel, Weak};
@@ -181,9 +182,31 @@ fn palette_of(appearance: &Appearance) -> Palette {
     }
 }
 
+/// Solo en la compilación de desarrollo, para mirar la ventana en inglés (`REWALL_PREVIEW=en`) o en
+/// contraste alto (`contrast`) sin cambiar Windows. En la que se publica no existe.
+fn preview(what: &str) -> bool {
+    cfg!(debug_assertions) && std::env::var("REWALL_PREVIEW").is_ok_and(|list| list.contains(what))
+}
+
+/// Cómo pintarse ahora.
+fn appearance() -> Appearance {
+    let mut appearance = ui::appearance();
+    if preview("contrast") {
+        // Los de «Cielo nocturno» de Windows 11.
+        appearance.high_contrast = Some(HighContrast {
+            window: [0, 0, 0],
+            text: [255, 255, 255],
+            highlight: [0xD6, 0xB4, 0xFD],
+            highlight_text: [0x2B, 0x2B, 0x2B],
+            link: [0x80, 0x80, 0xFF],
+        });
+    }
+    appearance
+}
+
 /// Los colores y las letras de ahora, también en la barra de título.
 fn dress(window: &AppWindow) {
-    let appearance = ui::appearance();
+    let appearance = appearance();
     let palette = palette_of(&appearance);
     let theme = window.global::<Theme>();
     theme.set_dark(palette.dark);
@@ -420,7 +443,11 @@ fn host(window: &AppWindow) -> Option<WindowHost> {
 }
 
 fn show(wanted: Option<BlockId>) -> Result<(), slint::PlatformError> {
-    let lang = rewall_sys::ui_lang();
+    let lang = if preview("en") {
+        Lang::En
+    } else {
+        rewall_sys::ui_lang()
+    };
     UI.with_borrow_mut(|ui| {
         ui.browser = Browser::new(wanted);
         ui.lang = Some(lang);
@@ -468,10 +495,15 @@ pub(crate) fn run(wanted: Option<BlockId>) -> ExitCode {
     if !has_medium_integrity() {
         return ExitCode::FAILURE;
     }
-    let Some(_instance) = SingleInstance::acquire("ReWALL-Window") else {
-        // Ya hay una: se le pide que enseñe ese bloqueo.
-        ui::ask_window(WINDOW_CLASS, wanted.map(|id| id.0));
-        return ExitCode::SUCCESS;
+    // Si ya hay una, se le pide que enseñe ese bloqueo.
+    let claim = single::claim(
+        || SingleInstance::acquire("ReWALL-Window"),
+        || ui::ask_window(WINDOW_CLASS, wanted.map(|id| id.0)),
+        || thread::sleep(Duration::from_millis(50)),
+    );
+    let _instance = match claim {
+        Claim::Open(instance) => instance,
+        Claim::Asked => return ExitCode::SUCCESS,
     };
     // Si falla, el servicio puede no atenderla y la ventana lo dirá.
     let _ = allow_service_to_identify();

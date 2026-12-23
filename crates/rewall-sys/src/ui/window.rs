@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Gdi::{
     SYS_COLOR_INDEX,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
@@ -251,8 +252,8 @@ pub fn style_title_bar(hwnd: isize, dark: bool, colors: Option<[Rgb; 3]>) {
     }
 }
 
-/// Una hora de Windows (centenas de nanosegundos desde 1601, UTC) como la escribe el usuario: la fecha
-/// corta y la hora, sin segundos. `None` si no es una hora.
+/// Una hora de Windows (centenas de nanosegundos desde 1601, UTC) como la escribe el usuario, sin segundos:
+/// la hora sola si es de hoy y, si no, con la fecha corta delante. `None` si no es una hora.
 pub fn local_time(ticks: u64) -> Option<String> {
     let file = FILETIME {
         dwLowDateTime: ticks as u32,
@@ -291,7 +292,14 @@ pub fn local_time(ticks: u64) -> Option<String> {
         let length = usize::try_from(written).ok()?.checked_sub(1)?;
         Some(String::from_utf16_lossy(buffer.get(..length)?))
     };
-    Some(format!("{} {}", text(&date, days)?, text(&time, hours)?))
+    let time = text(&time, hours)?;
+    // SAFETY: sin punteros de entrada; devuelve la estructura.
+    let now = unsafe { GetLocalTime() };
+    let today = (local.wYear, local.wMonth, local.wDay) == (now.wYear, now.wMonth, now.wDay);
+    if today {
+        return Some(time);
+    }
+    Some(format!("{} {time}", text(&date, days)?))
 }
 
 #[cfg(test)]
@@ -336,6 +344,20 @@ mod tests {
         );
         drop(host);
         assert!(!ask_window(&class, None));
+    }
+
+    #[test]
+    fn la_hora_de_hoy_va_sin_fecha() {
+        let since_1970 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("es despues de 1970");
+        let now = (since_1970.as_secs() + 11_644_473_600) * 10_000_000;
+        let today = local_time(now).expect("es una hora");
+        let past = local_time(now - 3 * 24 * 3600 * 10_000_000).expect("es una hora");
+        assert!(
+            today.contains(':') && today.len() < past.len(),
+            "{today} / {past}"
+        );
     }
 
     #[test]
