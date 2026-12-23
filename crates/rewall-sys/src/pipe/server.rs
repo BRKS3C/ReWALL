@@ -229,7 +229,6 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Quién es.
     /// Comprueba con el token de la propia conexión que el cliente es quien dice su número de proceso, y
     /// le quita lo de administrador si ese token no lo es. Solo después de haber leído algo de él. Si
     /// falla, no se le atiende.
@@ -238,6 +237,7 @@ impl Connection {
         self.peer.confirm(pipe).map_err(|error| io_error(&error))
     }
 
+    /// Quién es.
     pub fn peer(&self) -> &Peer {
         &self.peer
     }
