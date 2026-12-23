@@ -309,7 +309,7 @@ fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-const CURL_NT: &str = r"\device\harddiskvolume2\windows\system32\curl.exe";
+pub(crate) const CURL_NT: &str = r"\device\harddiskvolume2\windows\system32\curl.exe";
 const GIT_CURL_NT: &str = r"\device\harddiskvolume2\program files\git\ucrt64\bin\curl.exe";
 
 fn explain(app_id: &str) -> Diagnosis {

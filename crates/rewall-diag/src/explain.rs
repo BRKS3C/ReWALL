@@ -449,6 +449,16 @@ fn program_of(event: &NetEvent, probe: &dyn SystemProbe) -> Program {
 
 /// El programa de una ruta NT y un SID de paquete (el SID nulo no es una app de la Store), con
 /// su identidad si tiene ruta normal.
+/// El programa de una ruta NT, con su ruta normal, su identidad y su nombre según `probe`. Para quien
+/// completa lo que el servicio no mira (`rewall` con la explicación que este le da).
+pub fn describe_program(
+    nt_path: Option<&str>,
+    package_sid: Option<&str>,
+    probe: &dyn SystemProbe,
+) -> Program {
+    program_from(nt_path, package_sid, probe)
+}
+
 fn program_from(
     app_id: Option<&str>,
     package_sid: Option<&str>,

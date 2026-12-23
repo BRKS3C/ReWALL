@@ -36,13 +36,15 @@ pub(crate) enum Origin {
     Rules,
     /// En los descartes recientes del registro de WFP.
     RecentDrops,
+    /// En el historial de bloqueos del servicio.
+    History,
 }
 
 impl Origin {
     /// `true` si el origen lo controla otro: las reglas de WFP (otros programas) o los
     /// descartes recientes (cualquier programa que intente conectarse).
     pub(crate) fn is_foreign(self) -> bool {
-        matches!(self, Self::Rules | Self::RecentDrops)
+        matches!(self, Self::Rules | Self::RecentDrops | Self::History)
     }
 }
 
@@ -166,6 +168,18 @@ pub(crate) fn resolve(
     events: &[NetEvent],
     copy: bool,
 ) -> Resolution {
+    resolve_with_history(arg, sys, snapshot, events, &[], copy)
+}
+
+/// Igual, buscando además entre `history`: las rutas NT del historial del servicio.
+pub(crate) fn resolve_with_history(
+    arg: &OsStr,
+    sys: &dyn System,
+    snapshot: &WfpSnapshot,
+    events: &[NetEvent],
+    history: &[String],
+    copy: bool,
+) -> Resolution {
     let text = arg.to_string_lossy().trim().to_owned();
     let probe = sys.probe();
     let rules = rule_programs(snapshot);
@@ -283,10 +297,16 @@ pub(crate) fn resolve(
         .map(|p| p.trim_end_matches('\0').to_ascii_lowercase())
         .filter(|p| is_nt_path(p))
         .collect();
+    let blocked: BTreeSet<String> = history
+        .iter()
+        .map(|p| p.trim_end_matches('\0').to_ascii_lowercase())
+        .filter(|p| is_nt_path(p))
+        .collect();
     let listed = rules
         .iter()
         .map(|p| (p, Origin::Rules))
-        .chain(recent.iter().map(|p| (p, Origin::RecentDrops)));
+        .chain(recent.iter().map(|p| (p, Origin::RecentDrops)))
+        .chain(blocked.iter().map(|p| (p, Origin::History)));
     for (nt_path, origin) in listed {
         if !same_name(nt_path) {
             continue;
@@ -401,9 +421,14 @@ impl ProgramFilter {
     }
 
     pub(crate) fn matches(&self, event: &NetEvent) -> bool {
-        let Some(app) = event.app_id.as_deref() else {
-            return false;
-        };
+        event
+            .app_id
+            .as_deref()
+            .is_some_and(|app| self.matches_path(app))
+    }
+
+    /// Igual, con la ruta NT de un programa.
+    pub(crate) fn matches_path(&self, app: &str) -> bool {
         // El kernel escribe en minúsculas letras que la ruta normal o la regla dejan (la `Ñ`),
         // pero no el signo Kelvin: se compara con [`app_id_key`] (X-e45e7450ad).
         let app = app_id_key(app.trim_end_matches('\0'));

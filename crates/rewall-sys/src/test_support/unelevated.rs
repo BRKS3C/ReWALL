@@ -16,11 +16,11 @@ use windows::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::{
-    ACL, CreateRestrictedToken, CreateWellKnownSid, GetSecurityDescriptorDacl, LUA_TOKEN,
-    PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SetTokenInformation,
-    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE,
-    TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenDefaultDacl,
-    TokenIntegrityLevel, WinMediumLabelSid,
+    ACL, CreateRestrictedToken, CreateWellKnownSid, GetSecurityDescriptorDacl,
+    ImpersonateLoggedOnUser, LUA_TOKEN, PSECURITY_DESCRIPTOR, PSID, RevertToSelf,
+    SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenDefaultDacl, TokenIntegrityLevel, WinMediumLabelSid,
 };
 use windows::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
 use windows::Win32::System::Threading::{
@@ -122,6 +122,18 @@ impl Drop for Unelevated {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// Hace `work` en este hilo suplantando a este mismo usuario sin administrador: lo que abra lleva ese
+/// token, aunque el proceso sea de un administrador.
+pub fn impersonating<T>(work: impl FnOnce() -> T) -> io::Result<T> {
+    let token = normal_user_token()?;
+    // SAFETY: el token está abierto, y se deja de suplantar antes de volver.
+    unsafe { ImpersonateLoggedOnUser(raw(&token)) }?;
+    let done = work();
+    // SAFETY: sin punteros.
+    unsafe { RevertToSelf() }?;
+    Ok(done)
 }
 
 /// El token de este usuario sin administrador.

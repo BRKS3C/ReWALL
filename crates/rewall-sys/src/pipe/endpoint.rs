@@ -40,9 +40,15 @@ pub enum TestServer {
 impl Endpoint {
     /// El de ReWALL: `\\.\pipe\ReWALL`, del servicio `ReWALL`.
     pub fn rewall() -> Self {
+        Self::of_service("ReWALL")
+    }
+
+    /// El del servicio `name`: cada uno tiene el suyo, con su nombre, así que un servicio de prueba no
+    /// toca nunca el de una instalación.
+    pub fn of_service(name: &str) -> Self {
         Self {
-            path: pipe_path("ReWALL"),
-            server: Server::Service("ReWALL".to_owned()),
+            path: pipe_path(name),
+            server: Server::Service(name.to_owned()),
             account: None,
         }
     }

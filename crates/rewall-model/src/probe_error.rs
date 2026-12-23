@@ -197,6 +197,8 @@ pub enum ProbeReason {
     Windows(WindowsError),
     /// Hay más dueños de los que se comprueban, y este se quedó sin mirar.
     TooManyOwners,
+    /// Comprobarlo llevaba demasiado tiempo (el servicio le pone un tope a lo que le piden).
+    TimeLimit,
 
     // --- La ruta ---
     /// No es `X:\…`: es de red, relativa o de dispositivo.
@@ -278,6 +280,10 @@ impl ProbeReason {
             Self::TooManyOwners => fixed(
                 "no se comprueba: hay demasiados proveedores y subcapas",
                 "not checked: there are too many providers and sublayers",
+            ),
+            Self::TimeLimit => fixed(
+                "no se comprueba: se estaba tardando demasiado",
+                "not checked: it was taking too long",
             ),
             Self::NotLocalPath => fixed(
                 "no es una ruta de una unidad local (C:\\…); ReWALL no consulta rutas de red",
@@ -557,6 +563,7 @@ mod tests {
         };
         for reason in [
             ProbeReason::TooManyOwners,
+            ProbeReason::TimeLimit,
             ProbeReason::NotLocalPath,
             ProbeReason::NetworkDrive,
             ProbeReason::NoSuchDrive,

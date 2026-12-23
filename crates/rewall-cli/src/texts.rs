@@ -3,6 +3,8 @@
 //! en el idioma que da el sistema ([`crate::System::lang`]).
 //!
 //! - `help`: la ayuda y los mensajes de varias líneas.
+//! - `log`: lo que dice `rewall log`.
+//! - `service_client`: lo que se dice al preguntar al servicio.
 //! - `service`: lo que dice `rewall service`.
 //! - `usage`: los errores de uso.
 //! - `why`: lo que `rewall why` añade al diagnóstico.
@@ -14,7 +16,9 @@ use rewall_model::{Lang, WfpReason, tr};
 use crate::copy_name;
 
 pub(crate) mod help;
+pub(crate) mod log;
 pub(crate) mod service;
+pub(crate) mod service_client;
 pub(crate) mod usage;
 pub(crate) mod why;
 

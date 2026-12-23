@@ -5,6 +5,7 @@
 //! - [`history`]: los guarda para que sobrevivan a un reinicio.
 //! - [`alerts`]: decide cuándo avisar de ellos.
 //! - [`desk`]: junta el historial y los avisos.
+//! - [`server`]: atiende el named pipe.
 //! - [`setup`]: instalarlo y quitarlo, para `rewall service install` y `rewall service uninstall`.
 
 #![forbid(unsafe_code)]
@@ -14,6 +15,7 @@ mod collection;
 pub mod desk;
 pub mod history;
 mod protected;
+pub mod server;
 pub mod setup;
 pub mod watch;
 
@@ -21,15 +23,20 @@ pub use protected::Protected;
 
 use std::io::Write as _;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime};
 
+use rewall_diag::{Diagnosis, DropGroup};
+use rewall_ipc::BlockId;
 use rewall_model::UtcTime;
+use rewall_sys::pipe::{Endpoint, Installation};
 use rewall_sys::service::{self, Host};
 
 use crate::alerts::Alerts;
-use crate::desk::Desk;
+use crate::desk::{Desk, SharedDesk};
 use crate::history::{Clock, History};
-use crate::watch::{LiveSystem, System as _, watch};
+use crate::server::{Hub, LiveSources, Server};
+use crate::watch::{Health, Listener, LiveSystem, System as _, watch};
 
 /// El nombre del servicio y el de su carpeta en `%ProgramFiles%`.
 pub const NAME: &str = "ReWALL";
@@ -55,17 +62,60 @@ fn serve(host: &Host) -> Result<(), u32> {
     host.ready();
     let system = LiveSystem::new(host);
     let folder = history::of_service(host.name());
-    let mut desk = Desk::new(
+    let hub = Arc::new(Hub::default());
+    let to = Arc::clone(&hub);
+    let desk = Desk::shared(
         History::open(folder.clone(), clock()),
         Alerts::open(folder.ok()),
         system.protected(),
         Instant::now,
-        // Los entrega por el pipe el prompt 28.
-        |_| {},
+        move |delivery| to.post(delivery),
     );
-    watch(&system, &mut desk);
-    desk.close();
+    let desk = Arc::new(Mutex::new(desk));
+    let server = Server::new(
+        Arc::clone(&desk),
+        hub,
+        LiveSources,
+        system.protected(),
+        Instant::now,
+    );
+    // Sin saber dónde está instalado, el pipe se atiende igual, pero nadie puede cambiar nada. Si no se
+    // puede crear su hilo, se sigue vigilando.
+    let installation = Installation::of_this_program().ok();
+    let endpoint = Endpoint::of_service(host.name());
+    let pipe = server::listen(Arc::new(server), endpoint, installation);
+    watch(&system, &mut Watched(Arc::clone(&desk)));
+    if let Ok(pipe) = pipe {
+        pipe.stop();
+    }
+    lock(&desk).close();
     Ok(())
+}
+
+/// Lo que vigila el servicio va al historial y a los avisos, que también usa el pipe: se coge solo lo que
+/// dura cada llamada.
+struct Watched(Arc<Mutex<SharedDesk>>);
+
+fn lock(desk: &Mutex<SharedDesk>) -> MutexGuard<'_, SharedDesk> {
+    desk.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Listener for Watched {
+    fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) -> Option<BlockId> {
+        lock(&self.0).explained(group, diagnosis)
+    }
+
+    fn repeated(&mut self, id: BlockId, time: UtcTime) -> bool {
+        lock(&self.0).repeated(id, time)
+    }
+
+    fn tick(&mut self) {
+        lock(&self.0).tick();
+    }
+
+    fn health(&mut self, health: &Health) {
+        lock(&self.0).health(health);
+    }
 }
 
 fn clock() -> Clock {

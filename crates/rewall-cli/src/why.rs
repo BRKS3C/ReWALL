@@ -7,17 +7,25 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rewall_diag::{
     CachedProbe, Diagnosis, DiagnosisJson, DropGroup, DropGroups, EventClass, Grouped, Query,
-    RenewedProbe, TextOptions, app_id_key, classify_event, display_text, explain_event,
-    explain_program, filter_is_gone, group_events, json_for_terminal, render_text_with,
+    RenewedProbe, TextOptions, app_id_key, classify_event, describe_program, display_text,
+    explain_event, explain_program, filter_is_gone, group_events, json_for_terminal,
+    render_text_with,
 };
-use rewall_model::{Lang, UtcTime, WfpSnapshot};
+use rewall_ipc::{
+    BlockEntry, ExplainRequest, ProgramPath, QueryRequest, Response, Target, Transport,
+};
+use rewall_model::{Lang, SnapshotParts, UtcTime, WfpSnapshot};
 use serde::Serialize;
 
 use crate::args::{Protocol, UsageError, WhyArgs, WhyMode};
-use crate::resolve::{Candidate, NotFoundReason, ProgramFilter, Resolution, resolve};
+use crate::log_cmd::is_of;
+use crate::resolve::{
+    Candidate, NotFoundReason, ProgramFilter, Resolution, resolve, resolve_with_history,
+};
+use crate::service::{self, Asked, Log};
 use crate::system::{Next, System};
 use crate::texts::why::{self as texts, GoneCount, NoiseGroup};
-use crate::texts::{WfpPart, json_failed};
+use crate::texts::{WfpPart, json_failed, service_client as served};
 use crate::{Io, copy_name, exit, read_copy, read_live, require_admin, system_error};
 
 /// Como mucho se citan estos programas con el mismo nombre en una nota.
@@ -70,6 +78,11 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         io.fail(&UsageError::MissingProgram.text(io.lang));
         return Err(exit::USAGE);
     };
+    if args.state.is_none()
+        && let Some(done) = program_from_service(args, arg, raw, io, sys)
+    {
+        return done;
+    }
     let (snapshot, events, copy) = match &args.state {
         Some(path) => (read_copy(path, io)?, Vec::new(), Some(copy_name(path))),
         None => {
@@ -117,28 +130,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
     }
     let diagnosis = explain_program(&snapshot, &query, sys.probe());
     // Lo que sabe la CLI y no el diagnóstico: de dónde sale el programa y qué se ha analizado.
-    let mut extra_notes: Vec<String> = Vec::new();
-
-    if let Some(local) = &chosen.local_nt_path {
-        extra_notes.push(texts::copy_path_note(io.lang, &chosen.nt_path, local));
-    }
-    if chosen.origins.iter().all(|o| o.is_foreign()) {
-        extra_notes.push(texts::chosen_by_name_note(io.lang, &chosen.origins));
-    }
-    if !others.is_empty() || hidden > 0 {
-        let listed: Vec<String> = others
-            .iter()
-            .take(MAX_OTHERS)
-            .map(|c| format!("{} ({})", c.display(), texts::places(io.lang, &c.origins)))
-            .collect();
-        extra_notes.push(texts::same_name_note(
-            io.lang,
-            exe_of(&chosen.nt_path),
-            chosen.origins.first().copied(),
-            &listed,
-            others.len().saturating_sub(listed.len()) + hidden,
-        ));
-    }
+    let mut extra_notes = program_notes(io.lang, &chosen, &others, hidden);
     // El kernel escribe en minúsculas letras que la ruta elegida deja (la `Ñ`): se comparan con
     // `app_id_key` (auditoría de la fase 1, X-e45e7450ad).
     let chosen_key = app_id_key(&chosen.nt_path);
@@ -158,16 +150,56 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
     if let Some(file) = &copy {
         extra_notes.push(texts::copy_note(io.lang, file));
     }
+    print_diagnosis(args, raw, &diagnosis, extra_notes, io)
+}
 
+/// De dónde sale el programa elegido, y qué otros se llaman igual.
+fn program_notes(
+    lang: Lang,
+    chosen: &Candidate,
+    others: &[Candidate],
+    hidden: usize,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(local) = &chosen.local_nt_path {
+        notes.push(texts::copy_path_note(lang, &chosen.nt_path, local));
+    }
+    if chosen.origins.iter().all(|o| o.is_foreign()) {
+        notes.push(texts::chosen_by_name_note(lang, &chosen.origins));
+    }
+    if !others.is_empty() || hidden > 0 {
+        let listed: Vec<String> = others
+            .iter()
+            .take(MAX_OTHERS)
+            .map(|c| format!("{} ({})", c.display(), texts::places(lang, &c.origins)))
+            .collect();
+        notes.push(texts::same_name_note(
+            lang,
+            exe_of(&chosen.nt_path),
+            chosen.origins.first().copied(),
+            &listed,
+            others.len().saturating_sub(listed.len()) + hidden,
+        ));
+    }
+    notes
+}
+
+fn print_diagnosis(
+    args: &WhyArgs,
+    raw: &[OsString],
+    diagnosis: &Diagnosis,
+    extra_notes: Vec<String>,
+    io: &mut Io<'_>,
+) -> Result<u8, u8> {
     if args.json {
-        let json = DiagnosisJson::new(&diagnosis, io.lang).with_notes(&extra_notes);
+        let json = DiagnosisJson::new(diagnosis, io.lang).with_notes(&extra_notes);
         print_json(
             &serde_json::to_string_pretty(&json).map(|j| json_for_terminal(&j)),
             io,
         )?;
     } else {
         io.out(&render_text_with(
-            &diagnosis,
+            diagnosis,
             io.lang,
             &TextOptions {
                 details: args.details,
@@ -177,6 +209,112 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         ));
     }
     Ok(exit::OK)
+}
+
+/// Lo mismo, preguntando al servicio. `None`: no está en marcha o no contesta, y se hace sin él.
+fn program_from_service(
+    args: &WhyArgs,
+    arg: &std::ffi::OsStr,
+    raw: &[OsString],
+    io: &mut Io<'_>,
+    sys: &dyn System,
+) -> Option<Result<u8, u8>> {
+    let log = match service::history(sys, io.lang) {
+        Asked::Got(log) => log,
+        Asked::NotRunning => return None,
+        Asked::Failed(reason) => {
+            io.fail(&served::without(io.lang, &reason));
+            return None;
+        }
+    };
+    // El nombre se busca también en las reglas y en los descartes, si se pueden leer.
+    let snapshot = sys
+        .is_elevated()
+        .then(|| sys.snapshot().ok())
+        .flatten()
+        .unwrap_or_else(|| WfpSnapshot::new(SnapshotParts::default()));
+    let events = if sys.is_elevated() {
+        sys.net_events().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let blocked: Vec<String> = log
+        .entries
+        .iter()
+        .filter_map(|entry| entry.diagnosis.program.nt_path.clone())
+        .collect();
+    let found = resolve_with_history(arg, sys, &snapshot, &events, &blocked, false);
+    let (chosen, others, hidden) = match found {
+        Resolution::One {
+            chosen,
+            others,
+            more,
+        } => (chosen, others, more),
+        Resolution::Ambiguous {
+            name,
+            candidates,
+            more,
+        } => {
+            io.err(&ambiguous_text(io.lang, &name, &candidates, more));
+            return Some(Err(exit::AMBIGUOUS));
+        }
+        Resolution::NotFound { name, reason } => {
+            io.fail(&match reason {
+                NotFoundReason::Nowhere => served::not_found(io.lang, &name),
+                NotFoundReason::MissingPath => texts::missing_path(io.lang, &name),
+            });
+            return Some(Err(exit::NOT_FOUND));
+        }
+    };
+    let Ok(program) = ProgramPath::new(chosen.nt_path.clone()) else {
+        io.fail(served::bad_path(io.lang));
+        return Some(Err(exit::NOT_FOUND));
+    };
+    let request = QueryRequest::Explain(ExplainRequest {
+        program,
+        transport: if args.protocol == Some(Protocol::Udp) {
+            Transport::Udp
+        } else {
+            Transport::Tcp
+        },
+        to: args.to.map(|to| Target {
+            addr: to.addr,
+            port: to.port,
+        }),
+    });
+    let mut diagnosis = match service::ask(sys, &request, io.lang) {
+        Asked::Got(Response::Explanation(diagnosis)) => *diagnosis,
+        Asked::NotRunning => return None,
+        Asked::Got(_) => {
+            io.fail(&served::without(io.lang, served::unexpected(io.lang)));
+            return None;
+        }
+        Asked::Failed(reason) => {
+            io.fail(&served::without(io.lang, &reason));
+            return None;
+        }
+    };
+    // El servicio no abre la ruta que se le manda: el programa lo mira quien pregunta.
+    let package = diagnosis.program.package_sid.take();
+    diagnosis.program = describe_program(Some(&chosen.nt_path), package.as_deref(), sys.probe());
+
+    let mut notes = program_notes(io.lang, &chosen, &others, hidden);
+    let key = app_id_key(&chosen.nt_path);
+    let drops: u64 = log
+        .entries
+        .iter()
+        .filter(|entry| {
+            let path = entry.diagnosis.program.nt_path.as_deref();
+            path.is_some_and(|path| app_id_key(path) == key)
+        })
+        .map(|entry| entry.count)
+        .sum();
+    if drops > 0 {
+        let program = quote(&arg.to_string_lossy());
+        notes.push(served::blocks_in_history(io.lang, drops, &program));
+    }
+    notes.push(served::answered(io.lang).to_owned());
+    Some(print_diagnosis(args, raw, &diagnosis, notes, io))
 }
 
 /// La lista de programas que se llaman igual, con la sugerencia de elegir uno por su ruta.
@@ -331,6 +469,9 @@ struct NoiseJson<'a> {
 
 #[derive(Serialize)]
 struct LastJson<'a> {
+    /// `service` si sale de su historial; si no está, del registro de WFP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'static str>,
     /// Eventos del registro (antes de filtrar por programa).
     events: usize,
     relevant: Vec<RelevantJson<'a>>,
@@ -353,6 +494,11 @@ fn noise_json(group: &DropGroup) -> NoiseJson<'_> {
 
 fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let filter = program_filter(args, io, sys)?;
+    match service::history(sys, io.lang) {
+        Asked::Got(log) => return last_from_history(args, &log, filter.as_ref(), io),
+        Asked::NotRunning => {}
+        Asked::Failed(reason) => io.fail(&served::without(io.lang, &reason)),
+    }
     require_admin(sys, io)?;
     // Primero los descartes y después la foto: así, un filtro que no está en ella ya no existe.
     let events = sys
@@ -383,6 +529,7 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
 
     if args.json {
         let report = LastJson {
+            source: None,
             events: total,
             relevant: relevant
                 .iter()
@@ -465,6 +612,83 @@ fn last(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     }
     out.push('\n');
     out.push_str(&paragraph("  ", texts::log_is_short(io.lang)));
+    io.out(&out);
+    Ok(exit::OK)
+}
+
+/// `why --last` con el servicio en marcha: cada bloqueo de su historial, ya explicado.
+fn last_from_history(
+    args: &WhyArgs,
+    log: &Log,
+    filter: Option<&ProgramFilter>,
+    io: &mut Io<'_>,
+) -> Result<u8, u8> {
+    let entries: Vec<&BlockEntry> = log
+        .entries
+        .iter()
+        .filter(|entry| is_of(entry, filter))
+        .collect();
+    let drops: u64 = entries.iter().map(|entry| entry.count).sum();
+
+    if args.json {
+        let report = LastJson {
+            source: Some("service"),
+            events: usize::try_from(drops).unwrap_or(usize::MAX),
+            relevant: entries
+                .iter()
+                .map(|entry| RelevantJson {
+                    count: entry.count,
+                    first_seen: entry.first_seen,
+                    last_seen: entry.last_seen,
+                    gone_filters: None,
+                    diagnosis: DiagnosisJson::new(&entry.diagnosis, io.lang),
+                })
+                .collect(),
+            noise: Vec::new(),
+            dropped: log.skipped,
+        };
+        print_json(
+            &serde_json::to_string_pretty(&report).map(|j| json_for_terminal(&j)),
+            io,
+        )?;
+        return Ok(exit::OK);
+    }
+
+    let program = args.program.as_ref().map(|p| p.to_string_lossy());
+    let program = program.as_deref();
+    let mut out = paragraph(
+        "",
+        &served::history_summary(io.lang, entries.len(), drops, program),
+    );
+    if entries.is_empty() {
+        out.push('\n');
+        out.push_str(&paragraph(
+            "  ",
+            &served::nothing_in_history(io.lang, program),
+        ));
+    }
+    for entry in &entries {
+        out.push('\n');
+        out.push_str(&format!(
+            "── {}, {} ──\n\n",
+            texts::drops(io.lang, entry.count),
+            texts::when(io.lang, entry.first_seen, entry.last_seen)
+        ));
+        out.push_str(&render_text_with(
+            &entry.diagnosis,
+            io.lang,
+            &TextOptions {
+                details: args.details,
+                ..TextOptions::default()
+            },
+        ));
+    }
+    if log.skipped > 0 {
+        let skipped = crate::texts::log::skipped(io.lang, log.skipped);
+        out.push_str(&paragraph("  ", &skipped));
+    }
+    out.push('\n');
+    out.push_str(&paragraph("  ", served::history_is_kept(io.lang)));
     io.out(&out);
     Ok(exit::OK)
 }

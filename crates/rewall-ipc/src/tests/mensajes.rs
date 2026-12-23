@@ -141,6 +141,7 @@ fn las_respuestas_van_y_vuelven() {
 fn los_avisos_van_y_vuelven() {
     let notices = [
         Notice::Block(Box::new(entry(7))),
+        Notice::Update(Box::new(entry(7))),
         Notice::Many {
             blocks: vec![BlockBrief {
                 id: BlockId(8),

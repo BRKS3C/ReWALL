@@ -28,6 +28,7 @@ use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 use windows::core::HSTRING;
 
+use super::security::CLIENT_ACCESS;
 use super::test_support::{create_instance, open, owner_and_dacl};
 use super::*;
 use crate::files::tests::TempTree;
@@ -99,6 +100,57 @@ fn mute() -> ChangeRequest {
     ChangeRequest::Mute {
         program: ProgramPath::new(r"C:\juego\juego.exe").expect("es una ruta"),
     }
+}
+
+// --- Quién es, según la propia conexión ---
+
+#[test]
+fn el_token_de_la_conexion_confirma_quien_es() {
+    let endpoint = endpoint("identidad");
+    let mut server = PipeServer::new(&endpoint).expect("se crea");
+    let (mut client, mut connection) = pair(&mut server, &endpoint);
+    client.within(PLENTY).write_all(b"x").expect("sale");
+    connection
+        .within(PLENTY)
+        .read_exact(&mut [0])
+        .expect("llega");
+    let user = connection.peer().user_sid().to_owned();
+    connection.authenticate().expect("es quien dice su proceso");
+    assert_eq!(connection.peer().user_sid(), user);
+    assert_eq!(connection.peer().is_administrator(), is_elevated());
+    let mut token = HANDLE::default();
+    // SAFETY: la salida es válida; sin suplantar a nadie, falla y no escribe nada.
+    let left = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut token) };
+    assert!(
+        left.is_err(),
+        "el hilo se ha quedado suplantando al cliente"
+    );
+}
+
+/// El número de proceso de un cliente puede ser ya el de otro. Si el token de su conexión no dice quién
+/// es, no se le da por identificado.
+#[test]
+fn un_cliente_que_no_deja_saber_quien_es_se_rechaza() {
+    let endpoint = endpoint("anonimo");
+    let mut server = PipeServer::new(&endpoint).expect("se crea");
+    let path = format!(r"\\.\pipe\{}", name("anonimo"));
+    let connecting = thread::spawn(move || {
+        let mut file = OpenOptions::new()
+            .access_mode(CLIENT_ACCESS)
+            // Con `SECURITY_SQOS_PRESENT`, que pone la biblioteca: anónimo.
+            .security_qos_flags(0)
+            .open(path)
+            .expect("conecta");
+        file.write_all(b"x").expect("sale");
+        file
+    });
+    let mut connection = accept(&mut server);
+    let _client = connecting.join().expect("conecta");
+    connection
+        .within(PLENTY)
+        .read_exact(&mut [0])
+        .expect("llega");
+    connection.authenticate().expect_err("no se sabe quién es");
 }
 
 // --- Ida y vuelta ---

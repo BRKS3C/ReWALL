@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rewall_cli::{EventSource, Next, System, SystemError, exit, run};
-use rewall_diag::{Case, Verdict};
+use rewall_cli::{EventSource, Next, ServiceError, System, SystemError, exit, run};
+use rewall_diag::{Case, StatusReport, Verdict};
+use rewall_ipc::{BlockEntry, HistoryPage, QueryRequest, Refusal, Response};
 use rewall_model::{
     Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProgramIdentity,
     ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
@@ -61,6 +62,67 @@ pub(crate) struct FakeSystem {
     pub(crate) service_installed: bool,
     /// Lo que falla la próxima vez que se instale o se quite.
     pub(crate) service_fails: RefCell<Option<SetupError>>,
+    /// El servicio en marcha; sin él, no lo está.
+    pub(crate) served: Option<Served>,
+}
+
+/// Un servicio falso: contesta con esto.
+#[derive(Default)]
+pub(crate) struct Served {
+    /// Del `id` más alto al más bajo.
+    pub(crate) history: Vec<BlockEntry>,
+    /// Cuántas entradas da cada página; 0, todas.
+    pub(crate) page: usize,
+    pub(crate) status: Option<StatusReport>,
+    pub(crate) refuse: Option<Refusal>,
+    /// No se puede hablar con él, por esto.
+    pub(crate) failed: Option<String>,
+    /// Lo que se le ha preguntado.
+    pub(crate) asked: RefCell<Vec<QueryRequest>>,
+}
+
+impl Served {
+    fn answer(&self, query: &QueryRequest) -> Result<Response, ServiceError> {
+        self.asked.borrow_mut().push(query.clone());
+        if let Some(reason) = &self.failed {
+            return Err(ServiceError::Failed(reason.clone()));
+        }
+        if let Some(refusal) = &self.refuse {
+            return Ok(Response::Refused(refusal.clone()));
+        }
+        Ok(match query {
+            QueryRequest::Status => match &self.status {
+                Some(status) => Response::Status(Box::new(status.clone())),
+                None => Response::Refused(Refusal::Failed),
+            },
+            QueryRequest::History { from, .. } => {
+                let mut rest = self
+                    .history
+                    .iter()
+                    .filter(|entry| from.is_none_or(|from| entry.id <= from));
+                let size = if self.page == 0 {
+                    usize::MAX
+                } else {
+                    self.page
+                };
+                let entries: Vec<BlockEntry> = rest.by_ref().take(size).cloned().collect();
+                Response::History(HistoryPage {
+                    entries,
+                    next: rest.next().map(|entry| entry.id),
+                    skipped: 0,
+                })
+            }
+            // Como el de verdad: sin la ruta normal ni la identidad, que las pone el cliente.
+            QueryRequest::Explain(request) => {
+                let mut diagnosis =
+                    rewall_diag::explain_program(&SNAP, &request.to_query(), &AfterUninstall);
+                diagnosis.program.path = None;
+                diagnosis.program.identity = None;
+                Response::Explanation(Box::new(diagnosis))
+            }
+            QueryRequest::Subscribe => Response::Subscribed,
+        })
+    }
 }
 
 impl FakeSystem {
@@ -132,6 +194,13 @@ impl Drop for FakeEvents {
 }
 
 impl System for FakeSystem {
+    fn ask_service(&self, query: &QueryRequest) -> Result<Response, ServiceError> {
+        match &self.served {
+            Some(served) => served.answer(query),
+            None => Err(ServiceError::NotRunning),
+        }
+    }
+
     fn lang(&self) -> Lang {
         self.lang.unwrap_or(Lang::Es)
     }

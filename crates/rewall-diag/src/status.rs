@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use rewall_model::{
-    FolderProblem, Key, Lang, ProbeReason, SubLayer, SystemProbe, WfpReason, WfpSnapshot,
+    EventCollectionStatus, FolderProblem, Key, Lang, ProbeReason, SubLayer, SystemProbe, WfpReason,
+    WfpSnapshot,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +44,8 @@ pub enum StateSource {
     Live,
     /// De una copia de `netsh wfp show state`: el dueño se comprueba en este PC.
     Copy { file: String },
+    /// Del servicio de ReWALL, que lee WFP de este PC.
+    Service,
 }
 
 /// Si WFP registra los descartes (R09).
@@ -58,6 +61,25 @@ pub enum EventCollection {
     Unknown { reason: WfpReason },
     /// No se comprueba: es una copia, no el estado de este PC.
     NotChecked,
+}
+
+impl EventCollection {
+    /// Lo que dice WFP de su recogida.
+    pub fn of(status: &EventCollectionStatus) -> Self {
+        match status.is_collecting() {
+            Some(true) => Self::On {
+                keywords: if status.has_default_keywords() {
+                    Vec::new()
+                } else {
+                    status.keyword_names()
+                },
+            },
+            Some(false) => Self::Off,
+            None => Self::Unknown {
+                reason: WfpReason::NoOptionValue,
+            },
+        }
+    }
 }
 
 /// Cómo está el historial de bloqueos del servicio.

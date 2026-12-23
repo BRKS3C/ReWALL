@@ -229,6 +229,7 @@ impl Bytes for ProbeError {
                 })
                 .fold(0, usize::saturating_add),
             ProbeReason::TooManyOwners
+            | ProbeReason::TimeLimit
             | ProbeReason::NotLocalPath
             | ProbeReason::NetworkDrive
             | ProbeReason::NoSuchDrive

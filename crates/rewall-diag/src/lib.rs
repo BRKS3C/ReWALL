@@ -51,7 +51,7 @@ pub use diagnosis::{
     SubLayerSummary, UninstallMatch, Verdict,
 };
 pub use eval::{FilterMatch, eval_condition, eval_field, eval_filter};
-pub use explain::{explain_event, explain_program};
+pub use explain::{describe_program, explain_event, explain_program};
 pub use json::{DiagnosisJson, render_json};
 pub use known::{
     InstallHints, KnownCategory, KnownName, KnownObject, KnownObjectKind, VolatileProvider,

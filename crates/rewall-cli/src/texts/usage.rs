@@ -32,8 +32,8 @@ impl UsageError {
         match self {
             Self::UnknownCommand(command) => tr!(
                 lang,
-                "orden desconocida: «{command}». Las órdenes son why y status, y service para el desarrollo",
-                "unknown command: “{command}”. The commands are why and status, and service for development"
+                "orden desconocida: «{command}». Las órdenes son why y status, log para el historial y service para el desarrollo",
+                "unknown command: “{command}”. The commands are why and status, log for the history and service for development"
             ),
             Self::UnknownOption(option) => tr!(
                 lang,
@@ -114,6 +114,11 @@ impl UsageError {
                      uninstall",
                 )
                 .to_owned(),
+            Self::NotForLog { option } => tr!(
+                lang,
+                "{option} no vale con log",
+                "{option} cannot be used with log"
+            ),
             Self::NotForService(extra) => tr!(
                 lang,
                 "service no lleva nada más (sobra «{extra}»)",

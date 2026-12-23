@@ -5,16 +5,35 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use std::time::Duration;
+
+use rewall_ipc::{QueryRequest, Response, client};
 use rewall_model::{EventCollectionStatus, Lang, NetEvent, SystemProbe, WfpReason, WfpSnapshot};
 use rewall_service::setup::{self, Failure, Setup};
 use rewall_sys::LiveProbe;
 use rewall_sys::console::CtrlC;
+use rewall_sys::pipe::{ConnectError, Endpoint, PipeClient};
 use rewall_sys::wfp::{self, Engine};
 
 pub use rewall_sys::wfp::{EventSource, Next};
 
 /// Por qué falló una consulta a WFP: son datos, y se redacta en el idioma de quien lo lee.
 pub type SystemError = WfpReason;
+
+/// Por qué el servicio de ReWALL no ha contestado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceError {
+    /// No está en marcha: se hace sin él, como siempre.
+    NotRunning,
+    /// Está, o alguien tiene su nombre, y no se ha podido hablar con él. El motivo, ya en el idioma del
+    /// usuario.
+    Failed(String),
+}
+
+/// Para conectar, y para que salga o llegue cada mensaje. La respuesta puede tardar: el servicio hace
+/// los trabajos caros de uno en uno.
+const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 
 /// El sistema, para la CLI.
 pub trait System {
@@ -40,6 +59,11 @@ pub trait System {
     fn net_events(&self) -> Result<Vec<NetEvent>, SystemError>;
     /// Se suscribe a los eventos de WFP.
     fn subscribe(&self) -> Result<Box<dyn EventSource>, SystemError>;
+    /// Pregunta al servicio de ReWALL. Solo consultas: la CLI no puede cambiar nada, que para eso está
+    /// la interfaz (R30).
+    fn ask_service(&self, _query: &QueryRequest) -> Result<Response, ServiceError> {
+        Err(ServiceError::NotRunning)
+    }
     /// Instala ReWALL en este PC y arranca su servicio. Devuelve su carpeta.
     fn install_service(&self) -> Result<PathBuf, Failure>;
     /// Quita ReWALL de este PC. Devuelve la carpeta que tenía, o `None` si no estaba instalado.
@@ -56,6 +80,8 @@ pub trait System {
 pub struct LiveSystem {
     lang: Lang,
     ctrl_c: OnceLock<Option<CtrlC>>,
+    /// El nombre del servicio al que se le pregunta.
+    service: String,
 }
 
 impl LiveSystem {
@@ -69,7 +95,14 @@ impl LiveSystem {
         Self {
             lang,
             ctrl_c: OnceLock::new(),
+            service: "ReWALL".to_owned(),
         }
+    }
+
+    /// Pregunta a otro servicio: el de prueba de los tests de administrador. `rewall` no lo ofrece.
+    pub fn asking(mut self, service: &str) -> Self {
+        service.clone_into(&mut self.service);
+        self
     }
 }
 
@@ -82,6 +115,21 @@ impl Default for LiveSystem {
 impl System for LiveSystem {
     fn lang(&self) -> Lang {
         self.lang
+    }
+
+    fn ask_service(&self, query: &QueryRequest) -> Result<Response, ServiceError> {
+        let lang = self.lang;
+        // Una conexión por pregunta: el servicio suelta las que callan.
+        let endpoint = Endpoint::of_service(&self.service);
+        let mut pipe =
+            PipeClient::connect(&endpoint, CONNECT_LIMIT).map_err(|error| match error {
+                ConnectError::NotRunning => ServiceError::NotRunning,
+                other => ServiceError::Failed(other.text(lang)),
+            })?;
+        let failed = |error: rewall_ipc::IpcError| ServiceError::Failed(error.text(lang));
+        client::handshake(&mut pipe.within(ANSWER_LIMIT)).map_err(failed)?;
+        client::send_query(&mut pipe.within(ANSWER_LIMIT), query).map_err(failed)?;
+        client::read_response(&mut pipe.within(ANSWER_LIMIT)).map_err(failed)
     }
 
     fn probe(&self) -> &dyn SystemProbe {

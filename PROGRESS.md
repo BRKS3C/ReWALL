@@ -52,14 +52,17 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
 - **Servicio** (prompts 24 a 27): `rewall-service` recibe los descartes, explica cada bloqueo una vez, lo guarda en su
-  historial, que sobrevive a un reinicio, y decide cuándo avisar (D28: solo lo de salida). Todavía no hay forma de
-  consultarlo desde fuera ni llegan los avisos a nadie. Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
+  historial, que sobrevive a un reinicio, y decide cuándo avisar (D28: solo lo de salida). Se consulta por el pipe; los
+  avisos no los enseña nadie hasta la interfaz (prompts 30 y 31). Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
   reposo, 2,9 MB y 0,04 % de un núcleo (R35). LocalSystem con un solo privilegio (D7, comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
   instalado**. **Sin probar**: un arranque del PC con él puesto, que vuelva a
   conectar si BFE se cae de verdad (solo con un PC falso), y Windows 10 (prompt 33).
-- **Named pipe**: fusionados en `main` el protocolo (`rewall-ipc`, prompt 21) y el pipe (`rewall_sys::pipe`,
-  prompts 22 y 23). Todavía no lo usa ningún programa. **Sin probar**: el rechazo de una conexión por la red
-  (SMB está deshabilitado en este PC; va en el prompt 33).
+- **Named pipe** (prompts 21 a 23, 28 y 29): el servicio lo atiende (estado, historial, explicar, avisos y
+  silenciar) y `rewall log`, `status` y `why` le preguntan sin administrador. **Sin probar**: el rechazo de
+  una conexión por la red (SMB está deshabilitado en este PC; va en el prompt 33) y dos usuarios a la vez
+  contra el servicio de verdad.
+- **Límites a resolver**: el servicio es LocalSystem y no ve lo instalado solo para un usuario (su `HKCU` es
+  otro): **antes de ofrecer borrar nada** (fase 4) hay que resolverlo.
 - **Para que lo mire el usuario** (prompts 18 a 21, 26 y 27):
   - D28: los bloqueos de entrada no avisan; lo decidió Claude por encargo;
   - el límite de "Servicio (fase 2)": mientras otro programa de la misma cuenta invente miles, uno sin firmar y
@@ -71,9 +74,36 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/29-cli-log-y-fusion.md`, en la rama `feat/servicio-pipe`.
+- **Siguiente paso**: `prompts/29b-modelo-de-amenazas.md` (necesita que el usuario conteste) y después
+  `prompts/30-bandeja.md`.
 
 ## Historial
+
+### 2026-12-23 — Prompt 29: `rewall log`, tests del servicio con el pipe y fusión
+
+- **`feat/servicio-pipe`, fusionada en `main`** (prompts 28 y 29). Informe:
+  `tests/reports/2026-12-23-feat-servicio-pipe.md`.
+- `rewall log`; `status` y `why` por el servicio, sin administrador. El pipe de cada servicio lleva su nombre
+  (`Endpoint::of_service`), así que el de prueba no toca el de una instalación.
+- Revisión de seguridad: un hallazgo bajo arreglado (la identidad del cliente se contrasta con el token de su
+  conexión). 78 tests de administrador en verde, sin restos.
+- El usuario dormía: **`THREAT-MODEL.md` no se ha tocado**; la propuesta está en el prompt 29b.
+
+### 2026-12-23 — Prompt 28: el servicio atiende el named pipe (rama `feat/servicio-pipe`, sin fusionar)
+
+- `rewall-service::server`: estado, historial, explicar un programa, avisos (con `Notice::Update`
+  para la cuenta que sube) y silenciar. 18 tests con transporte, reloj y PC falsos.
+- A quien no es administrador no le llegan rutas de programas ajenos (`server/privacy.rs`): condiciones
+  del filtro, ejemplos, pruebas del dueño y cualquier otro texto con `\`. Administrador = grupo
+  Administradores activado (`Peer::is_administrator`), no `is_elevated`.
+- La ruta que manda un cliente no llega a la sonda: ni se abre ni se comprueba.
+- Topes: 40 puntos por usuario y 4 por segundo (explicar y estado gastan 5), un trabajo caro a la vez
+  y 5 s de plazo; pendiente, 16 avisos por dueño.
+- **Para la interfaz (prompt 30)**: una conexión sin suscribir que no pide nada en 5 s se cierra; el
+  cliente abre una por tanda de consultas y deja otra solo para los avisos.
+- Tests: `scripts\check.ps1` en verde. Los de administrador y la revisión de seguridad, en el prompt 29.
+- **Queda para el prompt 29**: `rewall log`, `status` y `why` por el servicio, tests de administrador
+  del conjunto, revisión, modelo de amenazas, informe y fusión.
 
 ### 2026-12-23 — Prompt 27: cuándo avisar
 

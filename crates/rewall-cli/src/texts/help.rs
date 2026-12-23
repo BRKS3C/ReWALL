@@ -14,6 +14,7 @@ Uso:
   rewall why --last [<programa>] [--details] [--json]
   rewall why --watch [<programa>] [--details] [--json]
   rewall status [--json] [--state <state.xml>]
+  rewall log [<programa>] [--json]
   rewall service install | uninstall
 
 Órdenes:
@@ -32,6 +33,8 @@ Uso:
                         sigue instalado; avisa de los huérfanos (reglas de programas ya
                         desinstalados), de los empates de peso y de si WFP registra los
                         descartes.
+  log [<programa>]      El historial de bloqueos del servicio, del más reciente al más antiguo,
+                        con las veces y lo que bloquea cada uno. Necesita el servicio en marcha.
   service install       Para el desarrollo: copia ReWALL a Archivos de programa, crea su
                         servicio y lo arranca. Si algo falla, lo deshace.
   service uninstall     Para el servicio y lo borra, con su carpeta.
@@ -51,8 +54,11 @@ Opciones:
   -h, --help            Esta ayuda.
   -V, --version         La versión.
 
-Sin --state, rewall lee WFP de este PC y necesita una consola de administrador, igual que
-service. Para guardar una copia (en una consola de administrador, fuera de la carpeta del proyecto):
+Con el servicio de ReWALL en marcha, why <programa>, why --last (que usa su historial), status
+y log se lo preguntan a él y no necesitan administrador; lo dice la salida. Sin administrador no
+se enseñan las rutas de los programas de otros usuarios. Sin el servicio, y para why --watch y
+service, sin --state hace falta una consola de administrador.
+Para guardar una copia (en una consola de administrador, fuera de la carpeta del proyecto):
   netsh wfp show state file=C:\\ruta\\state.xml
 
 En una consola, el texto se escribe en UTF-16 y los acentos se ven bien. Si se redirige a un
@@ -62,7 +68,8 @@ salen mal).
 
 Códigos de salida:
   0  Hecho (también si el programa está bloqueado: lo dice el texto).
-  1  No se pudo leer WFP, la copia o el registro de eventos, o instalar o quitar el servicio.
+  1  No se pudo leer WFP, la copia, el registro de eventos o el historial, o instalar o quitar
+     el servicio.
   2  Uso incorrecto: orden u opciones que no valen.
   3  Hace falta una consola de administrador (o --state).
   4  No se encontró el programa.
@@ -76,6 +83,7 @@ Usage:
   rewall why --last [<program>] [--details] [--json]
   rewall why --watch [<program>] [--details] [--json]
   rewall status [--json] [--state <state.xml>]
+  rewall log [<program>] [--json]
   rewall service install | uninstall
 
 Commands:
@@ -95,6 +103,8 @@ Commands:
                         and whether it is still installed; warns about orphans (rules from
                         programs that are no longer installed), weight ties and whether WFP
                         records drops.
+  log [<program>]       The history of blocks of the service, newest first, with how many times
+                        and what blocks each one. It needs the service to be running.
   service install       For development: copies ReWALL to Program Files, creates its service
                         and starts it. If anything fails, it is undone.
   service uninstall     Stops the service and deletes it, along with its folder.
@@ -114,8 +124,11 @@ Options:
   -h, --help            This help.
   -V, --version         The version.
 
-Without --state, rewall reads WFP on this PC and needs an administrator console, and so does
-service. To save a copy (in an administrator console, outside the project folder):
+With the ReWALL service running, why <program>, why --last (which uses its history), status and
+log ask the service and do not need administrator rights; the output says so. Without them, the
+paths of other users' programs are not shown. Without the service, and for why --watch and
+service, without --state an administrator console is needed.
+To save a copy (in an administrator console, outside the project folder):
   netsh wfp show state file=C:\\path\\state.xml
 
 In a console, the text is written in UTF-16 and accented letters look right. If it is redirected
@@ -126,8 +139,8 @@ come out wrong).
 
 Exit codes:
   0  Done (also if the program is blocked: the text says so).
-  1  WFP, the copy or the event log could not be read, or the service could not be installed or
-     removed.
+  1  WFP, the copy, the event log or the history could not be read, or the service could not be
+     installed or removed.
   2  Incorrect usage: a command or options that are not valid.
   3  An administrator console is needed (or --state).
   4  The program was not found.
@@ -149,6 +162,8 @@ rewall necesita una consola de administrador para leer WFP de este PC.
       netsh wfp show state file=C:\\ruta\\state.xml
     y después: rewall why <programa> --state C:\\ruta\\state.xml
     (o rewall status --state C:\\ruta\\state.xml).
+  - Con el servicio de ReWALL en marcha, why y status no necesitan administrador
+    (se instala con rewall service install, como administrador).
 ",
 "\
 rewall needs an administrator console to read WFP on this PC.
@@ -159,6 +174,8 @@ rewall needs an administrator console to read WFP on this PC.
       netsh wfp show state file=C:\\path\\state.xml
     and then: rewall why <program> --state C:\\path\\state.xml
     (or rewall status --state C:\\path\\state.xml).
+  - With the ReWALL service running, why and status do not need administrator
+    rights (it is installed with rewall service install, as administrator).
 ",
     )
 }

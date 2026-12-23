@@ -16,6 +16,12 @@ pub(crate) fn title(lang: Lang, source: &StateSource) -> String {
         StateSource::Live => lang
             .pick("Estado de WFP en este PC.", "WFP state on this PC.")
             .to_owned(),
+        StateSource::Service => lang
+            .pick(
+                "Estado de WFP en este PC, según el servicio de ReWALL.",
+                "WFP state on this PC, as reported by the ReWALL service.",
+            )
+            .to_owned(),
         StateSource::Copy { file } => tr!(
             lang,
             "Estado de WFP de la copia «{file}».",

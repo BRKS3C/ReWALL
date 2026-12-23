@@ -1,9 +1,10 @@
 //! Junta el historial y los avisos: es lo que escucha lo que vigila el servicio, y a quien preguntará el pipe.
 
+use std::marker::PhantomData;
 use std::time::Instant;
 
 use rewall_diag::{Diagnosis, DropGroup, HistoryStatus};
-use rewall_ipc::{BlockId, ChangeRequest, HistoryPage, PageLimit, Refusal};
+use rewall_ipc::{BlockEntry, BlockId, ChangeRequest, HistoryPage, PageLimit, Refusal};
 use rewall_model::UtcTime;
 
 use crate::alerts::{Alerts, Blocked, Delivery};
@@ -11,12 +12,41 @@ use crate::history::{History, Owner, Viewer};
 use crate::protected::Protected;
 use crate::watch::{Health, Listener};
 
-pub struct Desk<'a> {
+/// El reloj de los avisos y quien los recibe, en un solo hilo.
+type Now<'a> = Box<dyn Fn() -> Instant + 'a>;
+type Deliver<'a> = Box<dyn FnMut(Delivery) + 'a>;
+
+/// El que se comparte entre el hilo que vigila y los del pipe.
+pub type SharedDesk =
+    Desk<'static, Box<dyn Fn() -> Instant + Send>, Box<dyn FnMut(Delivery) + Send>>;
+
+pub struct Desk<'a, N = Now<'a>, D = Deliver<'a>> {
     history: History,
     alerts: Alerts,
     protected: Protected,
-    now: Box<dyn Fn() -> Instant + 'a>,
-    deliver: Box<dyn FnMut(Delivery) + 'a>,
+    now: N,
+    deliver: D,
+    lifetime: PhantomData<&'a ()>,
+}
+
+impl SharedDesk {
+    /// Como [`Desk::new`], para varios hilos.
+    pub fn shared(
+        history: History,
+        alerts: Alerts,
+        protected: Protected,
+        now: impl Fn() -> Instant + Send + 'static,
+        deliver: impl FnMut(Delivery) + Send + 'static,
+    ) -> Self {
+        Self {
+            history,
+            alerts,
+            protected,
+            now: Box::new(now),
+            deliver: Box::new(deliver),
+            lifetime: PhantomData,
+        }
+    }
 }
 
 impl<'a> Desk<'a> {
@@ -34,9 +64,12 @@ impl<'a> Desk<'a> {
             protected,
             now: Box::new(now),
             deliver: Box::new(deliver),
+            lifetime: PhantomData,
         }
     }
+}
 
+impl<N: Fn() -> Instant, D: FnMut(Delivery)> Desk<'_, N, D> {
     /// Como [`History::page`], marcando lo que `user`, que es quien pregunta, ha silenciado.
     pub fn page(
         &self,
@@ -51,6 +84,18 @@ impl<'a> Desk<'a> {
             entry.muted = program.is_some_and(|path| self.alerts.is_muted(user, path));
         }
         page
+    }
+
+    /// El bloqueo de un aviso, si sigue ahí y `viewer` lo puede ver.
+    pub fn entry(&self, viewer: &Viewer, user: &str, id: BlockId) -> Option<BlockEntry> {
+        let one = PageLimit::new(1)?;
+        let mut page = self.page(viewer, user, Some(id), one);
+        page.entries.pop().filter(|entry| entry.id == id)
+    }
+
+    /// Si `user` ha silenciado el programa de esa ruta NT.
+    pub fn is_muted(&self, user: &str, program: &str) -> bool {
+        self.alerts.is_muted(user, program)
     }
 
     pub fn status(&self) -> HistoryStatus {
@@ -75,7 +120,7 @@ impl<'a> Desk<'a> {
     }
 }
 
-impl Listener for Desk<'_> {
+impl<N: Fn() -> Instant, D: FnMut(Delivery)> Listener for Desk<'_, N, D> {
     fn explained(&mut self, group: &DropGroup, diagnosis: Diagnosis) -> Option<BlockId> {
         let program = diagnosis.program.nt_path.as_deref();
         let owner = Owner::of(group.latest.user_sid.as_deref(), program);
