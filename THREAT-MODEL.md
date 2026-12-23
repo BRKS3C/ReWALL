@@ -572,7 +572,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I84 (assumed) Una sola interfaz por sesión. Enforced: `crates/rewall-sys/src/ui/process.rs`
     `SingleInstance::acquire`.
 - límite: un programa de la misma cuenta puede cerrarla, abrir su menú o elegir sus órdenes (N2). Hoy las
-  órdenes no cambian nada; las que añadan los prompts 31 y 32 cuentan con ello (D11).
+  órdenes no cambian nada; desde los avisos se silencia (S13) y las que añada el prompt 32 cuentan con ello (D11).
 - sinks: `Shell_NotifyIconW`, el menú y, desde los prompts 31 y 32, los cambios que pida al servicio.
 
 ### S13 Los avisos de Windows y su activador COM (prompt 31) (assumed)

@@ -6,7 +6,9 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
-- **Último hito**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
+- **Último hito**: prompt 31, los avisos *toast* (`feat/toast`, fusionada en `main`; informe
+  `tests/reports/2026-12-23-feat-toast.md`).
+- **Hito anterior**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
   cumplidos, los 25 hallazgos de la auditoría completa y los 4 del *diff review* arreglados,
   437 tests y 24 de administrador en verde, sin restos (informe
   `tests/reports/2026-12-20-feat-fase1-aceptacion.md`). El binario `rewall` tiene `why`,
@@ -54,7 +56,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
 - **Servicio** (prompts 24 a 27): `rewall-service` recibe los descartes, explica cada bloqueo una vez, lo guarda en su
   historial, que sobrevive a un reinicio, y decide cuándo avisar (D28: solo lo de salida). Se consulta por el pipe; la
-  bandeja cuenta los avisos, y los *toast* llegan en el prompt 31. Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
+  bandeja cuenta los avisos y enseña los *toast* (prompt 31). Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
   reposo, 2,9 MB y 0,04 % de un núcleo (R35). LocalSystem con un solo privilegio (D7, comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
   instalado**. **Sin probar**: un arranque del PC con él puesto, que vuelva a
   conectar si BFE se cae de verdad (solo con un PC falso), y Windows 10 (prompt 33).
@@ -63,6 +65,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   arrancando con la sesión y `uninstall` la quita entera. En este PC **no está instalada**. **Sin probar**:
   Windows 10 (prompt 33), un lector de pantalla real (solo el árbol de UI Automation), escalas mayores del 100 %
   en pantalla y el reinicio del Explorador (solo con su mensaje).
+- **Avisos** (prompt 31, fusionada): la bandeja enseña un *toast* por programa con la explicación, lo pone al día
+  sin volver a enseñarlo y junta varios en un resumen. «Silenciar este programa» funciona con la bandeja abierta
+  o cerrada. `uninstall` quita el registro, los avisos y lo que Windows apuntó. **Sin probar**: Windows 10, «No
+  molestar» activado, un lector de pantalla con el aviso y los avisos de otro usuario sin su bandeja (caducan
+  solos a los 3 días).
 - **Named pipe** (prompts 21 a 23, 28 y 29): el servicio lo atiende (estado, historial, explicar, avisos y
   silenciar) y `rewall log`, `status` y `why` le preguntan sin administrador. **Sin probar**: el rechazo de
   una conexión por la red (SMB está deshabilitado en este PC; va en el prompt 33) y dos usuarios a la vez
@@ -70,7 +77,9 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Límites a resolver**: el servicio es LocalSystem y no ve lo instalado solo para un usuario (su `HKCU` es
   otro): **antes de ofrecer borrar nada** (fase 4) hay que resolverlo.
 - **Para que lo mire el usuario** (prompts 18 a 21, 26, 27 y 30):
-  - las capturas de la bandeja (se le enviaron; aprobó el prompt 30 antes de verlas);
+  - las capturas de la bandeja (se le enviaron; aprobó el prompt 30 antes de verlas) y las de los avisos en claro
+    y oscuro (prompt 31);
+  - `THREAT-MODEL.md`: S13, I85–I94, el nuevo I79 y la ampliación de N2, con `(assumed)`;
   - `THREAT-MODEL.md`: S12, I78–I84 y los añadidos de S9 y G1, con `(assumed)`;
   - D28: los bloqueos de entrada no avisan; lo decidió Claude por encargo;
   - el límite de "Servicio (fase 2)": mientras otro programa de la misma cuenta invente miles, uno sin firmar y
@@ -82,9 +91,28 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/31-avisos-toast.md`.
+- **Siguiente paso**: `prompts/32-ventana-por-que.md`.
 
 ## Historial
+
+### 2026-12-23 — Prompt 31: los avisos *toast*
+
+- **`feat/toast`, fusionada en `main`**. Informe: `tests/reports/2026-12-23-feat-toast.md`.
+- `rewall-ui` enseña los avisos (`toast.rs` dice qué; `rewall_sys::ui::toast`, cómo) y atiende «Silenciar este
+  programa» por un activador COM. `rewall service install` registra el AUMID `ReWALL` y `uninstall` lo quita
+  todo. Receta en `SKILLS.md`, "Avisos *toast* de una aplicación sin empaquetar".
+- De punta a punta en este PC: un bloqueo que reintentó 75 s dio **un solo aviso** (cuenta al día), varios
+  programas a la vez dieron un resumen, el botón silenció con la bandeja abierta y cerrada, y al desinstalar no
+  quedó nada.
+- Fallos encontrados probando, arreglados con test: con la bandeja cerrada el clic no silenciaba (la DACL del
+  proceso no dejaba identificarla), un proceso de integridad baja podía dejar al usuario sin bandeja, caída por
+  violación de acceso al acabar un hilo que había usado WinRT, y más de 20 MB tras un aviso.
+- **Para el prompt 32**:
+  - El aviso ya lleva `launch="open=<id>"` y `rewall_ui::toast::Activation::Open` se lee: falta abrir la ventana
+    en `act` (`app.rs`) y añadir el botón «Ver por qué» en `block` (`toast.rs`).
+  - La interfaz solo carga DLL de System32, no arranca con integridad baja y devuelve su memoria cada 30 s.
+  - La ventana que abra la bandeja es su hija; la que arranque COM tiene una DACL distinta
+    (`allow_service_to_identify`).
 
 ### 2026-12-23 — Prompt 30: `rewall-ui`, el icono de bandeja
 
