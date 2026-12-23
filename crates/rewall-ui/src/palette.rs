@@ -1,5 +1,7 @@
-//! Los colores de la ventana (D25 y R39): el tema propio con el fondo `terminal`, oscuro o claro como Windows,
-//! y los del usuario en contraste alto. Los comprueba un test de contraste.
+//! Los colores de la ventana (D25, D30 y R39): el tema propio, oscuro o claro, el de terminal (`hacker`), el
+//! de Windows para su fondo, y los del usuario en contraste alto. Los comprueba un test de contraste.
+
+use crate::settings::{Background, Settings, Theme};
 
 /// Un color sRGB con su opacidad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,8 +19,11 @@ const fn rgba(hex: u32, alpha: u8) -> Color {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub dark: bool,
-    /// El fondo `terminal`: un degradado casi liso, de arriba abajo.
+    /// El color de base: un degradado casi liso, de arriba abajo.
     pub background: [Color; 3],
+    /// Los trazos brillantes de los fondos, y los de lo bloqueado.
+    pub glow: Color,
+    pub danger: Color,
     pub card: Color,
     pub border: Color,
     pub button_border: Color,
@@ -54,6 +59,8 @@ impl Palette {
     pub const DARK: Self = Self {
         dark: true,
         background: [rgb(0x0A1A12), rgb(0x06100B), rgb(0x030806)],
+        glow: rgb(0x7CFFBA),
+        danger: rgb(0xFF5C5C),
         card: rgba(0x0A1812, 0xEB),
         border: rgba(0x1EDC7E, 0x38),
         button_border: rgba(0x1EDC7E, 0x73),
@@ -75,6 +82,8 @@ impl Palette {
     pub const LIGHT: Self = Self {
         dark: false,
         background: [rgb(0xF2F8F4), rgb(0xEBF4EE), rgb(0xE4F0E8)],
+        glow: rgb(0x00904D),
+        danger: rgb(0xC0392B),
         card: rgba(0xFFFFFF, 0xF0),
         border: rgba(0x007A41, 0x40),
         button_border: rgba(0x007A41, 0x80),
@@ -92,6 +101,75 @@ impl Palette {
         warning_card: rgb(0xFFF1D1),
     };
 
+    /// Fósforo verde sobre negro, para el tema `hacker`.
+    pub const HACKER: Self = Self {
+        dark: true,
+        background: [rgb(0x000A03), rgb(0x000501), rgb(0x000000)],
+        glow: rgb(0xB6FFD9),
+        danger: rgb(0xFF4D4D),
+        card: rgba(0x001208, 0xF0),
+        border: rgba(0x33FF99, 0x55),
+        button_border: rgba(0x33FF99, 0x99),
+        selected: rgba(0x0A3A1F, 0xF5),
+        selected_text: rgb(0xD5FFE6),
+        hover: rgba(0x062A14, 0xF5),
+        text: rgb(0xB8FFD0),
+        text_2: rgb(0x6BE89A),
+        accent: rgb(0x33FF99),
+        accent_text: rgb(0x33FF99),
+        on_accent: rgb(0x001A0A),
+        critical: rgb(0xFF8A8A),
+        critical_card: rgba(0x240607, 0xF5),
+        warning: rgb(0xFFD060),
+        warning_card: rgba(0x2A1C00, 0xF5),
+    };
+
+    /// Los de Windows 11 en oscuro, con el verde de marca, para el fondo `sistema` (D25).
+    pub const WINDOWS_DARK: Self = Self {
+        dark: true,
+        background: [rgb(0x202020); 3],
+        glow: rgb(0x1EDC7E),
+        danger: rgb(0xFF99A4),
+        card: rgba(0x2D2D2D, 0xF2),
+        border: rgba(0xFFFFFF, 0x18),
+        button_border: rgba(0xFFFFFF, 0x45),
+        selected: rgb(0x3A3A3A),
+        selected_text: rgb(0xFFFFFF),
+        hover: rgb(0x353535),
+        text: rgb(0xFFFFFF),
+        text_2: rgb(0xCFCFCF),
+        accent: rgb(0x1EDC7E),
+        accent_text: rgb(0x1EDC7E),
+        on_accent: rgb(0x04140C),
+        critical: rgb(0xFF99A4),
+        critical_card: rgb(0x442726),
+        warning: rgb(0xFCE100),
+        warning_card: rgb(0x433519),
+    };
+
+    /// Los de Windows 11 en claro.
+    pub const WINDOWS_LIGHT: Self = Self {
+        dark: false,
+        background: [rgb(0xF3F3F3); 3],
+        glow: rgb(0x007A41),
+        danger: rgb(0xC42B1C),
+        card: rgba(0xFFFFFF, 0xF0),
+        border: rgba(0x000000, 0x18),
+        button_border: rgba(0x000000, 0x45),
+        selected: rgb(0xE2E2E2),
+        selected_text: rgb(0x1A1A1A),
+        hover: rgb(0xEDEDED),
+        text: rgb(0x1A1A1A),
+        text_2: rgb(0x505050),
+        accent: rgb(0x007A41),
+        accent_text: rgb(0x006837),
+        on_accent: rgb(0xFFFFFF),
+        critical: rgb(0xB3261E),
+        critical_card: rgb(0xFDE7E9),
+        warning: rgb(0x7D4700),
+        warning_card: rgb(0xFFF4CE),
+    };
+
     /// Contraste alto: solo los colores del usuario, sin transparencias ni degradados.
     pub fn high_contrast(system: System) -> Self {
         let System {
@@ -104,6 +182,8 @@ impl Palette {
         Self {
             dark: luminance(window) < 0.5,
             background: [window; 3],
+            glow: text,
+            danger: text,
             card: window,
             border: text,
             button_border: text,
@@ -120,6 +200,42 @@ impl Palette {
             warning: text,
             warning_card: window,
         }
+    }
+}
+
+/// Cómo se ve la ventana con esos ajustes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub palette: Palette,
+    pub background: Background,
+    /// Con el dibujo y las letras del tema propio (esquinas, `>` en los rótulos), y no las de Windows.
+    pub own: bool,
+    /// Todo en letra de máquina.
+    pub terminal_font: bool,
+}
+
+/// El tema elige claro u oscuro; el fondo, si los colores son los propios o los de Windows. `windows_dark` es
+/// lo que dice Windows de las aplicaciones.
+pub fn look(settings: Settings, windows_dark: bool) -> Look {
+    let Settings { background, theme } = settings;
+    let dark = match theme {
+        Theme::System => windows_dark,
+        Theme::Light => false,
+        Theme::Dark | Theme::Hacker => true,
+    };
+    let hacker = theme == Theme::Hacker;
+    let palette = match (background, dark) {
+        _ if hacker => Palette::HACKER,
+        (Background::System, true) => Palette::WINDOWS_DARK,
+        (Background::System, false) => Palette::WINDOWS_LIGHT,
+        (_, true) => Palette::DARK,
+        (_, false) => Palette::LIGHT,
+    };
+    Look {
+        palette,
+        background,
+        own: hacker || background != Background::System,
+        terminal_font: hacker,
     }
 }
 
@@ -159,10 +275,18 @@ pub fn contrast(a: Color, b: Color) -> f64 {
 mod tests {
     use super::*;
 
+    const ALL: [(Palette, f64); 5] = [
+        (Palette::DARK, 6.6),
+        (Palette::LIGHT, 4.8),
+        (Palette::HACKER, 6.6),
+        (Palette::WINDOWS_DARK, 4.5),
+        (Palette::WINDOWS_LIGHT, 4.5),
+    ];
+
     /// WCAG AA para texto pequeño, y lo que ya se medía en el prototipo para el tema oscuro (D25).
     #[test]
     fn todo_texto_se_lee_sobre_donde_va() {
-        for (palette, minimum) in [(Palette::DARK, 6.6), (Palette::LIGHT, 4.8)] {
+        for (palette, minimum) in ALL {
             for background in palette.background {
                 let card = blend(palette.card, background);
                 let pairs = [
@@ -217,6 +341,78 @@ mod tests {
         }
     }
 
+    /// Todo el texto va sobre una tarjeta, así que lo que haya dibujado debajo (R44) solo se nota a través de
+    /// ella: se prueba con cada color con el que se dibuja, y con lo que puede poner Mica detrás.
+    #[test]
+    fn todo_texto_se_lee_tambien_con_un_fondo_dibujado_o_mica_debajo() {
+        for (palette, _) in ALL {
+            let mut under = vec![palette.accent, palette.glow, palette.danger];
+            under.extend(palette.background);
+            // Lo más claro y lo más oscuro que puede dar Mica en cada modo.
+            under.extend(if palette.dark {
+                [rgb(0x1C1C1C), rgb(0x404040)]
+            } else {
+                [rgb(0xE5E5E5), rgb(0xFFFFFF)]
+            });
+            for under in under {
+                let card = |color| blend(color, under);
+                let pairs = [
+                    ("texto", palette.text, card(palette.card)),
+                    ("secundario", palette.text_2, card(palette.card)),
+                    ("acento", palette.accent_text, card(palette.card)),
+                    ("elegido", palette.selected_text, card(palette.selected)),
+                    ("secundario elegido", palette.text_2, card(palette.selected)),
+                    ("encima", palette.text_2, card(palette.hover)),
+                    ("crítico", palette.critical, card(palette.critical_card)),
+                    ("aviso", palette.warning, card(palette.warning_card)),
+                ];
+                for (name, text, under_text) in pairs {
+                    let got = contrast(text, under_text);
+                    assert!(
+                        got >= 4.5,
+                        "{name} sobre {under:?} (oscuro: {}): {got:.2}",
+                        palette.dark
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn el_tema_decide_claro_u_oscuro_y_el_fondo_de_quien_son_los_colores() {
+        let of = |background, theme, dark| look(Settings { background, theme }, dark);
+        // De fábrica, lo de siempre (D25 y D30).
+        let default = of(Background::Wall, Theme::System, true);
+        assert_eq!(default.palette, Palette::DARK);
+        assert!(default.own && !default.terminal_font);
+        assert_eq!(
+            of(Background::Wall, Theme::System, false).palette,
+            Palette::LIGHT
+        );
+        for windows_dark in [true, false] {
+            assert_eq!(
+                of(Background::Radar, Theme::Light, windows_dark).palette,
+                Palette::LIGHT
+            );
+            assert_eq!(
+                of(Background::Radar, Theme::Dark, windows_dark).palette,
+                Palette::DARK
+            );
+            for background in Background::ALL {
+                let hacker = of(background, Theme::Hacker, windows_dark);
+                assert_eq!(hacker.palette, Palette::HACKER);
+                assert!(hacker.own && hacker.terminal_font);
+            }
+        }
+        let windows = of(Background::System, Theme::System, false);
+        assert_eq!(windows.palette, Palette::WINDOWS_LIGHT);
+        assert!(!windows.own);
+        assert_eq!(
+            of(Background::System, Theme::Dark, false).palette,
+            Palette::WINDOWS_DARK
+        );
+    }
+
     #[test]
     fn en_contraste_alto_solo_hay_colores_del_usuario() {
         let system = System {
@@ -250,6 +446,8 @@ mod tests {
             palette.critical_card,
             palette.warning,
             palette.warning_card,
+            palette.glow,
+            palette.danger,
         ];
         for color in used.into_iter().chain(palette.background) {
             assert!(own.contains(&color), "{color:?}");

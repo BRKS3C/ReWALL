@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rewall_model::identity::{TOAST_ACTIVATOR, TOAST_AUMID};
+use rewall_model::identity::{SETTINGS_FILE, SETTINGS_NEW_FILE, TOAST_ACTIVATOR, TOAST_AUMID};
 use rewall_model::{
     Guid, KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _, WfpReason,
 };
@@ -24,7 +24,7 @@ use rewall_sys::pipe::UI_PROGRAM;
 use rewall_sys::service::{NewService, Service, ServiceError, State, quoted, wait_gone};
 use rewall_sys::ui_setup::{
     ToastApp, autostart, clear_toasts, close_running, forget_toast_settings, forget_tray_icon,
-    register_toasts, remove_autostart, set_autostart, unregister_toasts,
+    forget_user_settings, register_toasts, remove_autostart, set_autostart, unregister_toasts,
 };
 use rewall_sys::{FolderOwner, LiveProbe, folder_owner, read_local_file};
 
@@ -305,6 +305,13 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
             problem = Some(SetupError::Autostart(reason));
         }
     }
+    // Con la interfaz cerrada, nadie vuelve a escribir sus ajustes.
+    match forget_user_settings(&setup.name, &[SETTINGS_FILE, SETTINGS_NEW_FILE]) {
+        Ok(removed) => found |= removed,
+        Err(reason) => {
+            problem.get_or_insert(SetupError::Settings(reason));
+        }
+    }
     // Con la interfaz cerrada, sus avisos ya no vuelven.
     match remove_toasts(setup, &ui) {
         Ok(removed) => found |= removed,
@@ -542,6 +549,13 @@ mod tests {
         assert_ne!(activator, other.toasts().1);
         let real = Setup::new(NAME, Path::new(r"C:\x"), Path::new(r"C:\y"));
         assert_eq!(real.toasts(), (TOAST_AUMID, TOAST_ACTIVATOR));
+    }
+
+    /// Los ajustes de la interfaz van en una carpeta con el nombre de la instalación: la de verdad, la misma
+    /// en la que ella los guarda.
+    #[test]
+    fn la_carpeta_de_ajustes_es_la_de_la_interfaz() {
+        assert_eq!(NAME, rewall_model::identity::SETTINGS_FOLDER);
     }
 
     #[test]

@@ -2,8 +2,10 @@
 //! y la ventana de solo lectura (D18).
 //!
 //! - [`args`]: con qué se arranca el programa.
+//! - [`backgrounds`]: la geometría de los fondos de la ventana.
 //! - [`browse`]: qué enseña la ventana en cada caso.
 //! - [`palette`]: sus colores.
+//! - [`settings`]: el fondo y el tema que elige cada usuario.
 //! - [`single`]: que solo haya una.
 //! - [`state`]: lo que se sabe del servicio y de los bloqueos.
 //! - [`link`]: la conexión con el servicio, que se rehace sola.
@@ -20,6 +22,8 @@
 #[forbid(unsafe_code)]
 pub mod args;
 #[forbid(unsafe_code)]
+pub mod backgrounds;
+#[forbid(unsafe_code)]
 pub mod browse;
 #[forbid(unsafe_code)]
 pub mod link;
@@ -27,6 +31,8 @@ pub mod link;
 pub mod live;
 #[forbid(unsafe_code)]
 pub mod palette;
+#[forbid(unsafe_code)]
+pub mod settings;
 #[forbid(unsafe_code)]
 pub mod single;
 #[forbid(unsafe_code)]

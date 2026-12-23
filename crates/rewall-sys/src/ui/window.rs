@@ -12,8 +12,9 @@ use windows::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
 };
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+    DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
@@ -23,6 +24,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
     GetWindowRect, GetWindowThreadProcessId, IsIconic, PostMessageW, RegisterClassExW, SW_MAXIMIZE,
@@ -252,6 +254,32 @@ pub fn style_title_bar(hwnd: isize, dark: bool, colors: Option<[Rgb; 3]>) {
     }
 }
 
+/// El material Mica de Windows 11 detrás de toda la ventana, o quitarlo. `false` si no se puede (Windows 10, o
+/// Windows 11 anterior a 22H2): entonces la ventana pinta un fondo liso.
+pub fn set_mica(hwnd: isize, on: bool) -> bool {
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let backdrop = if on { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+    let edge = if on { -1 } else { 0 };
+    let margins = MARGINS {
+        cxLeftWidth: edge,
+        cxRightWidth: edge,
+        cyTopHeight: edge,
+        cyBottomHeight: edge,
+    };
+    // SAFETY: `backdrop` es un `DWM_SYSTEMBACKDROP_TYPE` de 4 bytes, el tamaño que se declara, y `margins`
+    // vive durante la llamada; DWM copia los dos. Con un `HWND` que no existe o sin el atributo, fallan.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&raw const backdrop).cast(),
+            size_of_val(&backdrop) as u32,
+        )
+        .is_ok()
+            && DwmExtendFrameIntoClientArea(hwnd, &raw const margins).is_ok()
+    }
+}
+
 /// Una hora de Windows (centenas de nanosegundos desde 1601, UTC) como la escribe el usuario, sin segundos:
 /// la hora sola si es de hoy y, si no, con la fecha corta delante. `None` si no es una hora.
 pub fn local_time(ticks: u64) -> Option<String> {
@@ -344,6 +372,11 @@ mod tests {
         );
         drop(host);
         assert!(!ask_window(&class, None));
+    }
+
+    #[test]
+    fn sin_ventana_no_hay_mica() {
+        assert!(!set_mica(0, true));
     }
 
     #[test]

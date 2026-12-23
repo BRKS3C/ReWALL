@@ -317,6 +317,41 @@ fn on_system_drive(folder: &str, root: Option<&str>) -> Option<PathBuf> {
     (!path.is_empty() && !path.contains('%')).then(|| PathBuf::from(path))
 }
 
+/// La carpeta de perfil de la cuenta `sid`, según `ProfileList` (`HKLM`).
+pub(crate) fn profile_of(sid: &str) -> Result<Option<PathBuf>, WIN32_ERROR> {
+    let access = KEY_READ | KEY_WOW64_64KEY;
+    let root = RegKey::open(HKEY_LOCAL_MACHINE, WINDOWS_NT_KEY, access)?
+        .map_or(Ok(None), |key| key.string("SystemRoot"))?;
+    let folder = RegKey::open(HKEY_LOCAL_MACHINE, PROFILE_LIST_KEY, access)?
+        .map_or(Ok(None), |list| RegKey::open(list.raw(), sid, access))?
+        .and_then(|profile| profile.string_or_none("ProfileImagePath"));
+    Ok(folder.and_then(|folder| on_system_drive(&folder, root.as_deref())))
+}
+
+/// Las carpetas de perfil de los usuarios del PC (no las de las cuentas de servicio), según `ProfileList`.
+/// Solo `HKLM`, que escriben los administradores.
+pub(crate) fn user_profiles(max: usize) -> Result<Vec<PathBuf>, WIN32_ERROR> {
+    let access = KEY_READ | KEY_WOW64_64KEY;
+    let root = RegKey::open(HKEY_LOCAL_MACHINE, WINDOWS_NT_KEY, access)?
+        .map_or(Ok(None), |key| key.string("SystemRoot"))?;
+    let Some(list) = RegKey::open(HKEY_LOCAL_MACHINE, PROFILE_LIST_KEY, access)? else {
+        return Ok(Vec::new());
+    };
+    let mut profiles = Vec::new();
+    for sid in list.subkeys(max)? {
+        // Cuentas de una persona: locales y de dominio (`S-1-5-21-…`) y de Entra ID (`S-1-12-1-…`).
+        if !(sid.starts_with("S-1-5-21-") || sid.starts_with("S-1-12-1-")) {
+            continue;
+        }
+        let Ok(Some(profile)) = RegKey::open(list.raw(), &sid, access) else {
+            continue;
+        };
+        let folder = profile.string_or_none("ProfileImagePath");
+        profiles.extend(folder.and_then(|folder| on_system_drive(&folder, root.as_deref())));
+    }
+    Ok(profiles)
+}
+
 /// Las rutas que registra "App Paths" para un ejecutable (`chrome.exe`): el valor por defecto de
 /// `App Paths\<ejecutable>`, del usuario y de la máquina (64 y 32 bits), sin repetir, con las
 /// comillas quitadas y las variables (`%ProgramFiles%`) expandidas. Vacío si el nombre no es un

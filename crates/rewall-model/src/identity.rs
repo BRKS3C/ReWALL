@@ -21,6 +21,13 @@ pub const TOAST_AUMID: &str = "ReWALL";
 /// El CLSID del activador COM de los avisos, el que recibe los clics (`rewall_sys::ui`).
 pub const TOAST_ACTIVATOR: Guid = Guid::from_u128(0xd80aeb1e_7237_4f8e_ac4a_0cd71cd66a6f);
 
+/// La carpeta, dentro de `AppData\Local` de cada usuario, con sus ajustes de apariencia, y el archivo.
+/// Desinstalar los quita.
+pub const SETTINGS_FOLDER: &str = "ReWALL";
+pub const SETTINGS_FILE: &str = "settings.json";
+/// Un archivo a medio escribir de los ajustes.
+pub const SETTINGS_NEW_FILE: &str = "settings.tmp";
+
 /// Proveedor de los tests: nunca puede tocar una instalación real de ReWALL.
 pub const TEST_PROVIDER: Guid = Guid::from_u128(0x3d4d005d_b15a_424e_adae_662b52d73c33);
 

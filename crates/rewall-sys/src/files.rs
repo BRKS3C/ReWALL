@@ -61,15 +61,16 @@ use windows::Win32::Foundation::{
     STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
+    CreateFileW, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_CASE_SENSITIVE_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
-    FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FileAttributeTagInfo, FileCaseSensitiveInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
+    FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, FileCaseSensitiveInfo,
+    FileDispositionInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
     GetFileInformationByHandleEx, GetFileSizeEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
-    ReadFile, SYNCHRONIZE, VOLUME_NAME_DOS,
+    ReadFile, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
 };
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
@@ -644,6 +645,58 @@ pub(crate) fn file_exists(path: &Path) -> Result<bool, ProbeError> {
     }
 }
 
+/// Borra de la carpeta `folder` los archivos `names` y, si se queda vacía, ella. **Sin seguir enlaces**: es para
+/// lo que ReWALL guarda en el perfil de cada usuario, donde manda él, y lo borra un administrador. Cada archivo
+/// se borra por su handle: si es un enlace, se borra el enlace y no aquello a lo que lleva. `true` si se borró
+/// algo; sin la carpeta, `false`.
+pub(crate) fn remove_from_folder(folder: &Path, names: &[&str]) -> Result<bool, ProbeError> {
+    let what = ProbeSubject::Exists {
+        path: short(&folder.to_string_lossy()),
+    };
+    let local = LocalPath::new(folder, &what)?;
+    let access = FILE_ACCESS_RIGHTS(DELETE.0 | FILE_READ_ATTRIBUTES.0);
+    let opened = match local.open_no_follow(access, Want::Any) {
+        Ok(opened) => opened,
+        Err(OpenError::NotFound) => return Ok(false),
+        Err(error) => return Err(probe_error(what, error)),
+    };
+    let fail = |error: OpenError| probe_error(what.clone(), error);
+    let directory = check_attributes(opened.file()).map_err(fail)?;
+    if directory & FILE_ATTRIBUTE_DIRECTORY.0 == 0 {
+        return Ok(false);
+    }
+    check_case_insensitive(opened.file()).map_err(fail)?;
+    let mut removed = false;
+    for name in names {
+        let wide: Vec<u16> = name.encode_utf16().collect();
+        // Lo que no esté o no se deje borrar (en uso, de solo lectura, una carpeta con algo) se queda, y no
+        // impide seguir con lo demás.
+        if let Ok(file) = open_child(opened.file(), &wide, access, SHARE_ALL) {
+            removed |= delete_on_close(&file).unwrap_or(false);
+        }
+    }
+    // La carpeta, solo si se ha quedado vacía: con algo de otro, Windows no la borra y se queda.
+    let emptied = delete_on_close(opened.file()).unwrap_or(false);
+    Ok(removed || emptied)
+}
+
+/// Marca para borrar al cerrarlo lo que se abrió, que no sea una carpeta con algo dentro.
+fn delete_on_close(handle: &OwnedHandle) -> Result<bool, OpenError> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    // SAFETY: el handle es válido mientras viva `handle` y se abrió con `DELETE`; `info` es nuestra y se pasa
+    // su tamaño.
+    unsafe {
+        SetFileInformationByHandle(
+            handle.raw(),
+            FileDispositionInfo,
+            std::ptr::from_ref(&info).cast(),
+            u32::try_from(std::mem::size_of::<FILE_DISPOSITION_INFO>()).unwrap_or(0),
+        )
+    }
+    .map_err(|error| OpenError::from_windows(&error))?;
+    Ok(true)
+}
+
 /// De cuánto en cuánto se lee un archivo entero ([`read_local_file`]).
 const READ_CHUNK: usize = 256 * 1024;
 
@@ -868,6 +921,75 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    fn junction(link: &Path, target: &Path) {
+        let done = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .expect("se ejecuta mklink");
+        assert!(done.status.success(), "no se crea el enlace");
+    }
+
+    #[test]
+    fn borra_los_suyos_y_la_carpeta_si_queda_vacia() {
+        let tree = TempTree::new("borrar");
+        let folder = tree.root.join("ReWALL");
+        assert_eq!(
+            remove_from_folder(&folder, &["a.json"]),
+            Ok(false),
+            "sin carpeta"
+        );
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.json"), b"x").unwrap();
+        std::fs::write(folder.join("b.tmp"), b"x").unwrap();
+        assert_eq!(
+            remove_from_folder(&folder, &["a.json", "b.tmp", "no.hay"]),
+            Ok(true)
+        );
+        assert!(!folder.exists());
+
+        // Con algo de otro, se queda con ello.
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.json"), b"x").unwrap();
+        std::fs::write(folder.join("otro.txt"), b"x").unwrap();
+        assert_eq!(remove_from_folder(&folder, &["a.json"]), Ok(true));
+        assert!(!folder.join("a.json").exists() && folder.join("otro.txt").exists());
+    }
+
+    #[test]
+    fn lo_que_no_se_deja_borrar_no_para_lo_demas() {
+        let tree = TempTree::new("borrar-terco");
+        let folder = tree.root.join("ReWALL");
+        // Con su nombre, una carpeta con algo dentro: no se puede borrar.
+        std::fs::create_dir_all(folder.join("a.json")).unwrap();
+        std::fs::write(folder.join("a.json").join("dentro"), b"x").unwrap();
+        std::fs::write(folder.join("b.tmp"), b"x").unwrap();
+        assert_eq!(remove_from_folder(&folder, &["a.json", "b.tmp"]), Ok(true));
+        assert!(!folder.join("b.tmp").exists() && folder.join("a.json").exists());
+    }
+
+    /// El usuario manda en su perfil: con un enlace en el camino o en el nombre, un administrador no borra nada
+    /// de fuera.
+    #[test]
+    fn a_traves_de_un_enlace_no_borra_nada_de_fuera() {
+        let tree = TempTree::new("borrar-enlace");
+        let elsewhere = tree.root.join("de-otro");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let precious = elsewhere.join("a.json");
+        std::fs::write(&precious, b"x").unwrap();
+        let folder = tree.root.join("ReWALL");
+        junction(&folder, &elsewhere);
+        assert!(remove_from_folder(&folder, &["a.json"]).is_err());
+        assert!(precious.exists());
+        std::fs::remove_dir(&folder).unwrap();
+
+        // El enlace es el archivo: se quita el enlace, no la carpeta a la que lleva.
+        std::fs::create_dir(&folder).unwrap();
+        junction(&folder.join("a.json"), &elsewhere);
+        assert_eq!(remove_from_folder(&folder, &["a.json"]), Ok(true));
+        assert!(precious.exists() && !folder.exists());
     }
 
     #[test]

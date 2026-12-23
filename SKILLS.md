@@ -1571,10 +1571,31 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
 - **Comprobado**: 2026-12-23 (prompt 32), Windows 11 y escala del 100 %; el 200 % con `SLINT_SCALE_FACTOR`.
 
 ### Fondos en Slint: dibujo, consumo y contraste
-- **Cuándo**: los fondos de la ventana (D25; prompt 32b). **Van quietos** (decisión del usuario,
-  2026-12-22): se dibuja una vez la geometría de un instante (el de las capturas es el segundo 8,
-  `instante` en `main.rs`) en una capa con `cache-rendering-hint: true`, y otra vez solo si cambia el
-  tamaño. Lo del `Timer`, cuándo se mueve, los GIF y el consumo en marcha vale para otra animación.
+- **Cuándo**: cambiar los fondos o la apariencia de la ventana (D25, D31).
+- **Cómo** (en `crates/rewall-ui`):
+  - La geometría, en Rust sin Slint (`src/backgrounds.rs`): la imagen quieta del segundo 8 para un tamaño.
+    `ui/backgrounds.slint` la pinta con `Path` (`viewbox-*` y `fit: ImageFit.fill`), así que las miniaturas son
+    el mismo dibujo a escala. Ni temporizadores ni animaciones.
+  - Colores y tema, en `src/palette.rs` (`look`), con tests de contraste: todo texto va sobre una tarjeta casi
+    opaca, así que se prueba la tarjeta mezclada con cada color de dibujo y con lo que puede poner Mica.
+  - Cómo se pinta, en `src/window/dressing.rs`; los ajustes, en `src/settings.rs`.
+  - Mica: `ui::set_mica` (solo Windows 11 22H2 o posterior) y la ventana con `background: transparent`. Sin
+    OpenGL (dibujo por CPU) no se pone: se ve con `set_rendering_notifier`, que ahí falla.
+  - El dibujo por CPU pinta `Path`, degradados lineales y radiales con la *feature* `software-renderer-path`.
+  - Para verla sin instalar nada: escribir `settings.json` en `%LOCALAPPDATA%\ReWALL` (borrarlo al acabar) y
+    lanzar `rewall-ui.exe --window`. Capturar con `PrintWindow`; con Mica hay que copiar la pantalla con la
+    ventana activa (antes, pulsar Alt).
+- **Ojo**:
+  - Rehacer un modelo de Slint crea los elementos otra vez y el teclado pierde el foco: cambiar las filas en
+    su sitio (`set_row_data`).
+  - Al cerrar una página, devolver el foco al botón que la abrió.
+  - `Select-Object -First` sobre un script que abre la ventana lo mata antes de cerrarla, y la siguiente
+    instancia sale con 0 (instancia única).
+- **Comprobado**: 2026-12-23 (prompt 32b), Windows 11.
+
+### Fondos en el prototipo de `proto/ui` (historia)
+- **Cuándo**: solo para mirar el prototipo. Lo del `Timer`, cuándo se mueve, los GIF y el consumo en marcha
+  vale para otra animación.
 - **Cómo** (`prototypes/ui/slint/` de `proto/ui`):
   - La geometría de cada instante se calcula en Rust, sin Slint (`src/fondos.rs`): depende solo del
     tiempo y del tamaño, así que se puede testear, capturar y repetir. `ui/fondos.slint` la dibuja con

@@ -1,7 +1,9 @@
 //! La ventana de solo lectura (D18): otro proceso de `rewall-ui.exe`, que termina al cerrarla. Lo que se ve
-//! lo decide [`rewall_ui::browse`]; aquí solo se conecta con el pipe y con Slint.
+//! lo decide [`rewall_ui::browse`]; aquí solo se conecta con el pipe y con Slint. La apariencia (R44), en
+//! [`dressing`].
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,18 +11,19 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use rewall_ipc::BlockId;
+use rewall_model::identity::SETTINGS_FOLDER;
 use rewall_model::{Lang, UtcTime};
 use rewall_sys::pipe::Endpoint;
 use rewall_sys::ui::{
-    self, Appearance, HighContrast, HostEvent, Rgb, SingleInstance, WINDOW_CLASS, WindowHost,
-    allow_service_to_identify, has_medium_integrity,
+    self, HostEvent, SingleInstance, WINDOW_CLASS, WindowHost, allow_service_to_identify,
+    has_medium_integrity,
 };
+use rewall_sys::ui_setup::own_local_app_data;
 use rewall_ui::browse::{self, Browser, Screen};
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
-use rewall_ui::palette::{Color, Palette, System};
+use rewall_ui::settings::{self, Settings};
 use rewall_ui::single::{self, Claim};
 use rewall_ui::state::Update;
 use rewall_ui::texts::window as words;
@@ -32,7 +35,9 @@ mod generated {
     slint::include_modules!();
 }
 
-use generated::{AppWindow, RowData, Section, Strings, Theme};
+use generated::{AppWindow, RowData, Section, Strings};
+
+mod dressing;
 
 /// Lo que la ventana pide al hilo que habla con el servicio.
 enum Command {
@@ -50,6 +55,13 @@ struct Ui {
     /// El que se enseñaba: al cambiar, se deja a la vista.
     shown: Option<BlockId>,
     hwnd: Option<isize>,
+    /// Lo que ha elegido el usuario, y dónde se guarda.
+    settings: Settings,
+    folder: Option<PathBuf>,
+    /// Si dibuja con OpenGL: sin él, Mica no se ve.
+    opengl: bool,
+    /// Lo último que se dibujó de fondo, para no repetirlo.
+    drawn: Option<dressing::Drawn>,
 }
 
 thread_local!(static UI: RefCell<Ui> = RefCell::new(Ui::default()));
@@ -160,89 +172,10 @@ fn render(window: &AppWindow, screen: Screen) {
     window.set_details(details.trim_matches('\n').into());
 }
 
-fn color(Color(r, g, b, a): Color) -> slint::Color {
-    slint::Color::from_argb_u8(a, r, g, b)
-}
-
-fn rgb([r, g, b]: Rgb) -> Color {
-    Color(r, g, b, 255)
-}
-
-fn palette_of(appearance: &Appearance) -> Palette {
-    match appearance.high_contrast {
-        Some(colors) => Palette::high_contrast(System {
-            window: rgb(colors.window),
-            text: rgb(colors.text),
-            highlight: rgb(colors.highlight),
-            highlight_text: rgb(colors.highlight_text),
-            link: rgb(colors.link),
-        }),
-        None if appearance.dark => Palette::DARK,
-        None => Palette::LIGHT,
-    }
-}
-
 /// Solo en la compilación de desarrollo, para mirar la ventana en inglés (`REWALL_PREVIEW=english`) o en
 /// contraste alto (`contrast`) sin cambiar Windows. En la que se publica no existe.
 fn preview(what: &str) -> bool {
     cfg!(debug_assertions) && std::env::var("REWALL_PREVIEW").is_ok_and(|list| list.contains(what))
-}
-
-/// Cómo pintarse ahora.
-fn appearance() -> Appearance {
-    let mut appearance = ui::appearance();
-    if preview("contrast") {
-        // Los de «Cielo nocturno» de Windows 11.
-        appearance.high_contrast = Some(HighContrast {
-            window: [0, 0, 0],
-            text: [255, 255, 255],
-            highlight: [0xD6, 0xB4, 0xFD],
-            highlight_text: [0x2B, 0x2B, 0x2B],
-            link: [0x80, 0x80, 0xFF],
-        });
-    }
-    appearance
-}
-
-/// Los colores y las letras de ahora, también en la barra de título.
-fn dress(window: &AppWindow) {
-    let appearance = appearance();
-    let palette = palette_of(&appearance);
-    let theme = window.global::<Theme>();
-    theme.set_dark(palette.dark);
-    theme.set_background_0(color(palette.background[0]));
-    theme.set_background_1(color(palette.background[1]));
-    theme.set_background_2(color(palette.background[2]));
-    theme.set_card(color(palette.card));
-    theme.set_border(color(palette.border));
-    theme.set_button_border(color(palette.button_border));
-    theme.set_selected(color(palette.selected));
-    theme.set_selected_text(color(palette.selected_text));
-    theme.set_hover(color(palette.hover));
-    theme.set_text(color(palette.text));
-    theme.set_text_2(color(palette.text_2));
-    theme.set_accent(color(palette.accent));
-    theme.set_accent_text(color(palette.accent_text));
-    theme.set_on_accent(color(palette.on_accent));
-    theme.set_critical(color(palette.critical));
-    theme.set_critical_card(color(palette.critical_card));
-    theme.set_warning(color(palette.warning));
-    theme.set_warning_card(color(palette.warning_card));
-    theme.set_mono(appearance.mono.into());
-    theme.set_sans(appearance.text.into());
-    theme.set_icons(appearance.icons.into());
-    if let Some(hwnd) = UI.with_borrow(|ui| ui.hwnd) {
-        let Color(r, g, b, _) = palette.background[0];
-        let Color(tr, tg, tb, _) = palette.text;
-        let Color(br, bg, bb, _) = rewall_ui::palette::blend(palette.border, palette.background[0]);
-        // Con contraste alto, la de Windows.
-        let colors =
-            appearance
-                .high_contrast
-                .is_none()
-                .then_some([[r, g, b], [tr, tg, tb], [br, bg, bb]]);
-        ui::style_title_bar(hwnd, palette.dark, colors);
-    }
 }
 
 fn translate(window: &AppWindow, lang: Lang) {
@@ -255,6 +188,11 @@ fn translate(window: &AppWindow, lang: Lang) {
     strings.set_back(words::back(lang).into());
     strings.set_version(words::version(lang, env!("CARGO_PKG_VERSION")).into());
     strings.set_detail(words::detail(lang).into());
+    strings.set_appearance(words::appearance(lang).into());
+    strings.set_background_heading(words::background_heading(lang).into());
+    strings.set_theme_heading(words::theme_heading(lang).into());
+    strings.set_not_saved(words::not_saved(lang).into());
+    strings.set_no_background(words::no_background(lang).into());
     window.set_actions_heading(words::actions_heading(lang).into());
     window.set_notes_heading(words::notes_heading(lang).into());
 }
@@ -367,14 +305,6 @@ fn listen(commands: &Sender<Command>, window: &Weak<AppWindow>, failed: &Arc<Ato
     drop((followed, checked));
 }
 
-fn hwnd(window: &AppWindow) -> Option<isize> {
-    let handle = window.window().window_handle();
-    match handle.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
-        _ => None,
-    }
-}
-
 fn connect(window: &AppWindow, commands: &Sender<Command>) {
     let weak = window.as_weak();
     let on = move |change: fn(&mut Browser)| {
@@ -422,6 +352,7 @@ fn connect(window: &AppWindow, commands: &Sender<Command>) {
             window.set_about(about);
         }
     });
+    dressing::connect(window);
 }
 
 /// La ventana oculta por la que otro `rewall-ui` pide que se enseñe un bloqueo, y Windows avisa de los
@@ -434,9 +365,10 @@ fn host(window: &AppWindow) -> Option<WindowHost> {
         let _ = slint::invoke_from_event_loop(move || {
             let Some(window) = weak.upgrade() else { return };
             match event {
-                HostEvent::Appearance => dress(&window),
+                HostEvent::Appearance => dressing::dress(&window),
                 HostEvent::Open(id) => {
                     window.set_about(false);
+                    window.set_appearance(false);
                     update(&window, |browser| browser.open(id.map(BlockId)));
                     if let Some(hwnd) = UI.with_borrow(|ui| ui.hwnd) {
                         ui::bring_to_front(hwnd);
@@ -457,10 +389,15 @@ fn show(wanted: Option<BlockId>) -> Result<(), slint::PlatformError> {
     UI.with_borrow_mut(|ui| {
         ui.browser = Browser::new(wanted);
         ui.lang = Some(lang);
+        ui.folder = own_local_app_data().map(|local| local.join(SETTINGS_FOLDER));
+        ui.settings = ui.folder.as_deref().map(settings::load).unwrap_or_default();
     });
     let window = AppWindow::new()?;
+    // Con el dibujo por CPU no admite avisos de dibujo, y Mica no se vería.
+    let opengl = window.window().set_rendering_notifier(|_, _| {}).is_ok();
+    UI.with_borrow_mut(|ui| ui.opengl = opengl);
     translate(&window, lang);
-    dress(&window);
+    dressing::dress(&window);
     update(&window, |_| {});
     let (commands, received) = channel();
     connect(&window, &commands);
@@ -483,10 +420,10 @@ fn show(wanted: Option<BlockId>) -> Result<(), slint::PlatformError> {
         Duration::from_millis(5),
         move || {
             let Some(window) = weak.upgrade() else { return };
-            if let Some(hwnd) = hwnd(&window) {
+            if let Some(hwnd) = dressing::hwnd(&window) {
                 UI.with_borrow_mut(|ui| ui.hwnd = Some(hwnd));
-                dress(&window);
                 ui::fit_to_screen(hwnd);
+                dressing::dress(&window);
                 ui::bring_to_front(hwnd);
                 window.invoke_reveal();
                 timer.stop();

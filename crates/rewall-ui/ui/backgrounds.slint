@@ -1,0 +1,277 @@
+// Los fondos de la ventana (D25): pinta lo que calcula `src/backgrounds.rs`. Son imagenes quietas: aqui no hay
+// temporizadores ni animaciones. Todo es decorativo: el lector de pantalla no lo ve.
+
+export struct Colors {
+    base0: color,
+    base1: color,
+    base2: color,
+    accent: color,
+    glow: color,
+    danger: color,
+    mono: string,
+}
+export struct Cell { commands: string, strength: float, blocked: bool }
+export struct Blip { x: length, y: length, strength: float, blocked: bool, label: string }
+export struct Column { x: length, letters: string, from: float, body: float, to: float, cover: float, head-cover: float }
+export struct Wedge { commands: string, strength: float }
+
+// Lo que calcula Rust. `kind` es el nombre del fondo que se guarda, o `liso`.
+export struct Picture {
+    kind: string,
+    // El tamano para el que se calculo: en una miniatura, mas grande que ella.
+    width: length,
+    height: length,
+    lines: string,
+    passing: string,
+    blocked: string,
+    sun: string,
+    horizon: length,
+    center-x: length,
+    center-y: length,
+    cells: [Cell],
+    blips: [Blip],
+    wedges: [Wedge],
+    drops: [Column],
+    rows: int,
+}
+
+component Stroke inherits Path {
+    in property <length> design-width;
+    in property <length> design-height;
+    x: 0px;
+    y: 0px;
+    width: 100%;
+    height: 100%;
+    viewbox-width: design-width / 1px;
+    viewbox-height: design-height / 1px;
+    fit: ImageFit.fill;
+    stroke-width: 1px;
+}
+
+// Una luz difusa. El 100 % del degradado cae en las esquinas: se apaga antes, al 70 %, para que no se vean
+// los bordes del cuadrado.
+component Halo inherits Rectangle {
+    in property <color> tone;
+    in property <float> strength;
+    background: @radial-gradient(circle, tone.with-alpha(strength) 0%, tone.with-alpha(strength * 0.4) 30%, tone.with-alpha(strength * 0.1) 52%, tone.with-alpha(0) 70%);
+}
+
+// La gota de una columna de la lluvia: tapa las letras de la columna salvo donde esta.
+component Cover inherits Rectangle {
+    in property <Column> column;
+    in property <color> under;
+    background: @linear-gradient(180deg,
+        under 0%,
+        under column.from * 100%,
+        under.with-alpha(column.cover) column.body * 100%,
+        under.with-alpha(column.head-cover) Math.min(1, column.body + 0.0004) * 100%,
+        under.with-alpha(column.head-cover) column.to * 100%,
+        under Math.min(1, column.to + 0.0004) * 100%,
+        under 100%);
+}
+
+export component Backdrop inherits Rectangle {
+    in property <Picture> picture;
+    in property <Colors> colors;
+    // El nombre `k` es la escala de una miniatura: 1 en la ventana.
+    private property <float> k: picture.width > 0px ? self.width / picture.width : 1;
+    accessible-role: none;
+    clip: true;
+
+    Rectangle {
+        background: picture.kind == "lluvia"
+            ? colors.base1
+            : @linear-gradient(170deg, colors.base0 0%, colors.base1 45%, colors.base2 100%);
+    }
+
+    if picture.kind == "lluvia": Rectangle {
+        // El alto de una fila, segun la letra que haya.
+        sample := Text {
+            visible: false;
+            text: "0\n0\n0\n0\n0\n0\n0\n0\n0\n0";
+            font-family: colors.mono;
+            font-size: 14px * root.k;
+            accessible-role: none;
+            accessible-label: "";
+        }
+        for column in picture.drops: Text {
+            x: column.x * root.k;
+            y: 0px;
+            width: 20px * root.k;
+            text: column.letters;
+            font-family: colors.mono;
+            font-size: 14px * root.k;
+            horizontal-alignment: center;
+            color: colors.glow;
+            accessible-role: none;
+            accessible-label: "";
+        }
+        for column in picture.drops: Cover {
+            column: column;
+            under: colors.base1;
+            x: column.x * root.k;
+            y: 0px;
+            width: 20px * root.k;
+            height: sample.preferred-height / 10 * picture.rows;
+        }
+    }
+
+    if picture.kind == "rejilla": Rectangle {
+        Halo {
+            x: (picture.center-x - 320px) * root.k;
+            y: (picture.horizon - 400px) * root.k;
+            width: 640px * root.k;
+            height: 640px * root.k;
+            tone: colors.accent;
+            strength: 0.34;
+        }
+        Rectangle {
+            y: picture.horizon * root.k;
+            height: parent.height - self.y;
+            background: colors.base2;
+        }
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.sun;
+            fill: @linear-gradient(180deg, colors.glow 0%, colors.glow 46%, colors.accent 58%, colors.accent.darker(60%) 100%);
+            stroke-width: 0px;
+        }
+        // El suelo se apaga hacia el horizonte y no llega a competir con el texto.
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.lines;
+            stroke: @linear-gradient(180deg, colors.accent.with-alpha(0.10) 0%, colors.accent.with-alpha(0.10) 66%, colors.accent.with-alpha(0.50) 100%);
+        }
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.passing;
+            stroke: @linear-gradient(180deg, colors.accent.with-alpha(0.10) 0%, colors.accent.with-alpha(0.10) 66%, colors.accent.with-alpha(0.60) 100%);
+        }
+        Rectangle {
+            y: picture.horizon * root.k - 0.5px;
+            height: 1.5px;
+            background: @linear-gradient(90deg, colors.glow 0%, colors.glow 25%, colors.accent.with-alpha(0.35) 100%);
+        }
+    }
+
+    if picture.kind == "radar": Rectangle {
+        Halo {
+            x: (picture.center-x - 240px) * root.k;
+            y: (picture.center-y - 240px) * root.k;
+            width: 480px * root.k;
+            height: 480px * root.k;
+            tone: colors.accent;
+            strength: 0.14;
+        }
+        for wedge in picture.wedges: Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: wedge.commands;
+            fill: colors.accent.with-alpha(wedge.strength * 0.34);
+            stroke-width: 0px;
+        }
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.lines;
+            stroke: colors.accent.with-alpha(0.20);
+        }
+        for blip in picture.blips: Rectangle {
+            property <color> tone: blip.blocked ? colors.danger : colors.glow;
+            x: blip.x * root.k;
+            y: blip.y * root.k;
+            width: 0px;
+            height: 0px;
+            Rectangle {
+                x: -9px * root.k;
+                y: -9px * root.k;
+                width: 18px * root.k;
+                height: 18px * root.k;
+                border-radius: 9px * root.k;
+                background: tone.with-alpha(blip.strength * 0.25);
+            }
+            Rectangle {
+                x: -3px * root.k;
+                y: -3px * root.k;
+                width: 6px * root.k;
+                height: 6px * root.k;
+                border-radius: blip.blocked ? 0px : 3px * root.k;
+                background: tone.with-alpha(blip.strength);
+            }
+            if root.k > 0.5: Text {
+                x: 10px;
+                y: -8px;
+                text: blip.label;
+                font-family: colors.mono;
+                font-size: 11px;
+                color: tone.with-alpha(blip.strength * 0.9);
+                accessible-role: none;
+                accessible-label: "";
+            }
+        }
+    }
+
+    if picture.kind == "muro": Rectangle {
+        for cell in picture.cells: Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: cell.commands;
+            fill: (cell.blocked ? colors.danger : colors.accent).with-alpha(cell.strength * 0.30);
+            stroke: (cell.blocked ? colors.danger : colors.glow).with-alpha(cell.strength * 0.85);
+            stroke-width: 1.5px;
+        }
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.lines;
+            stroke: colors.accent.with-alpha(0.17);
+        }
+    }
+
+    if picture.kind == "circuito": Stroke {
+        design-width: picture.width;
+        design-height: picture.height;
+        commands: picture.lines;
+        stroke: colors.accent.with-alpha(0.24);
+        stroke-width: 1.5px;
+    }
+
+    // Los paquetes del muro y los pulsos del circuito.
+    if picture.kind == "muro" || picture.kind == "circuito": Rectangle {
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.passing;
+            stroke: colors.accent.with-alpha(0.22);
+            stroke-width: 6px * root.k;
+            stroke-line-cap: round;
+        }
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.passing;
+            stroke: colors.glow;
+            stroke-width: 2px * root.k;
+            stroke-line-cap: round;
+        }
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.blocked;
+            stroke: colors.danger.with-alpha(0.22);
+            stroke-width: 6px * root.k;
+            stroke-line-cap: round;
+        }
+        Stroke {
+            design-width: picture.width;
+            design-height: picture.height;
+            commands: picture.blocked;
+            stroke: colors.danger;
+            stroke-width: 2px * root.k;
+            stroke-line-cap: round;
+        }
+    }
+}

@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
 
+use crate::files;
 use crate::handle::raw;
 use crate::registry::{self, RegKey};
 use crate::{MAX_NT_PATH, wide, win32_error};
@@ -272,6 +273,34 @@ pub fn forget_toast_settings(aumid: &str) -> Result<(), ProbeReason> {
     Ok(())
 }
 
+/// `AppData\Local` del usuario de este proceso, por el perfil que dice `HKLM` y no por el entorno ni por
+/// `HKCU`: cualquier programa del usuario podría cambiarlos para que la ventana escribiera en otro sitio, y
+/// elevada, en uno en el que él no puede. Es la misma carpeta que borra [`forget_user_settings`].
+pub fn own_local_app_data() -> Option<PathBuf> {
+    let sid = crate::token::Token::of_this_process()
+        .and_then(|token| token.user())
+        .ok()?;
+    let profile = registry::profile_of(&sid).ok()??;
+    Some(profile.join(r"AppData\Local"))
+}
+
+/// Borra los ajustes de la interfaz (`names`, en `AppData\Local\<folder>`) de **todos** los usuarios del PC,
+/// con la sesión abierta o no, sin seguir enlaces. En cada perfil manda su usuario: lo que no se deje borrar se
+/// queda, sin que eso haga fallar la desinstalación. `true` si se borró algo.
+pub fn forget_user_settings(folder: &str, names: &[&str]) -> Result<bool, ProbeReason> {
+    let profiles = registry::user_profiles(MAX_ENTRIES).map_err(failed)?;
+    Ok(forget_in_profiles(&profiles, folder, names))
+}
+
+fn forget_in_profiles(profiles: &[PathBuf], folder: &str, names: &[&str]) -> bool {
+    let mut removed = false;
+    for profile in profiles {
+        let path = profile.join(r"AppData\Local").join(folder);
+        removed |= files::remove_from_folder(&path, names).unwrap_or(false);
+    }
+    removed
+}
+
 /// ¿Es `stored`, como lo apunta Windows, el programa `program`?
 fn is_program(stored: &str, program: &Path, program_files: Option<&Path>) -> bool {
     let program_text = program.to_string_lossy();
@@ -488,6 +517,61 @@ mod tests {
             Path::new(r"D:\x\rewall-ui.exe"),
             Some(files)
         ));
+    }
+
+    #[test]
+    fn los_ajustes_de_cada_perfil_se_borran_y_uno_que_falla_no_para_los_demas() {
+        let base = std::env::temp_dir().join(format!("ReWALL-perfiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let profile = |name: &str| {
+            let folder = base.join(name).join(r"AppData\Local\ReWALL-test");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("settings.json"), b"{}").unwrap();
+            (base.join(name), folder)
+        };
+        let (first, one) = profile("uno");
+        let (second, two) = profile("dos");
+        // Un perfil de red no se toca, ni uno sin nada.
+        let others = [PathBuf::from(r"\\192.0.2.1\perfil"), base.join("vacio")];
+        let profiles = [first, others[0].clone(), others[1].clone(), second];
+        assert!(forget_in_profiles(
+            &profiles,
+            "ReWALL-test",
+            &["settings.json"]
+        ));
+        assert!(!one.exists() && !two.exists(), "se quita cada uno");
+        assert!(!forget_in_profiles(
+            &profiles,
+            "ReWALL-test",
+            &["settings.json"]
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// La carpeta de los ajustes sale de `HKLM`, como la que se borra al desinstalar: ni el entorno ni `HKCU`,
+    /// que cambia cualquier programa del usuario, deciden dónde escribe la ventana.
+    #[test]
+    fn la_carpeta_propia_sale_del_perfil_de_hklm() {
+        let own = own_local_app_data().expect("este usuario tiene perfil");
+        let profiles = registry::user_profiles(MAX_ENTRIES).unwrap();
+        assert!(
+            profiles.iter().any(|p| p.join(r"AppData\Local") == own),
+            "{own:?}"
+        );
+        let variable = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        assert!(own.as_os_str().eq_ignore_ascii_case(&variable), "{own:?}");
+    }
+
+    #[test]
+    fn los_perfiles_de_este_pc_incluyen_el_de_este_usuario() {
+        let profiles = registry::user_profiles(MAX_ENTRIES).expect("está en el registro");
+        let own = std::env::var_os("USERPROFILE").expect("USERPROFILE");
+        assert!(
+            profiles
+                .iter()
+                .any(|p| p.as_os_str().eq_ignore_ascii_case(&own)),
+            "{profiles:?}"
+        );
     }
 
     #[test]
