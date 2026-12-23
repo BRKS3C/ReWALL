@@ -15,7 +15,7 @@ use rewall_model::identity::{TOAST_ACTIVATOR, TOAST_AUMID};
 use rewall_sys::pipe::Endpoint;
 use rewall_sys::ui::{
     self, App, Flow, SingleInstance, ToastActivator, Toasts, View, Waker,
-    allow_service_to_identify, init_notification_thread, release_memory,
+    allow_service_to_identify, has_medium_integrity, init_notification_thread, release_memory,
 };
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
@@ -174,6 +174,10 @@ fn check(shared: &Shared) {
 }
 
 pub(crate) fn run() -> ExitCode {
+    // Antes de coger la instancia única: un proceso aislado no puede quedársela.
+    if !has_medium_integrity() {
+        return ExitCode::FAILURE;
+    }
     let Some(_instance) = SingleInstance::acquire("ReWALL-UI") else {
         return ExitCode::SUCCESS;
     };

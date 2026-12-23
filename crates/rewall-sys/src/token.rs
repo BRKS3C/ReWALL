@@ -5,9 +5,10 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
 use windows::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_INVALID_SID, HANDLE};
 use windows::Win32::Security::{
-    GetTokenInformation, IsWellKnownSid, RevertToSelf, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
-    TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
-    TokenElevation, TokenGroups, TokenSessionId, TokenUser, WinBuiltinAdministratorsSid,
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, IsWellKnownSid, RevertToSelf,
+    SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_GROUPS,
+    TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER, TokenElevation,
+    TokenGroups, TokenIntegrityLevel, TokenSessionId, TokenUser, WinBuiltinAdministratorsSid,
 };
 use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
 use windows::Win32::System::Threading::{
@@ -144,6 +145,31 @@ impl Token {
             // SAFETY: el SID de un grupo del token apunta dentro de `buffer`, aún vivo.
             active && unsafe { IsWellKnownSid(group.Sid, WinBuiltinAdministratorsSid) }.as_bool()
         }))
+    }
+
+    /// El nivel de integridad: `0x1000` bajo, `0x2000` medio, `0x3000` alto.
+    pub(crate) fn integrity(&self) -> Result<u32> {
+        // Una TOKEN_MANDATORY_LABEL y, detrás, su SID. De `u64` para que quede alineada.
+        let mut buffer = [0u64; 16];
+        let mut needed = 0u32;
+        // SAFETY: `buffer` es nuestro, alineado, y se dice su tamaño.
+        unsafe {
+            GetTokenInformation(
+                raw(&self.0),
+                TokenIntegrityLevel,
+                Some(buffer.as_mut_ptr().cast()),
+                u32::try_from(size_of_val(&buffer)).unwrap_or(0),
+                &mut needed,
+            )
+        }?;
+        // SAFETY: Windows ha escrito la etiqueta al principio de `buffer`, con su SID dentro de él.
+        unsafe {
+            let sid =
+                (&raw const (*buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid).read();
+            let count = *GetSidSubAuthorityCount(sid);
+            let last = count.checked_sub(1).ok_or(ERROR_INVALID_DATA)?;
+            Ok(*GetSidSubAuthority(sid, u32::from(last)))
+        }
     }
 
     pub(crate) fn session(&self) -> Result<u32> {

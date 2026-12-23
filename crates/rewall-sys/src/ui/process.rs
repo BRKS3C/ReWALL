@@ -20,6 +20,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, PWSTR, w};
 
+use crate::token::Token;
+
 /// Desde ahora, las DLL que se carguen salen solo de System32: ni de la carpeta del programa ni de la actual.
 ///
 /// La interfaz vale para pedir cambios al servicio se lance desde donde se lance (D26), también a través de
@@ -40,6 +42,18 @@ pub fn restrict_dll_search() -> std::io::Result<()> {
 pub fn release_memory() {
     // SAFETY: el pseudo-handle de este proceso; los dos valores máximos piden vaciarlo.
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+/// `SECURITY_MANDATORY_MEDIUM_RID`: la integridad de los programas normales del usuario.
+const MEDIUM_INTEGRITY: u32 = 0x2000;
+
+/// `true` si este proceso corre con integridad media o más. Un proceso aislado puede hacer que Windows
+/// arranque la interfaz para un aviso con integridad baja (comprobado en Windows 11), y así no puede hablar
+/// con el servicio. Si no se sabe, `false`.
+pub fn has_medium_integrity() -> bool {
+    Token::of_this_process()
+        .and_then(|token| token.integrity())
+        .is_ok_and(|level| level >= MEDIUM_INTEGRITY)
 }
 
 /// Deja que SYSTEM consulte este proceso. Sin esto, la interfaz que Windows arranca para un clic en un aviso
@@ -139,7 +153,6 @@ mod tests {
     use super::*;
     use crate::handle::raw;
     use crate::security::{self, SecurityDescriptor};
-    use crate::token::Token;
 
     /// Windows arranca la interfaz para un clic en un aviso con una DACL que a SYSTEM solo le deja
     /// esperarla (`0x100000`): el servicio no podía identificarla y le cerraba la conexión.
@@ -171,6 +184,11 @@ mod tests {
         // Consulta limitada y esperar: ni más.
         assert!(now.contains("(A;;0x101000;;;SY)"), "{now}");
         assert!(now.contains(&user), "{now}");
+    }
+
+    #[test]
+    fn los_tests_corren_con_integridad_media_o_mas() {
+        assert!(has_medium_integrity());
     }
 
     #[test]
