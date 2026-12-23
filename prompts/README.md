@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`32b-fondos.md`](32b-fondos.md).
+**Siguiente**: [`33-aceptacion-fase2.md`](33-aceptacion-fase2.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 32b | [Fondos y ajustes de apariencia](32b-fondos.md) | pendiente |
 | 33 | [Aceptación de la fase 2 (con Windows 10 en máquina virtual)](33-aceptacion-fase2.md) | pendiente |
 | 34 | [Auditoría completa de la fase 2](34-auditoria-fase2.md) | pendiente |
 | 35 | [Cierre de la fase 2](35-cierre-fase2.md) | pendiente |

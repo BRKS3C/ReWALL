@@ -6,9 +6,11 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
-- **Último hito**: prompt 32, la ventana «Por qué» (`feat/ventana`, fusionada en `main`; informe
+- **Último hito**: prompt 32b, fondos y apariencia (`feat/fondos`, fusionada en `main`; informe
+  `tests/reports/2026-12-23-feat-fondos.md`).
+- **Hito anterior**: prompt 32, la ventana «Por qué» (`feat/ventana`, informe
   `tests/reports/2026-12-23-feat-ventana.md`).
-- **Hito anterior**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
+- **Antes**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
   cumplidos, los 25 hallazgos de la auditoría completa y los 4 del *diff review* arreglados,
   437 tests y 24 de administrador en verde, sin restos (informe
   `tests/reports/2026-12-20-feat-fase1-aceptacion.md`). El binario `rewall` tiene `why`,
@@ -95,9 +97,24 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   explicación de `rewall why --last`, silenciar y «Acerca de». **Sin probar**: Windows 10, una máquina sin
   OpenGL, Windows en inglés, contraste alto y 200 % reales (solo simulados) y un lector de pantalla. Para el
   usuario: I95–I98 de `THREAT-MODEL.md`, con `(assumed)`.
-- **Siguiente paso**: `prompts/32b-fondos.md`.
+- **Apariencia** (prompt 32b, D31): página «Apariencia» con los siete fondos quietos y los temas Como
+  Windows, Claro, Oscuro y Modo hacker; Mica con «El de Windows»; ajustes por usuario que desinstalar quita.
+  Medido: CPU 0 en reposo y 89–103 MB con la ventana abierta. **Para que lo mire el usuario**: el aspecto
+  (capturas en `Escritorio\ReWALL-capturas`; delegó el visto bueno) e I99–I102 de `THREAT-MODEL.md`, con
+  `(assumed)`.
+- **Siguiente paso**: `prompts/33-aceptacion-fase2.md`.
 
 ## Historial
+
+### 2026-12-23 — Prompt 32b: fondos y apariencia
+
+- **`feat/fondos`, fusionada en `main`**. Informe: `tests/reports/2026-12-23-feat-fondos.md`. El usuario no iba
+  a estar: delegó las decisiones («decide lo que veas mejor») y el visto bueno del aspecto.
+- Página «Apariencia»: una miniatura por fondo (`muro` de fábrica, `radar`, `rejilla`, `circuito`, `lluvia`,
+  `terminal`, `sistema`) y tema. El muro y el sol, con el escudo del logo. Ajustes en
+  `%LOCALAPPDATA%\ReWALL\settings.json`, que desinstalar borra de todos los perfiles sin seguir enlaces.
+- 872 tests y 81 de administrador en verde. Un hallazgo bajo de la revisión, arreglado.
+- **Sin probar**: Windows 10 (prompt 33), lector de pantalla real, contraste alto y Windows en inglés de verdad.
 
 ### 2026-12-23 — Prompt 32: la ventana «Por qué»
 
