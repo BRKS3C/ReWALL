@@ -23,6 +23,9 @@ rewall-model.workspace = true
 rewall-diag.workspace = true
 rewall-ipc.workspace = true
 rewall-sys = { workspace = true, features = ["ui"] }
+# El archivo de ajustes.
+serde.workspace = true
+serde_json.workspace = true
 # La ventana (D1). Con los dos motores: sin OpenGL 2 (máquina virtual, Escritorio remoto) Slint dibuja por
 # CPU. Licencia Royalty-free 2.0: se cita en "Acerca de" (`THIRD_PARTY_NOTICES.md`).
 slint = { version = "1.19.1", default-features = false, features = [
