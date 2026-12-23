@@ -17,6 +17,7 @@ pub(crate) enum Command {
     Version,
     Why(WhyArgs),
     Status(StatusArgs),
+    Log(LogArgs),
     Service(ServiceAction),
 }
 
@@ -68,6 +69,12 @@ pub(crate) struct StatusArgs {
     pub json: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LogArgs {
+    pub program: Option<OsString>,
+    pub json: bool,
+}
+
 /// Un error de uso. Lo que escribió el usuario va tal cual; se redacta en `texts/usage.rs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UsageError {
@@ -110,6 +117,10 @@ pub(crate) enum UsageError {
     ServiceAction,
     /// Algo de más detrás de `service install` o `service uninstall`.
     NotForService(String),
+    /// Una opción que no vale con `log`.
+    NotForLog {
+        option: &'static str,
+    },
 }
 
 /// El valor que necesita una opción.
@@ -151,6 +162,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, UsageError> {
     match command.to_str() {
         Some("why") => why(raw.clone_flags(), rest),
         Some("status") => status(&raw, &rest),
+        Some("log") => log(&raw, rest),
         Some("service") => service(&raw, &rest),
         Some("help") => Ok(Command::Help),
         Some("version") => Ok(Command::Version),
@@ -357,6 +369,26 @@ fn service(raw: &Raw, rest: &[OsString]) -> Result<Command, UsageError> {
     match extra.or(option.map(Into::into)) {
         Some(extra) => Err(UsageError::NotForService(extra.into_owned())),
         None => Ok(Command::Service(action)),
+    }
+}
+
+fn log(raw: &Raw, rest: Vec<OsString>) -> Result<Command, UsageError> {
+    let mut rest = rest.into_iter();
+    let program = rest.next();
+    if let Some(extra) = rest.next() {
+        return Err(UsageError::ExtraProgram(
+            extra.to_string_lossy().into_owned(),
+        ));
+    }
+    let option = raw
+        .only_for_why()
+        .or(raw.state.is_some().then_some("--state"));
+    match option {
+        Some(option) => Err(UsageError::NotForLog { option }),
+        None => Ok(Command::Log(LogArgs {
+            program,
+            json: raw.json,
+        })),
     }
 }
 

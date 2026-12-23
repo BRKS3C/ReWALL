@@ -17,6 +17,7 @@ impl Origin {
             Self::AppPaths => lang.pick("de App Paths", "from App Paths"),
             Self::Rules => lang.pick("de las reglas de WFP", "from the WFP rules"),
             Self::RecentDrops => lang.pick("de los descartes recientes", "from the recent drops"),
+            Self::History => lang.pick("del historial del servicio", "from the service history"),
         }
     }
 
@@ -28,6 +29,7 @@ impl Origin {
             Self::AppPaths => "App Paths",
             Self::Rules => lang.pick("las reglas de WFP", "the WFP rules"),
             Self::RecentDrops => lang.pick("los descartes recientes", "the recent drops"),
+            Self::History => lang.pick("el historial del servicio", "the service history"),
         }
     }
 
@@ -39,6 +41,7 @@ impl Origin {
             Self::AppPaths => lang.pick("en App Paths", "in App Paths"),
             Self::Rules => lang.pick("en las reglas de WFP", "in the WFP rules"),
             Self::RecentDrops => lang.pick("en los descartes recientes", "in the recent drops"),
+            Self::History => lang.pick("en el historial del servicio", "in the service history"),
         }
     }
 }

@@ -4,6 +4,7 @@
 mod cli;
 mod cli_idiomas;
 mod cli_json;
+mod cli_servicio;
 mod diag_amwall;
 mod golden;
 mod ipc_amwall;

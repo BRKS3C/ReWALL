@@ -5,7 +5,11 @@
 //!   momento, sin el ruido (R08).
 //! - `rewall status`: proveedores y subcapas por peso, huérfanos, empates y la recogida de
 //!   eventos (R09, R10).
+//! - `rewall log`: el historial de bloqueos del servicio.
 //! - `rewall service install` y `uninstall`: poner y quitar ReWALL durante el desarrollo.
+//!
+//! Con el servicio en marcha, `status`, `why <programa>` y `why --last` se lo preguntan a él y no
+//! necesitan administrador.
 //! - `--state <state.xml>`: analiza una copia de `netsh wfp show state`, sin administrador (R07).
 //!
 //! Toda la lógica está en [`run`], que recibe los argumentos, la salida y el sistema
@@ -18,7 +22,9 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod log_cmd;
 mod resolve;
+mod service;
 mod service_cmd;
 mod status_cmd;
 mod system;
@@ -28,7 +34,7 @@ mod why;
 use std::ffi::OsString;
 use std::io::Write;
 
-pub use system::{EventSource, LiveSystem, Next, System, SystemError};
+pub use system::{EventSource, LiveSystem, Next, ServiceError, System, SystemError};
 
 use args::Command;
 use rewall_diag::display_text;
@@ -104,6 +110,7 @@ pub fn run(
         }
         Ok(Command::Why(why)) => why::run(&why, &args, &mut io, sys),
         Ok(Command::Status(status)) => status_cmd::run(&status, &mut io, sys),
+        Ok(Command::Log(log)) => log_cmd::run(&log, &mut io, sys),
         Ok(Command::Service(action)) => service_cmd::run(action, &mut io, sys),
     }
 }

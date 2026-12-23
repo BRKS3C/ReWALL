@@ -21,6 +21,7 @@ workspace = true
 rewall-model.workspace = true
 rewall-netsh.workspace = true
 rewall-diag.workspace = true
+rewall-ipc.workspace = true
 rewall-sys.workspace = true
 rewall-service.workspace = true
 serde.workspace = true

@@ -44,6 +44,8 @@ pub enum StateSource {
     Live,
     /// De una copia de `netsh wfp show state`: el dueño se comprueba en este PC.
     Copy { file: String },
+    /// Del servicio de ReWALL, que lee WFP de este PC.
+    Service,
 }
 
 /// Si WFP registra los descartes (R09).

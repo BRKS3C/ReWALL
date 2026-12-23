@@ -37,6 +37,7 @@ name = "rewall-cli"
 version = "0.1.0"
 dependencies = [
  "rewall-diag",
+ "rewall-ipc",
  "rewall-model",
  "rewall-netsh",
  "rewall-service",
