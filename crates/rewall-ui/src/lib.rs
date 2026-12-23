@@ -1,5 +1,8 @@
-//! La interfaz de ReWALL (`PLANS.md`, "Bandeja y ventana"): el icono de bandeja (R16) y los avisos (R14).
+//! La interfaz de ReWALL (`PLANS.md`, "Bandeja y ventana"): el icono de bandeja (R16), los avisos (R14)
+//! y la ventana de solo lectura (D18).
 //!
+//! - [`args`]: con qué se arranca el programa.
+//! - [`browse`]: qué enseña la ventana en cada caso.
 //! - [`state`]: lo que se sabe del servicio y de los bloqueos.
 //! - [`link`]: la conexión con el servicio, que se rehace sola.
 //! - [`live`]: esa conexión, por el named pipe.
@@ -12,6 +15,10 @@
 
 #![deny(unsafe_code)]
 
+#[forbid(unsafe_code)]
+pub mod args;
+#[forbid(unsafe_code)]
+pub mod browse;
 #[forbid(unsafe_code)]
 pub mod link;
 #[forbid(unsafe_code)]

@@ -15,6 +15,8 @@ use rewall_ipc::{BlockEntry, BlockId, Notice};
 use rewall_model::{Lang, Signature, tr};
 use rewall_sys::ui::Toast;
 
+use crate::args::block_id;
+
 /// Lo más largo de cada dato de fuera: lo importante de la línea tiene que caber entero.
 const MAX_PROGRAM: usize = 60;
 const MAX_EXE: usize = 40;
@@ -51,10 +53,7 @@ pub enum Activation {
 /// vale exactamente lo que ReWALL escribe.
 pub fn activation(arguments: &str) -> Option<Activation> {
     let (verb, number) = arguments.split_once('=')?;
-    if number.len() > 20 || !number.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let id = BlockId(number.parse().ok()?);
+    let id = block_id(number.as_ref())?;
     match verb {
         "mute" => Some(Activation::Mute(id)),
         "open" => Some(Activation::Open(id)),
