@@ -12,14 +12,19 @@ mod process;
 mod theme;
 mod toast;
 mod tray;
+mod window;
 
 pub use menu::{Picture, picture};
 pub use process::{
-    SingleInstance, allow_service_to_identify, has_medium_integrity, release_memory,
+    SingleInstance, allow_service_to_identify, has_medium_integrity, own_image, release_memory,
     restrict_dll_search,
 };
 pub use toast::{Toast, ToastActivator, Toasts, init_notification_thread};
 pub use tray::{Waker, run};
+pub use window::{
+    Appearance, HighContrast, HostEvent, Rgb, WINDOW_CLASS, WindowHost, allow_foreground,
+    appearance, ask_window, bring_to_front, fit_to_screen, local_time, style_title_bar,
+};
 
 /// Cómo se ve la bandeja ahora.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +67,9 @@ pub trait App {
 
     /// Se va a desinstalar ReWALL: lo que haya que recoger de este usuario antes de cerrarse.
     fn uninstalling(&self) {}
+
+    /// Se ha pulsado el icono, o Intro sobre él.
+    fn activate(&self) {}
 
     /// Se ha elegido una orden activada.
     fn choose(&self, id: u32) -> Flow;

@@ -363,24 +363,32 @@ fn el_mismo_programa_tiene_siempre_el_mismo_aviso() {
 }
 
 #[test]
-fn solo_hay_boton_de_silenciar_y_el_clic_no_lleva_datos_de_fuera() {
+fn los_botones_y_el_clic_no_llevan_datos_de_fuera() {
     let toast = shown(diagnosis(), Lang::Es);
     assert_eq!(
         toast.actions,
-        [("Silenciar este programa".to_owned(), "mute=5".to_owned())]
+        [
+            ("Ver por qué".to_owned(), "open=5".to_owned()),
+            ("Silenciar este programa".to_owned(), "mute=5".to_owned()),
+        ]
     );
     assert_eq!(toast.launch, "open=5");
-    assert_eq!(
-        shown(diagnosis(), Lang::En).actions[0].0,
-        "Mute this program"
-    );
+    let en: Vec<String> = shown(diagnosis(), Lang::En)
+        .actions
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert_eq!(en, ["See why", "Mute this program"]);
     // Sin ruta no hay a quién silenciar.
     let mut store = diagnosis();
     store.program = Program {
         package_sid: Some("S-1-15-2-1".to_owned()),
         ..Program::default()
     };
-    assert_eq!(shown(store.clone(), Lang::Es).actions, []);
+    assert_eq!(
+        shown(store.clone(), Lang::Es).actions,
+        [("Ver por qué".to_owned(), "open=5".to_owned())]
+    );
     assert_eq!(
         lines(store, Lang::Es)[0],
         "Sin internet: Una app de la Store"
@@ -464,7 +472,8 @@ fn el_resumen_es_uno_solo_y_sin_botones() {
     let es = summary(blocks(), 5, Lang::Es);
     assert_eq!(es.tag, "summary");
     assert_eq!(es.actions, []);
-    assert_eq!(es.launch, "");
+    // Pulsarlo abre la ventana, sin ningún bloqueo en concreto.
+    assert_eq!(es.launch, "show");
     assert_eq!(
         es.lines,
         [
@@ -493,6 +502,8 @@ fn el_resumen_es_uno_solo_y_sin_botones() {
 
 #[test]
 fn los_argumentos_de_un_clic_se_leen_estrictos() {
+    assert_eq!(activation("show"), Some(Activation::Show));
+    assert_eq!(activation("show=1"), None);
     assert_eq!(activation("mute=5"), Some(Activation::Mute(BlockId(5))));
     assert_eq!(
         activation("open=18446744073709551615"),

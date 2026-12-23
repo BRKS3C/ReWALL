@@ -23,6 +23,21 @@ rewall-model.workspace = true
 rewall-diag.workspace = true
 rewall-ipc.workspace = true
 rewall-sys = { workspace = true, features = ["ui"] }
+# La ventana (D1). Con los dos motores: sin OpenGL 2 (máquina virtual, Escritorio remoto) Slint dibuja por
+# CPU. Licencia Royalty-free 2.0: se cita en "Acerca de" (`THIRD_PARTY_NOTICES.md`).
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "accessibility",
+    "raw-window-handle-06",
+] }
+raw-window-handle = "0.6"
+
+[build-dependencies]
+slint-build = "1.19.1"
 
 # Un servicio falso al otro lado de un pipe de verdad.
 [dev-dependencies]

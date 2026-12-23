@@ -1,7 +1,7 @@
 //! La bandeja: une la conexión con el servicio, el icono y los avisos.
 
 use std::cell::{Cell, RefCell};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -9,19 +9,21 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rewall_ipc::Notice;
+use rewall_ipc::{BlockId, Notice};
 use rewall_model::Lang;
 use rewall_model::identity::{TOAST_ACTIVATOR, TOAST_AUMID};
 use rewall_sys::pipe::Endpoint;
 use rewall_sys::ui::{
-    self, App, Flow, SingleInstance, ToastActivator, Toasts, View, Waker,
-    allow_service_to_identify, has_medium_integrity, init_notification_thread, release_memory,
+    self, App, Flow, SingleInstance, ToastActivator, Toasts, View, Waker, allow_foreground,
+    allow_service_to_identify, has_medium_integrity, init_notification_thread, own_image,
+    release_memory,
 };
+use rewall_ui::args;
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
 use rewall_ui::state::{Down, State, Status, Update};
 use rewall_ui::toast::{self, Activation, Message};
-use rewall_ui::view::{self, EXIT};
+use rewall_ui::view::{self, EXIT, OPEN};
 
 /// Lo que se ve y con qué despertar a la bandeja cuando cambia.
 #[derive(Default)]
@@ -66,6 +68,14 @@ impl App for Tray {
         });
     }
 
+    fn activate(&self) {
+        let status = lock(&self.shared.state).status();
+        if let Status::Working { new_blocks } = status {
+            self.shared.apply(Update::Seen(new_blocks));
+        }
+        open_window(None);
+    }
+
     fn menu_closed(&self) {
         self.shared.used.store(true, Ordering::Relaxed);
         self.shared.apply(Update::Seen(self.shown.replace(0)));
@@ -77,11 +87,12 @@ impl App for Tray {
     }
 
     fn choose(&self, id: u32) -> Flow {
-        if id == EXIT {
-            Flow::Exit
-        } else {
-            Flow::Continue
+        match id {
+            EXIT => return Flow::Exit,
+            OPEN => open_window(None),
+            _ => {}
         }
+        Flow::Continue
     }
 }
 
@@ -144,9 +155,24 @@ fn act(clicks: Receiver<Activation>, toasts: Toasts, lang: Lang) {
                     let _ = toasts.show(&toast::mute_failed(lang));
                 }
             }
-            // La ventana llega en el prompt 32.
-            Activation::Open(_) => {}
+            Activation::Open(id) => open_window(Some(id)),
+            Activation::Show => open_window(None),
         }
+    }
+}
+
+/// Abre la ventana en otro proceso de este programa, que termina al cerrarla. Si ya hay una, la nueva le pide
+/// que enseñe ese bloqueo.
+fn open_window(block: Option<BlockId>) {
+    // El archivo que está en marcha, no el camino por el que se lanzó (D26): un enlace se puede cambiar.
+    let Ok(program) = own_image() else {
+        return;
+    };
+    let id = block.map(|id| id.0.to_string());
+    // Si no se puede, el bloqueo sigue en el historial.
+    if let Ok(window) = Command::new(program).arg(args::WINDOW).args(id).spawn() {
+        // Para que se ponga delante de lo que el usuario tenga abierto.
+        allow_foreground(window.id());
     }
 }
 

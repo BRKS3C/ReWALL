@@ -1535,14 +1535,40 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   - Cada control propio necesita su `FocusScope` y sus `accessible-*`. Un `Text` con un glifo de
     icono sale en el árbol de accesibilidad aunque se le ponga `accessible-role: none` (sin
     resolver).
-  - `renderer-femtovg` dibuja con OpenGL: sin probar en máquinas virtuales ni por Escritorio remoto
-    ⚠️ (prompts 32 y 33).
+  - `renderer-femtovg` dibuja con OpenGL. Con `renderer-software` también compilado, Slint 1.19.1 comprueba
+    OpenGL 2 antes de crear la ventana y, si no está, dibuja por CPU sin que haya que programar nada. Se
+    fuerza con `SLINT_BACKEND=winit-software`. Sin probar en una máquina virtual de verdad (prompt 33).
   - Licencia *Royalty-free 2.0*: gratis también con código cerrado si se cita a Slint, con el widget
     `AboutSlint` en un "Acerca de" accesible desde el menú principal o su insignia en la web de
     descarga.
 - **Medido** (2026-12-22, `release`, mediana de 7): 209 ms hasta ver el contenido, 83 MB de *working
   set*, 95 MB privados, CPU 0 en 60 s y 11,8 MB de `.exe`.
 - **Comprobado**: 2026-12-22 (prompts 16 y 17).
+
+### La ventana de ReWALL: cambiarla y probarla
+- **Cuándo**: tocar `crates/rewall-ui/ui/window.slint` o `src/window.rs` (prompts 32, 32b y 92).
+- **Cómo**:
+  - Qué se enseña va en `src/browse.rs` (sin Slint, con tests); `window.rs` solo lo copia a las propiedades.
+  - El código generado de Slint va en un módulo con `#![allow(clippy::unwrap_used, clippy::expect_used)]`.
+  - Para verla con datos: `rewall service install` como administrador, provocar bloqueos con
+    `examples/provocar.rs` (copias con otro nombre, **de una en una**: dos a la vez chocan en WFP) y quitarlo
+    al acabar. Para cambiar el `rewall-ui.exe` instalado hay que parar antes el servicio, que lo tiene abierto.
+  - En compilación de desarrollo, `REWALL_PREVIEW=english` y `REWALL_PREVIEW=contrast` la enseñan en inglés y en
+    contraste alto sin tocar Windows. `SLINT_SCALE_FACTOR=2`, al 200 %.
+  - Teclado: `PostMessage` de `WM_KEYDOWN`/`WM_KEYUP` a la ventana, con el código de exploración en `lParam`
+    (winit lo usa). **No `SendKeys`**: sin el primer plano, las teclas van al escritorio del usuario.
+  - Pulsar el botón de un aviso: Win+N y UI Automation sobre "Centro de notificaciones".
+  - Capturas en claro: cambiar `AppsUseLightTheme`, avisar con `WM_SETTINGCHANGE` `ImmersiveColorSet` y
+    dejarlo como estaba en un `finally`.
+- **Ojo**:
+  - Los números de bloqueo no empiezan en 1 (son como 1798036882): mirarlos con `rewall log --json`.
+  - Un `Text` con `accessible-role: none` sigue en el árbol de accesibilidad: con `accessible-label: ""` queda
+    sin nombre y el lector lo salta.
+  - Un `id` de elemento tapa al valor de un *enum* con el mismo nombre (`list :=` rompe
+    `accessible-role: list`).
+  - La ventana que se lanza desde un script no tiene el primer plano.
+  - Windhawk (instalado en este PC) mete su DLL en todos los procesos, también en la ventana.
+- **Comprobado**: 2026-12-23 (prompt 32), Windows 11 y escala del 100 %; el 200 % con `SLINT_SCALE_FACTOR`.
 
 ### Fondos en Slint: dibujo, consumo y contraste
 - **Cuándo**: los fondos de la ventana (D25; prompt 32b). **Van quietos** (decisión del usuario,

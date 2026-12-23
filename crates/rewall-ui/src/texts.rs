@@ -4,6 +4,8 @@ use rewall_model::{Lang, tr};
 
 use crate::state::{Down, Status};
 
+pub mod window;
+
 /// La línea de estado del menú.
 pub fn status(status: Status, lang: Lang) -> String {
     let fixed = |es: &str, en: &str| lang.pick(es, en).to_owned();

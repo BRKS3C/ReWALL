@@ -94,7 +94,7 @@ impl Palette {
     }
 }
 
-fn apps_dark() -> bool {
+pub(super) fn apps_dark() -> bool {
     let mut value = 1u32;
     let mut size = size_of::<u32>() as u32;
     // SAFETY: clave predefinida, textos fijos y una salida del tamaño que se declara; solo un REG_DWORD.
@@ -112,7 +112,7 @@ fn apps_dark() -> bool {
     code.is_ok() && value == 0
 }
 
-fn high_contrast_on() -> bool {
+pub(super) fn high_contrast_on() -> bool {
     let mut info = HIGHCONTRASTW {
         cbSize: size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()
@@ -144,7 +144,7 @@ pub(super) fn screen_reader() -> bool {
     done.is_ok() && on.as_bool()
 }
 
-fn has_font(family: PCWSTR) -> bool {
+pub(super) fn has_font(family: PCWSTR) -> bool {
     extern "system" fn one(
         _: *const LOGFONTW,
         _: *const TEXTMETRICW,

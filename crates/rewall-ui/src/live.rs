@@ -1,6 +1,7 @@
 //! El servicio de verdad, por su named pipe. El cliente del pipe comprueba antes de nada que al otro lado
 //! está el servicio de ReWALL.
 
+use std::thread;
 use std::time::Duration;
 
 use rewall_ipc::client::{handshake, read_notice, read_response, send_change, send_query};
@@ -10,13 +11,19 @@ use rewall_ipc::{
 };
 use rewall_sys::pipe::{ConnectError, Endpoint, PipeClient};
 
+use crate::browse::{History, collect};
 use crate::link::{Notices, Service};
 use crate::state::Down;
+
+/// Con el servicio ocupado, lo que se espera antes de volver a pedir una página, y cuántas veces: en ese
+/// tiempo el usuario recupera de sobra lo que puede pedir.
+const BUSY_WAIT: Duration = Duration::from_millis(500);
+const BUSY_TRIES: usize = 30;
 
 /// Lo que tiene el servicio para cada paso de la conversación.
 const LIMIT: Duration = Duration::from_secs(5);
 
-/// No se ha podido silenciar: no hay servicio, ese bloqueo ya no está o el servicio ha dicho que no.
+/// No se ha podido silenciar o dejar de hacerlo: no hay servicio, ese bloqueo ya no está o el servicio ha dicho que no.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MuteFailed;
 
@@ -37,9 +44,33 @@ impl Pipe {
         Ok(client)
     }
 
-    /// No avisar más del programa del bloqueo `id`. El servicio solo lo acepta de la interfaz instalada
-    /// (R30), y solo de los bloqueos que este usuario puede ver (D19).
+    /// El historial entero de este usuario.
+    pub fn history(&self) -> Result<History, Down> {
+        collect(|from| {
+            let query = QueryRequest::History {
+                from,
+                limit: PageLimit::MAX,
+            };
+            for _ in 0..BUSY_TRIES {
+                match self.ask(&query)?.1 {
+                    Response::History(page) => return Ok(page),
+                    // Contesta: se le deja respirar y se vuelve a pedir.
+                    Response::Refused(Refusal::Busy) => thread::sleep(BUSY_WAIT),
+                    _ => break,
+                }
+            }
+            Err(Down::Unresponsive)
+        })
+    }
+
+    /// No avisar más del programa del bloqueo `id`.
     pub fn mute(&self, id: BlockId) -> Result<(), MuteFailed> {
+        self.set_muted(id, true)
+    }
+
+    /// Silencia el programa del bloqueo `id`, o deja de hacerlo. El servicio solo lo acepta de la interfaz
+    /// instalada (R30), y solo de los bloqueos que este usuario puede ver (D19).
+    pub fn set_muted(&self, id: BlockId, muted: bool) -> Result<(), MuteFailed> {
         let failed = |_| MuteFailed;
         let query = QueryRequest::History {
             from: Some(id),
@@ -57,7 +88,11 @@ impl Pipe {
             .filter(|entry| entry.id == id);
         let path = entry.and_then(|entry| entry.diagnosis.program.nt_path);
         let program = ProgramPath::new(path.ok_or(MuteFailed)?).map_err(|_| MuteFailed)?;
-        let change = ChangeRequest::Mute { program };
+        let change = if muted {
+            ChangeRequest::Mute { program }
+        } else {
+            ChangeRequest::Unmute { program }
+        };
         send_change(&mut client.within(LIMIT), &change).map_err(|_| MuteFailed)?;
         match read_response(&mut client.within(LIMIT)) {
             Ok(Response::Done) => Ok(()),

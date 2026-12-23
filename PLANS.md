@@ -470,9 +470,8 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     servicio parado, que no responde o de otra versión. Mientras no se sabe, tampoco parece que va bien.
   - Conexión: una suscrita a los avisos, que se rehace a 1, 2, 4… 30 s, y cada 30 s una pregunta barata en
     otra: un servicio colgado se dice en ese plazo.
-  - El menú propio (D23) tiene estado, «Abrir ReWALL» (desactivado hasta el prompt 32) y «Salir»; con
-    ratón, teclado y UI Automation, y con contraste alto, los colores del usuario. Hasta que haya ventana,
-    el clic izquierdo también abre el menú.
+  - El menú propio (D23) tiene estado, «Abrir ReWALL» y «Salir»; con ratón, teclado y UI Automation, y con
+    contraste alto, los colores del usuario. El clic izquierdo y la tecla Intro abren la ventana.
   - `rewall service install` la copia y la deja en `HKLM\…\Run`; `uninstall` la cierra y borra su arranque
     y lo que Windows apuntó de su icono en los usuarios con sesión.
   - Medido: 11,4 MB (1,4 de *working set* privado) y 17,3 tras abrir el menú, sin crecer; 16 ms de CPU en 60 s.
@@ -485,8 +484,8 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     con firma válida. Más de una vez, el pie se pone al día sin volver a enseñarlo.
   - Un aviso por programa (misma etiqueta: el nuevo sustituye al anterior) y un solo resumen. "No molestar"
     lo aplica Windows: ningún aviso pide saltárselo.
-  - Botón: "Silenciar este programa". "Ver por qué" llega con la ventana (prompt 32); permitir y bloquear,
-    en las fases 3 y 4.
+  - Botones: "Ver por qué" (abre la ventana con ese bloqueo, igual que pulsar el aviso) y "Silenciar este
+    programa". Un resumen abre la ventana sin elegir ninguno. Permitir y bloquear, en las fases 3 y 4.
 - Los botones que dejen pasar tráfico **no actúan desde el aviso**: cualquier programa del usuario puede
   llamar al activador (N2). Abren la ventana y se confirman en ella (fases 3 y 4).
 - En las fases 3 y 4, los avisos ofrecen además "Permitir siempre", "Permitir hasta reiniciar" y
@@ -494,6 +493,15 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 - La ventana, en **Slint** (D1), se abre bajo demanda como otro proceso del mismo
   `rewall-ui.exe`; al cerrarla, termina y devuelve su memoria. En la fase 2 es mínima y de solo lectura ("Por qué" y la lista de bloqueos, D18); la completa (reglas,
   registro) llega en la fase 5.
+- **La ventana mínima, hecha en el prompt 32** (`rewall_ui::browse`, `ui/window.slint`, `rewall_sys::ui`):
+  - Lista de bloqueos (el `id` más alto primero, como `rewall log`) con búsqueda, y del elegido la misma
+    explicación que `rewall why --last` (las dos salen de `rewall_diag::explanation`). Silenciar y dejar de
+    silenciar, en la fila elegida. Acciones de fases futuras, como texto.
+  - `rewall-ui.exe --window [<número de bloqueo>]`: lo abren el aviso, el icono (clic o Intro) y "Abrir
+    ReWALL". Una sola por sesión: la segunda le pide a la primera que enseñe el bloqueo.
+  - En claro u oscuro según Windows, en caliente; contraste alto con los colores del usuario; sin OpenGL 2,
+    Slint dibuja por CPU. "Acerca de" con `AboutSlint` en el botón del menú principal.
+  - Medido (`release`, Windows 11, 100 %): unos 83 MB la ventana (29 dibujando por CPU) y 14,5 MB la bandeja.
 - **Aspecto (R39)**: lo más moderno posible. Los avisos *toast* ya tienen el aspecto del
   sistema; el menú de la bandeja y la ventana deben seguir el estilo de Windows 11 (Fluent,
   modo claro y oscuro, Mica solo en Windows 11) y no parecer una aplicación Win32 antigua. A eso
@@ -593,6 +601,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D27**: una entrada del historial es **un usuario, un programa y una causa** (el nombre del filtro, su proveedor, el caso y si entraba o salía). El destino no cuenta: se ve el de la última vez | Elección de Claude (prompt 26), para que la mire el usuario. Un programa sin red prueba con muchos destinos: con una entrada por destino llenaría la lista y echaría lo demás. A cambio, no queda la lista de todos los destinos |
 | 2026-12-23 | **D28**: los bloqueos de **entrada** (conexiones que llegan y ponerse a escuchar) **no avisan**: van al historial. Avisan los de salida, los de abrir un puerto y los que no dicen el sentido | Delegada por el usuario (prompt 27: «haz lo que veas mejor para evitar malware»): cualquiera de la red puede provocar bloqueos de entrada, y un aviso invitaría a abrir el puerto. Medido en este PC (de madrugada): en 21 min, 0 avisos con entrantes o sin ellos, y 289 eventos de WFP, todos ruido |
 | 2026-12-23 | **D29**: los avisos son de una aplicación sin empaquetar (AUMID `ReWALL` y activador COM en `HKLM`), y desde un aviso solo se puede silenciar: nunca dejar pasar tráfico. La interfaz no arranca con integridad baja y abre a SYSTEM la consulta de su propio proceso | Elección de Claude (prompt 31), sobre la documentación de Microsoft y probado: es la forma de que un clic llegue con la bandeja cerrada. Cualquier programa del usuario puede llamar al activador (N2), así que lo que deje pasar tráfico se confirma en la ventana. Sin lo de integridad y DACL, el clic no funcionaba y un proceso aislado podía dejar sin bandeja al usuario |
+| 2026-12-23 | **D30**: con Windows en claro, la ventana usa la **variante clara del tema propio** (mismo dibujo, verde `#007A41`), no el aspecto de Windows | R39 pide claro y oscuro y D25 solo describía el oscuro. Elegido por Claude en el prompt 32 y **aprobado por el usuario** con las capturas |
 
 ## Fases
 

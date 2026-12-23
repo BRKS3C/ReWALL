@@ -37,8 +37,7 @@ pub fn view(status: Status, lang: Lang) -> View {
                     id: OPEN,
                     glyph: OPEN_GLYPH,
                     label: texts::open(lang).to_owned(),
-                    // La ventana llega en el prompt 32.
-                    enabled: false,
+                    enabled: true,
                 },
                 Row::Separator,
                 Row::Item {
@@ -135,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn abrir_esta_desactivado_hasta_que_haya_ventana_y_salir_no() {
+    fn abrir_y_salir_estan_activados_tambien_sin_servicio() {
         for lang in [Lang::Es, Lang::En] {
             let menu = view(Status::Connecting, lang).menu;
             let enabled: Vec<(u32, bool)> = menu
@@ -146,7 +145,7 @@ mod tests {
                     Row::Separator => None,
                 })
                 .collect();
-            assert_eq!(enabled, [(OPEN, false), (EXIT, true)]);
+            assert_eq!(enabled, [(OPEN, true), (EXIT, true)]);
         }
     }
 }

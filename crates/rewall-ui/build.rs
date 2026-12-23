@@ -63,6 +63,11 @@ fn main() {
     let Ok(out) = env::var("OUT_DIR") else {
         return;
     };
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
+    if let Err(error) = slint_build::compile_with_config("ui/window.slint", config) {
+        println!("cargo:warning={error}");
+        std::process::exit(1);
+    }
     let root = PathBuf::from(root);
     let ico = root.join("../../assets/logo/rewall.ico");
     let manifest = root.join("rewall-ui.manifest");
