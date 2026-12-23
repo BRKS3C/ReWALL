@@ -80,6 +80,10 @@ pub fn allow_service_to_identify() -> std::io::Result<()> {
     }
     .ok()?;
     let _descriptor = Local(descriptor.0);
+    // Sin DACL todos pueden todo, también SYSTEM.
+    if old.is_null() {
+        return Ok(());
+    }
     // De `u64`, para que el SID quede alineado.
     let mut system = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
     let mut size = SECURITY_MAX_SID_SIZE;
@@ -154,10 +158,16 @@ mod tests {
     use crate::handle::raw;
     use crate::security::{self, SecurityDescriptor};
 
+    /// Los dos tests que cambian la DACL de este proceso, de uno en uno.
+    static OWN_DACL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Windows arranca la interfaz para un clic en un aviso con una DACL que a SYSTEM solo le deja
     /// esperarla (`0x100000`): el servicio no podía identificarla y le cerraba la conexión.
     #[test]
     fn un_proceso_arrancado_para_un_clic_se_deja_identificar_por_el_servicio() {
+        let _one = OWN_DACL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_ALL_ACCESS;
         // SAFETY: sin punteros; el handle es de este proceso y lo cierra `OwnedHandle`.
         let handle = unsafe { OpenProcess(access, false, std::process::id()) }.expect("se abre");
@@ -184,6 +194,38 @@ mod tests {
         // Consulta limitada y esperar: ni más.
         assert!(now.contains("(A;;0x101000;;;SY)"), "{now}");
         assert!(now.contains(&user), "{now}");
+    }
+
+    /// Sin DACL todos pueden todo: añadir ahí a SYSTEM dejaría fuera a los demás.
+    #[test]
+    fn un_proceso_sin_dacl_se_deja_como_esta() {
+        let _one = OWN_DACL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // SAFETY: sin punteros; el handle es de este proceso y lo cierra `OwnedHandle`.
+        let handle = unsafe { OpenProcess(PROCESS_ALL_ACCESS, false, std::process::id()) };
+        // SAFETY: lo acaba de abrir y nadie más lo cierra.
+        let process = unsafe { OwnedHandle::from_raw_handle(handle.expect("se abre").0) };
+        let before = security::dacl(&process).expect("se lee");
+        let set = |sddl: &str| {
+            let descriptor = SecurityDescriptor::from_sddl(sddl).expect("se entiende");
+            // SAFETY: el proceso está abierto con `WRITE_DAC` y el descriptor vive durante la llamada.
+            unsafe {
+                SetKernelObjectSecurity(
+                    raw(&process),
+                    DACL_SECURITY_INFORMATION,
+                    PSECURITY_DESCRIPTOR(descriptor.as_ptr().cast_mut().cast()),
+                )
+            }
+            .expect("se cambia");
+        };
+        set("D:NO_ACCESS_CONTROL");
+        let without = security::dacl(&process).expect("se lee");
+        let allowed = allow_service_to_identify();
+        let after = security::dacl(&process).expect("se lee");
+        set(&before);
+        allowed.expect("no falla");
+        assert_eq!(after, without);
     }
 
     #[test]
