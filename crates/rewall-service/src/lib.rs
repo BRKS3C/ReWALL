@@ -82,7 +82,8 @@ fn serve(host: &Host) -> Result<(), u32> {
     // Sin saber dónde está instalado, el pipe se atiende igual, pero nadie puede cambiar nada. Si no se
     // puede crear su hilo, se sigue vigilando.
     let installation = Installation::of_this_program().ok();
-    let pipe = server::listen(Arc::new(server), Endpoint::rewall(), installation);
+    let endpoint = Endpoint::of_service(host.name());
+    let pipe = server::listen(Arc::new(server), endpoint, installation);
     watch(&system, &mut Watched(Arc::clone(&desk)));
     if let Ok(pipe) = pipe {
         pipe.stop();

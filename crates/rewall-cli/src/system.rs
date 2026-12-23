@@ -80,6 +80,8 @@ pub trait System {
 pub struct LiveSystem {
     lang: Lang,
     ctrl_c: OnceLock<Option<CtrlC>>,
+    /// El nombre del servicio al que se le pregunta.
+    service: String,
 }
 
 impl LiveSystem {
@@ -93,7 +95,14 @@ impl LiveSystem {
         Self {
             lang,
             ctrl_c: OnceLock::new(),
+            service: "ReWALL".to_owned(),
         }
+    }
+
+    /// Pregunta a otro servicio: el de prueba de los tests de administrador. `rewall` no lo ofrece.
+    pub fn asking(mut self, service: &str) -> Self {
+        service.clone_into(&mut self.service);
+        self
     }
 }
 
@@ -111,12 +120,12 @@ impl System for LiveSystem {
     fn ask_service(&self, query: &QueryRequest) -> Result<Response, ServiceError> {
         let lang = self.lang;
         // Una conexión por pregunta: el servicio suelta las que callan.
-        let mut pipe = PipeClient::connect(&Endpoint::rewall(), CONNECT_LIMIT).map_err(
-            |error| match error {
+        let endpoint = Endpoint::of_service(&self.service);
+        let mut pipe =
+            PipeClient::connect(&endpoint, CONNECT_LIMIT).map_err(|error| match error {
                 ConnectError::NotRunning => ServiceError::NotRunning,
                 other => ServiceError::Failed(other.text(lang)),
-            },
-        )?;
+            })?;
         let failed = |error: rewall_ipc::IpcError| ServiceError::Failed(error.text(lang));
         client::handshake(&mut pipe.within(ANSWER_LIMIT)).map_err(failed)?;
         client::send_query(&mut pipe.within(ANSWER_LIMIT), query).map_err(failed)?;
