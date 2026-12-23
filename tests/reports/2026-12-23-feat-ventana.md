@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-23
 - **Rama**: `feat/ventana`
-- **Commit probado**: `05eb3e3`
+- **Commit probado**: `626f74a`
 - **Qué cambia**: la ventana mínima de solo lectura (D18) en Slint: lista de bloqueos, explicación,
   silenciar, «Acerca de», «Ver por qué» en el aviso y «Abrir ReWALL» en la bandeja.
 

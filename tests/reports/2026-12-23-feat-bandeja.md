@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-23
 - **Rama**: `feat/bandeja`
-- **Commit probado**: `7321fcd`
+- **Commit probado**: `a34147e`
 - **Qué cambia**: `rewall-ui.exe`, el icono de bandeja con su menú, y `rewall service install` y `uninstall`
   con él.
 
