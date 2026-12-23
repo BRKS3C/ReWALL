@@ -51,15 +51,19 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
   (F2 cambia de fondo).
 - **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Servicio** (prompts 24 a 26): `rewall-service` recibe los descartes, explica cada bloqueo una vez y lo guarda en su
-  historial, que sobrevive a un reinicio. Todavía no hay forma de consultarlo desde fuera. Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
+- **Servicio** (prompts 24 a 27): `rewall-service` recibe los descartes, explica cada bloqueo una vez, lo guarda en su
+  historial, que sobrevive a un reinicio, y decide cuándo avisar (D28: solo lo de salida). Todavía no hay forma de
+  consultarlo desde fuera ni llegan los avisos a nadie. Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
   reposo, 2,9 MB y 0,04 % de un núcleo (R35). LocalSystem con un solo privilegio (D7, comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
   instalado**. **Sin probar**: un arranque del PC con él puesto, que vuelva a
   conectar si BFE se cae de verdad (solo con un PC falso), y Windows 10 (prompt 33).
 - **Named pipe**: fusionados en `main` el protocolo (`rewall-ipc`, prompt 21) y el pipe (`rewall_sys::pipe`,
   prompts 22 y 23). Todavía no lo usa ningún programa. **Sin probar**: el rechazo de una conexión por la red
   (SMB está deshabilitado en este PC; va en el prompt 33).
-- **Para que lo mire el usuario** (prompts 18 a 21, y 26):
+- **Para que lo mire el usuario** (prompts 18 a 21, 26 y 27):
+  - D28: los bloqueos de entrada no avisan; lo decidió Claude por encargo;
+  - el límite de "Servicio (fase 2)": mientras otro programa de la misma cuenta invente miles, uno sin firmar y
+    fuera de Archivos de programa puede quedarse sin aviso propio;
   - D27 en `PLANS.md`: una entrada del historial por programa y causa, sin la lista de todos los destinos;
   - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`, y la superficie nueva S6
     (I44–I49, el protocolo del pipe; I46 ya está aprobado) y `rewall-ipc` en G1;
@@ -67,9 +71,28 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/27-servicio-politica-avisos.md`.
+- **Siguiente paso**: `prompts/28-servicio-pipe.md`.
 
 ## Historial
+
+### 2026-12-23 — Prompt 27: cuándo avisar
+
+- **`feat/servicio-avisos`, fusionada en `main`**. `rewall_service::alerts` decide los avisos y `desk` los junta con el
+  historial. Reglas, en `PLANS.md`, "Servicio (fase 2)"; uso y tests, en `SKILLS.md`, "Los avisos del servicio".
+- **D28**: los bloqueos de entrada no avisan. En 21 min con el servicio puesto: 0 avisos, 289 eventos, todos ruido.
+- **Contra la inundación**: al explicar y al nombrar van primero los programas instalados (`Protected`).
+- **Tres fallos bajos de la revisión de seguridad, arreglados**: un usuario podía borrar lo que se recordaba de otro, lo
+  que esperaba no tenía tope de bytes y lo que un resumen solo contaba no se avisaba nunca.
+- **Tests**: normales y de administrador en verde, sin restos. Informe: `tests/reports/2026-12-23-feat-servicio-avisos.md`.
+- **Para el prompt 28**:
+  - `serve()` pasa a `Desk` un `entregar` vacío: hay que mandar cada `Delivery` por el pipe. `Desk` se usa desde el
+    hilo que vigila y desde el pipe: hace falta un cerrojo.
+  - `Alert::Update` no es un aviso nuevo, y el protocolo (`Notice`) no los distingue: falta esa variante.
+  - Los de `Owner::System` se filtran por destinatario con `Alerts::is_muted` (`Desk` no lo expone todavía); los de
+    `Owner::Unknown`, solo a un administrador. `Desk::page` pide el SID de quien pregunta.
+  - `Alert::Many` puede llevar 32 rutas enormes (o ninguna y solo `more`): que quepa en `MAX_RESPONSE_BYTES`.
+- **Para el prompt 29**: la superficie del servicio en `THREAT-MODEL.md` incluye `alerts.json`, silenciar y el reparto
+  contra la inundación.
 
 ### 2026-12-22 — Prompt 26: el historial de bloqueos del servicio
 
