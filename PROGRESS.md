@@ -75,6 +75,22 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Historial
 
+### 2026-12-23 — Prompt 28: el servicio atiende el named pipe (rama `feat/servicio-pipe`, sin fusionar)
+
+- `rewall-service::server`: estado, historial, explicar un programa, avisos (con `Notice::Update`
+  para la cuenta que sube) y silenciar. 18 tests con transporte, reloj y PC falsos.
+- A quien no es administrador no le llegan rutas de programas ajenos (`server/privacy.rs`): condiciones
+  del filtro, ejemplos, pruebas del dueño y cualquier otro texto con `\`. Administrador = grupo
+  Administradores activado (`Peer::is_administrator`), no `is_elevated`.
+- La ruta que manda un cliente no llega a la sonda: ni se abre ni se comprueba.
+- Topes: 40 puntos por usuario y 4 por segundo (explicar y estado gastan 5), un trabajo caro a la vez
+  y 5 s de plazo; pendiente, 16 avisos por dueño.
+- **Para la interfaz (prompt 30)**: una conexión sin suscribir que no pide nada en 5 s se cierra; el
+  cliente abre una por tanda de consultas y deja otra solo para los avisos.
+- Tests: `scripts\check.ps1` en verde. Los de administrador y la revisión de seguridad, en el prompt 29.
+- **Queda para el prompt 29**: `rewall log`, `status` y `why` por el servicio, tests de administrador
+  del conjunto, revisión, modelo de amenazas, informe y fusión.
+
 ### 2026-12-23 — Prompt 27: cuándo avisar
 
 - **`feat/servicio-avisos`, fusionada en `main`**. `rewall_service::alerts` decide los avisos y `desk` los junta con el
