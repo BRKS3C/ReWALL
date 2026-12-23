@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -13,7 +14,8 @@ use rewall_model::Lang;
 use rewall_model::identity::{TOAST_ACTIVATOR, TOAST_AUMID};
 use rewall_sys::pipe::Endpoint;
 use rewall_sys::ui::{
-    self, App, Flow, SingleInstance, ToastActivator, Toasts, View, Waker, init_notification_thread,
+    self, App, Flow, SingleInstance, ToastActivator, Toasts, View, Waker,
+    allow_service_to_identify, init_notification_thread, release_memory,
 };
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
@@ -26,6 +28,8 @@ use rewall_ui::view::{self, EXIT};
 struct Shared {
     state: Mutex<State>,
     waker: Mutex<Option<Waker>>,
+    /// Se ha enseñado un aviso o el menú desde la última vez que se devolvió la memoria.
+    used: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -63,6 +67,7 @@ impl App for Tray {
     }
 
     fn menu_closed(&self) {
+        self.shared.used.store(true, Ordering::Relaxed);
         self.shared.apply(Update::Seen(self.shown.replace(0)));
     }
 
@@ -104,14 +109,17 @@ impl Drop for Watched {
 }
 
 fn follow(shared: Arc<Shared>, toasts: Toasts, lang: Lang) {
-    let guard = Watched(shared);
+    let guard = Watched(Arc::clone(&shared));
     let service = Pipe::new(Endpoint::rewall());
     init_notification_thread();
     link::follow(
         &service,
         &Clock,
         &mut |update| guard.0.apply(update),
-        &mut |notice| notify(&toasts, notice, lang),
+        &mut |notice| {
+            notify(&toasts, notice, lang);
+            shared.used.store(true, Ordering::Relaxed);
+        },
     );
 }
 
@@ -156,13 +164,22 @@ fn listen_to_clicks(lang: Lang) -> Option<ToastActivator> {
 
 fn check(shared: &Shared) {
     let service = Pipe::new(Endpoint::rewall());
-    link::check(&service, &Clock, &mut |update| shared.apply(update));
+    link::check(&service, &Clock, &mut |update| {
+        shared.apply(update);
+        // Con la comprobación, cada medio minuto: nunca mientras se está usando.
+        if shared.used.swap(false, Ordering::Relaxed) {
+            release_memory();
+        }
+    });
 }
 
 pub(crate) fn run() -> ExitCode {
     let Some(_instance) = SingleInstance::acquire("ReWALL-UI") else {
         return ExitCode::SUCCESS;
     };
+    // Antes de hablar con el servicio. Si falla, la interfaz arrancada para un clic no podrá hacerlo, y la
+    // bandeja lo dirá.
+    let _ = allow_service_to_identify();
     let shared = Arc::new(Shared::default());
     let lang = rewall_sys::ui_lang();
     let toasts = Toasts::new(TOAST_AUMID);

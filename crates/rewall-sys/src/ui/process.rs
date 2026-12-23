@@ -2,12 +2,23 @@
 
 use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HLOCAL, LocalFree};
+use windows::Win32::Security::Authorization::{
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, SE_KERNEL_OBJECT, SetEntriesInAclW,
+    SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+};
+use windows::Win32::Security::{
+    ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_MAX_SID_SIZE, WinLocalSystemSid,
+};
 use windows::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories, SetDllDirectoryW,
 };
-use windows::Win32::System::Threading::CreateMutexW;
-use windows::core::{HSTRING, w};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    SetProcessWorkingSetSize,
+};
+use windows::core::{HSTRING, PWSTR, w};
 
 /// Desde ahora, las DLL que se carguen salen solo de System32: ni de la carpeta del programa ni de la actual.
 ///
@@ -21,6 +32,85 @@ pub fn restrict_dll_search() -> std::io::Result<()> {
         SetDllDirectoryW(w!(""))?;
     }
     Ok(())
+}
+
+/// Devuelve a Windows la memoria que este proceso no está usando: enseñar un aviso o el menú carga DLL
+/// del sistema que luego no hacen falta, y la bandeja tiene que ocupar poco (R35). Lo que se vuelva a
+/// necesitar, vuelve solo.
+pub fn release_memory() {
+    // SAFETY: el pseudo-handle de este proceso; los dos valores máximos piden vaciarlo.
+    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+/// Deja que SYSTEM consulte este proceso. Sin esto, la interfaz que Windows arranca para un clic en un aviso
+/// no puede hablar con el servicio: le pone una DACL que a SYSTEM solo le deja esperarla, y el servicio, que
+/// corre sin privilegios de depuración (D7), no puede saber quién es (R30) y no la atiende. No le da nada que
+/// SYSTEM no pueda conseguir ya.
+pub fn allow_service_to_identify() -> std::io::Result<()> {
+    // SAFETY: el pseudo-handle de este proceso, que no se cierra.
+    let process = unsafe { GetCurrentProcess() };
+    let mut old: *mut ACL = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: el proceso es este; `old` apunta dentro de `descriptor`, que se libera al final.
+    unsafe {
+        GetSecurityInfo(
+            process,
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&raw mut old),
+            None,
+            Some(&raw mut descriptor),
+        )
+    }
+    .ok()?;
+    let _descriptor = Local(descriptor.0);
+    // De `u64`, para que el SID quede alineado.
+    let mut system = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+    let mut size = SECURITY_MAX_SID_SIZE;
+    let sid = PSID(system.as_mut_ptr().cast());
+    // SAFETY: `system` tiene sitio para el SID más largo y `size` lo dice.
+    unsafe { CreateWellKnownSid(WinLocalSystemSid, None, Some(sid), &raw mut size) }?;
+    let access = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: (PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE).0,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: NO_INHERITANCE,
+        Trustee: TRUSTEE_W {
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+            ptstrName: PWSTR(sid.0.cast()),
+            ..Default::default()
+        },
+    };
+    let mut new: *mut ACL = std::ptr::null_mut();
+    // SAFETY: la ACL de antes y el SID viven durante la llamada; `new` la reserva Windows.
+    unsafe { SetEntriesInAclW(Some(&[access]), Some(old), &raw mut new) }.ok()?;
+    let new = Local(new.cast());
+    // SAFETY: el proceso es este y la ACL nueva vive durante la llamada.
+    unsafe {
+        SetSecurityInfo(
+            process,
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(new.0.cast()),
+            None,
+        )
+    }
+    .ok()?;
+    Ok(())
+}
+
+/// Memoria que reservó Windows y que se libera con `LocalFree`.
+struct Local(*mut core::ffi::c_void);
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        // SAFETY: la reservó Windows para quien la guarda aquí, su único dueño.
+        unsafe { LocalFree(Some(HLOCAL(self.0))) };
+    }
 }
 
 /// Que solo haya una interfaz en cada sesión de Windows.
@@ -43,7 +133,45 @@ impl SingleInstance {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Security::SetKernelObjectSecurity;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_ALL_ACCESS};
+
     use super::*;
+    use crate::handle::raw;
+    use crate::security::{self, SecurityDescriptor};
+    use crate::token::Token;
+
+    /// Windows arranca la interfaz para un clic en un aviso con una DACL que a SYSTEM solo le deja
+    /// esperarla (`0x100000`): el servicio no podía identificarla y le cerraba la conexión.
+    #[test]
+    fn un_proceso_arrancado_para_un_clic_se_deja_identificar_por_el_servicio() {
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_ALL_ACCESS;
+        // SAFETY: sin punteros; el handle es de este proceso y lo cierra `OwnedHandle`.
+        let handle = unsafe { OpenProcess(access, false, std::process::id()) }.expect("se abre");
+        // SAFETY: lo acaba de abrir y nadie más lo cierra.
+        let process = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+        let user = Token::of(&process)
+            .and_then(|token| token.user())
+            .expect("el usuario");
+        let started_by_com = format!("D:(A;;0x1fffff;;;{user})(A;;0x100000;;;SY)");
+        let descriptor = SecurityDescriptor::from_sddl(&started_by_com).expect("se entiende");
+        // SAFETY: el proceso está abierto con `WRITE_DAC` y el descriptor vive durante la llamada.
+        unsafe {
+            SetKernelObjectSecurity(
+                raw(&process),
+                DACL_SECURITY_INFORMATION,
+                PSECURITY_DESCRIPTOR(descriptor.as_ptr().cast_mut().cast()),
+            )
+        }
+        .expect("se cambia");
+
+        allow_service_to_identify().expect("se abre a SYSTEM");
+
+        let now = security::dacl(&process).expect("se lee");
+        // Consulta limitada y esperar: ni más.
+        assert!(now.contains("(A;;0x101000;;;SY)"), "{now}");
+        assert!(now.contains(&user), "{now}");
+    }
 
     #[test]
     fn solo_una_instancia_por_nombre() {

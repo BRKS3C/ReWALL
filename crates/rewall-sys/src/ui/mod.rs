@@ -14,7 +14,7 @@ mod toast;
 mod tray;
 
 pub use menu::{Picture, picture};
-pub use process::{SingleInstance, restrict_dll_search};
+pub use process::{SingleInstance, allow_service_to_identify, release_memory, restrict_dll_search};
 pub use toast::{Toast, ToastActivator, Toasts, init_notification_thread};
 pub use tray::{Waker, run};
 
