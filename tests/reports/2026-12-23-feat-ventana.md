@@ -27,7 +27,8 @@
   `servicio_falso.rs` (historial, dejar de silenciar y servicio ocupado).
 - `rewall-sys`: la ventana oculta, las horas y que la imagen propia no pasa por un enlace.
 
-**Tests existentes cambiados**, porque el prompt 32 cambia lo que hace el programa:
+**Tests existentes cambiados**, porque el prompt 32 cambia lo que hace el programa (aprobado por el
+usuario el 2026-12-23):
 
 - `solo_hay_boton_de_silenciar_…` (ahora `los_botones_y_el_clic_no_llevan_datos_de_fuera`): el aviso lleva
   además «Ver por qué», y un resumen abre la ventana (`launch="show"`).
@@ -63,4 +64,4 @@
 
 ## Veredicto
 
-**Se fusiona** cuando el usuario dé por bueno el aspecto.
+**Se fusiona**: el usuario dio por bueno el aspecto el 2026-12-23.

@@ -6,8 +6,8 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
-- **Último hito**: prompt 31, los avisos *toast* (`feat/toast`, fusionada en `main`; informe
-  `tests/reports/2026-12-23-feat-toast.md`).
+- **Último hito**: prompt 32, la ventana «Por qué» (`feat/ventana`, fusionada en `main`; informe
+  `tests/reports/2026-12-23-feat-ventana.md`).
 - **Hito anterior**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
   cumplidos, los 25 hallazgos de la auditoría completa y los 4 del *diff review* arreglados,
   437 tests y 24 de administrador en verde, sin restos (informe
@@ -91,14 +91,18 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/32-ventana-por-que.md`.
+- **Ventana** (prompt 32, fusionada): `rewall-ui.exe --window`, en Slint, con la lista de bloqueos, la
+  explicación de `rewall why --last`, silenciar y «Acerca de». **Sin probar**: Windows 10, una máquina sin
+  OpenGL, Windows en inglés, contraste alto y 200 % reales (solo simulados) y un lector de pantalla. Para el
+  usuario: I95–I98 de `THREAT-MODEL.md`, con `(assumed)`.
+- **Siguiente paso**: `prompts/32b-fondos.md`.
 
 ## Historial
 
 ### 2026-12-23 — Prompt 32: la ventana «Por qué»
 
-- Rama `feat/ventana`. Informe: `tests/reports/2026-12-23-feat-ventana.md`. **Pendiente de que el usuario dé por
-  bueno el aspecto** (y D30, el claro) para fusionar.
+- **`feat/ventana`, fusionada en `main`**. Informe: `tests/reports/2026-12-23-feat-ventana.md`. El usuario dio
+  por buenas las capturas y D30 (en claro, la variante clara del tema propio).
 - `rewall-ui.exe --window [<bloqueo>]` en Slint: lista con búsqueda, la explicación de `rewall why --last`,
   silenciar, «Acerca de»; la abren el aviso («Ver por qué»), el icono y «Abrir ReWALL».
 - 847 tests y 81 de administrador en verde; dos hallazgos bajos de la revisión, arreglados.
