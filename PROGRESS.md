@@ -16,9 +16,10 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `(assumed)` (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó las propuestas de
   los prompts 14c1 a 14c6, ya escritas (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26,
   I28, I33, I34, I37 e I38). No rechazó ninguna. El mismo día aprobó también lo del named pipe (prompt 23:
-  S7, con I50–I58, N2, y los cambios de System, W1, S2 e I46). Pendientes, los `(assumed)` de abajo.
-  Quedan los controles que faltan (no tienen invariante): la escritura en WFP y la copia previa aún no
-  tienen código. El servicio ya lo tiene (prompt 24), y su superficie la prepara el prompt 29.
+  S7, con I50–I58, N2, y los cambios de System, W1, S2 e I46), y el 2026-12-23 (prompt 29b) lo del
+  servicio (S8–S11, I59–I77, A9, A10 y la ampliación de N2). Pendientes, los `(assumed)` de abajo.
+  Quedan los controles que faltan (no tienen invariante): la escritura en WFP de reglas y la copia previa
+  aún no tienen código.
 - **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
   hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
   todo:
@@ -74,10 +75,15 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
     (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
   - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
     español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Siguiente paso**: `prompts/29b-modelo-de-amenazas.md` (necesita que el usuario conteste) y después
-  `prompts/30-bandeja.md`.
+- **Siguiente paso**: `prompts/30-bandeja.md`.
 
 ## Historial
+
+### 2026-12-23 — Prompt 29b: el modelo de amenazas con el servicio
+
+- El usuario aprobó toda la propuesta: `THREAT-MODEL.md` tiene S8–S11 (I59–I77), A9, A10, la ampliación de
+  N2 y los cambios de System, P2, I9, I10, I28, I47, G1 y S7. Se comprobó contra el código. Solo
+  documentación.
 
 ### 2026-12-23 — Prompt 29: `rewall log`, tests del servicio con el pipe y fusión
 

@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`29b-modelo-de-amenazas.md`](29b-modelo-de-amenazas.md).
+**Siguiente**: [`30-bandeja.md`](30-bandeja.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 29b | [Modelo de amenazas: el servicio](29b-modelo-de-amenazas.md) | pendiente, necesita al usuario |
 | 30 | [`rewall-ui`: icono de bandeja](30-bandeja.md) | pendiente |
 | 31 | [Avisos *toast*](31-avisos-toast.md) | pendiente |
 | 32 | [Ventana mínima: "Por qué" y lista de bloqueos](32-ventana-por-que.md) | pendiente |
