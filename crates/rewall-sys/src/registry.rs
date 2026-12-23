@@ -317,6 +317,17 @@ fn on_system_drive(folder: &str, root: Option<&str>) -> Option<PathBuf> {
     (!path.is_empty() && !path.contains('%')).then(|| PathBuf::from(path))
 }
 
+/// La carpeta de perfil de la cuenta `sid`, según `ProfileList` (`HKLM`).
+pub(crate) fn profile_of(sid: &str) -> Result<Option<PathBuf>, WIN32_ERROR> {
+    let access = KEY_READ | KEY_WOW64_64KEY;
+    let root = RegKey::open(HKEY_LOCAL_MACHINE, WINDOWS_NT_KEY, access)?
+        .map_or(Ok(None), |key| key.string("SystemRoot"))?;
+    let folder = RegKey::open(HKEY_LOCAL_MACHINE, PROFILE_LIST_KEY, access)?
+        .map_or(Ok(None), |list| RegKey::open(list.raw(), sid, access))?
+        .and_then(|profile| profile.string_or_none("ProfileImagePath"));
+    Ok(folder.and_then(|folder| on_system_drive(&folder, root.as_deref())))
+}
+
 /// Las carpetas de perfil de los usuarios del PC (no las de las cuentas de servicio), según `ProfileList`.
 /// Solo `HKLM`, que escriben los administradores.
 pub(crate) fn user_profiles(max: usize) -> Result<Vec<PathBuf>, WIN32_ERROR> {

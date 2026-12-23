@@ -66,9 +66,9 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_CASE_SENSITIVE_INFO,
     FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ,
-    FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-    FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
-    FileCaseSensitiveInfo, FileDispositionInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, FileCaseSensitiveInfo,
+    FileDispositionInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
     GetFileInformationByHandleEx, GetFileSizeEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
     ReadFile, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
 };
@@ -654,7 +654,7 @@ pub(crate) fn remove_from_folder(folder: &Path, names: &[&str]) -> Result<bool, 
         path: short(&folder.to_string_lossy()),
     };
     let local = LocalPath::new(folder, &what)?;
-    let access = FILE_ACCESS_RIGHTS(DELETE.0 | FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0);
+    let access = FILE_ACCESS_RIGHTS(DELETE.0 | FILE_READ_ATTRIBUTES.0);
     let opened = match local.open_no_follow(access, Want::Any) {
         Ok(opened) => opened,
         Err(OpenError::NotFound) => return Ok(false),
@@ -669,13 +669,11 @@ pub(crate) fn remove_from_folder(folder: &Path, names: &[&str]) -> Result<bool, 
     let mut removed = false;
     for name in names {
         let wide: Vec<u16> = name.encode_utf16().collect();
-        let access = FILE_ACCESS_RIGHTS(DELETE.0 | FILE_READ_ATTRIBUTES.0);
-        let file = match open_child(opened.file(), &wide, access, SHARE_ALL) {
-            Ok(file) => file,
-            Err(OpenError::NotFound) => continue,
-            Err(error) => return Err(fail(error)),
-        };
-        removed |= delete_on_close(&file).map_err(fail)?;
+        // Lo que no esté o no se deje borrar (en uso, de solo lectura, una carpeta con algo) se queda, y no
+        // impide seguir con lo demás.
+        if let Ok(file) = open_child(opened.file(), &wide, access, SHARE_ALL) {
+            removed |= delete_on_close(&file).unwrap_or(false);
+        }
     }
     // La carpeta, solo si se ha quedado vacía: con algo de otro, Windows no la borra y se queda.
     let emptied = delete_on_close(opened.file()).unwrap_or(false);
@@ -958,6 +956,18 @@ pub(crate) mod tests {
         std::fs::write(folder.join("otro.txt"), b"x").unwrap();
         assert_eq!(remove_from_folder(&folder, &["a.json"]), Ok(true));
         assert!(!folder.join("a.json").exists() && folder.join("otro.txt").exists());
+    }
+
+    #[test]
+    fn lo_que_no_se_deja_borrar_no_para_lo_demas() {
+        let tree = TempTree::new("borrar-terco");
+        let folder = tree.root.join("ReWALL");
+        // Con su nombre, una carpeta con algo dentro: no se puede borrar.
+        std::fs::create_dir_all(folder.join("a.json")).unwrap();
+        std::fs::write(folder.join("a.json").join("dentro"), b"x").unwrap();
+        std::fs::write(folder.join("b.tmp"), b"x").unwrap();
+        assert_eq!(remove_from_folder(&folder, &["a.json", "b.tmp"]), Ok(true));
+        assert!(!folder.join("b.tmp").exists() && folder.join("a.json").exists());
     }
 
     /// El usuario manda en su perfil: con un enlace en el camino o en el nombre, un administrador no borra nada

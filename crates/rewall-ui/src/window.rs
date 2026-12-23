@@ -19,6 +19,7 @@ use rewall_sys::ui::{
     self, HostEvent, SingleInstance, WINDOW_CLASS, WindowHost, allow_service_to_identify,
     has_medium_integrity,
 };
+use rewall_sys::ui_setup::own_local_app_data;
 use rewall_ui::browse::{self, Browser, Screen};
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
@@ -388,7 +389,7 @@ fn show(wanted: Option<BlockId>) -> Result<(), slint::PlatformError> {
     UI.with_borrow_mut(|ui| {
         ui.browser = Browser::new(wanted);
         ui.lang = Some(lang);
-        ui.folder = ui::local_app_data().map(|local| local.join(SETTINGS_FOLDER));
+        ui.folder = own_local_app_data().map(|local| local.join(SETTINGS_FOLDER));
         ui.settings = ui.folder.as_deref().map(settings::load).unwrap_or_default();
     });
     let window = AppWindow::new()?;

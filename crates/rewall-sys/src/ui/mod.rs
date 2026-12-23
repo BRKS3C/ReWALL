@@ -23,8 +23,7 @@ pub use toast::{Toast, ToastActivator, Toasts, init_notification_thread};
 pub use tray::{Waker, run};
 pub use window::{
     Appearance, HighContrast, HostEvent, Rgb, WINDOW_CLASS, WindowHost, allow_foreground,
-    appearance, ask_window, bring_to_front, fit_to_screen, local_app_data, local_time, set_mica,
-    style_title_bar,
+    appearance, ask_window, bring_to_front, fit_to_screen, local_time, set_mica, style_title_bar,
 };
 
 /// Cómo se ve la bandeja ahora.

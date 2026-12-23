@@ -273,6 +273,17 @@ pub fn forget_toast_settings(aumid: &str) -> Result<(), ProbeReason> {
     Ok(())
 }
 
+/// `AppData\Local` del usuario de este proceso, por el perfil que dice `HKLM` y no por el entorno ni por
+/// `HKCU`: cualquier programa del usuario podría cambiarlos para que la ventana escribiera en otro sitio, y
+/// elevada, en uno en el que él no puede. Es la misma carpeta que borra [`forget_user_settings`].
+pub fn own_local_app_data() -> Option<PathBuf> {
+    let sid = crate::token::Token::of_this_process()
+        .and_then(|token| token.user())
+        .ok()?;
+    let profile = registry::profile_of(&sid).ok()??;
+    Some(profile.join(r"AppData\Local"))
+}
+
 /// Borra los ajustes de la interfaz (`names`, en `AppData\Local\<folder>`) de **todos** los usuarios del PC,
 /// con la sesión abierta o no, sin seguir enlaces. En cada perfil manda su usuario: lo que no se deje borrar se
 /// queda, sin que eso haga fallar la desinstalación. `true` si se borró algo.
@@ -535,6 +546,20 @@ mod tests {
             &["settings.json"]
         ));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// La carpeta de los ajustes sale de `HKLM`, como la que se borra al desinstalar: ni el entorno ni `HKCU`,
+    /// que cambia cualquier programa del usuario, deciden dónde escribe la ventana.
+    #[test]
+    fn la_carpeta_propia_sale_del_perfil_de_hklm() {
+        let own = own_local_app_data().expect("este usuario tiene perfil");
+        let profiles = registry::user_profiles(MAX_ENTRIES).unwrap();
+        assert!(
+            profiles.iter().any(|p| p.join(r"AppData\Local") == own),
+            "{own:?}"
+        );
+        let variable = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        assert!(own.as_os_str().eq_ignore_ascii_case(&variable), "{own:?}");
     }
 
     #[test]
