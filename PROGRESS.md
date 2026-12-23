@@ -95,6 +95,19 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Historial
 
+### 2026-12-23 — Prompt 32: la ventana «Por qué»
+
+- Rama `feat/ventana`. Informe: `tests/reports/2026-12-23-feat-ventana.md`. **Pendiente de que el usuario dé por
+  bueno el aspecto** (y D30, el claro) para fusionar.
+- `rewall-ui.exe --window [<bloqueo>]` en Slint: lista con búsqueda, la explicación de `rewall why --last`,
+  silenciar, «Acerca de»; la abren el aviso («Ver por qué»), el icono y «Abrir ReWALL».
+- 847 tests y 81 de administrador en verde; dos hallazgos bajos de la revisión, arreglados.
+- **Sin probar**: Windows 10, sin OpenGL de verdad, Windows en inglés, contraste alto y 200 % reales, lector de
+  pantalla.
+- **Para el prompt 32b**: receta en `SKILLS.md`, "La ventana de ReWALL". El fondo se pinta en `window.slint`
+  (ahora el degradado de `terminal`) y los colores salen de `rewall_ui::palette`. Con el dibujo por CPU, los
+  `Path` necesitan la *feature* `software-renderer-path` de Slint.
+
 ### 2026-12-23 — Prompt 31: los avisos *toast*
 
 - **`feat/toast`, fusionada en `main`**. Informe: `tests/reports/2026-12-23-feat-toast.md`.
