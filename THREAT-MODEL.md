@@ -627,6 +627,30 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   botones ya no hacen nada. Windows decide si un aviso se ve: con "No molestar", va al centro.
 - sinks: `ToastNotifier`, el cambio de silenciar por el pipe y el registro.
 
+### S14 Los ajustes de apariencia de cada usuario (prompt 32b) (assumed)
+- paths: `crates/rewall-ui/src/settings.rs`, `crates/rewall-ui/src/window/dressing.rs`,
+  `crates/rewall-sys/src/ui_setup.rs` `forget_user_settings`, `crates/rewall-sys/src/files.rs`
+  `remove_from_folder`
+- reached by: P2 (escribe en `%LOCALAPPDATA%\ReWALL` de su cuenta), P1 (crea enlaces o rutas en su perfil
+  antes de que un administrador desinstale), P5
+- input: el archivo `settings.json`, sus nombres de fondo y de tema, y lo que haya en el camino hasta él.
+- invariants:
+  - I99 (assumed) Solo valen nombres de una lista fija; nunca una ruta. Lo demás, enorme, malformado o de una
+    versión posterior, se queda como de fábrica. Enforced: `crates/rewall-ui/src/settings.rs` `parse`,
+    `MAX_BYTES`.
+  - I100 (assumed) La ventana lee sin seguir enlaces ni tocar la red, y no escribe a través de una carpeta
+    que sea un enlace. Enforced: `crates/rewall-ui/src/settings.rs` `load`, `save`.
+  - I101 (assumed) Al desinstalar, un administrador borra los ajustes de cada perfil **sin seguir enlaces**:
+    cada archivo por su handle, y la carpeta solo si se queda vacía. Solo se miran los perfiles de `ProfileList`
+    (`HKLM`) de cuentas de personas. Enforced: `crates/rewall-sys/src/files.rs` `remove_from_folder`,
+    `crates/rewall-sys/src/registry.rs` `user_profiles`, `crates/rewall-sys/src/ui_setup.rs`
+    `forget_user_settings`.
+  - I102 (assumed) Un fondo que no se pueda dibujar deja el fondo liso, y el texto de la explicación va siempre
+    sobre una tarjeta que se lee. Enforced: `crates/rewall-ui/src/backgrounds.rs` `scene`, `or_plain`;
+    test de contraste en `crates/rewall-ui/src/palette.rs`.
+- límite: si `AppData\Local` de un usuario es un enlace, sus ajustes se quedan al desinstalar.
+- sinks: `%LOCALAPPDATA%\ReWALL\settings.json` y los atributos de DWM de la propia ventana.
+
 ## Global invariants
 - G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:
   `#![forbid(unsafe_code)]` en `crates/rewall-model/src/lib.rs`, `crates/rewall-netsh/src/lib.rs`,
