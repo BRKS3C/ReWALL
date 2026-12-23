@@ -941,6 +941,12 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Un proceso sin administrador no puede crear la segunda instancia con la ACL de verdad: en esos tests,
     `PipeServer::for_tests(…, 1, 1)`.
   - `ImpersonateNamedPipeClient` falla hasta que se ha leído algo del cliente.
+  - El número de proceso del cliente no basta para saber quién es: tras el saludo, `connection.authenticate()`
+    lo contrasta con el token de la conexión. Con un cliente anónimo, `OpenThreadToken` falla.
+  - Cada servicio tiene su pipe, con su nombre: `Endpoint::of_service(nombre)`. El de prueba nunca usa
+    `\\.\pipe\ReWALL`.
+  - Conectar como usuario estándar desde un test elevado: `test_support::unelevated::impersonating`, con
+    `OpenOptions` y `access_mode(0x0012_019B)` (`GENERIC_WRITE` pide crear instancias y se deniega).
   - Lanzado por una *junction*, la ruta de un proceso (`QueryFullProcessImageNameW`) es la de verdad; por
     un enlace duro, la del enlace.
 - **Con el servidor elevado** (`tests/admin/named_pipe.rs`):
@@ -974,6 +980,10 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Prueba a mano sin administrador:
     `target\debug\rewall.exe why --state tests\fixtures\wfp\2026-12-18-amwall\state.xml java`
     y `... status --state ...`. En vivo, como administrador (tarea `\Claude\AdminRunner`).
+  - Con el servicio en marcha, `status`, `why` y `log` preguntan por el pipe (`System::ask_service`; por
+    defecto contesta "no está", y los falsos ponen `served`). Tests: `tests/integration/cli_servicio.rs` y,
+    con el servicio de verdad y `rewall` sin elevar, `tests/admin/servicio_pipe.rs`: el propio ejecutable de
+    tests se relanza sin administrador y llama a `rewall_cli::run` con `LiveSystem::asking(servicio)`.
   - Explicar muchas cosas seguidas (`status`, `--last`, `--watch`) se hace con
     `rewall_diag::CachedProbe`: sin ella, cada dueño recorre "Programas instalados" en el
     registro. `status` comprueba como mucho `MAX_CHECKED_OWNERS` dueños (256) y resolver un

@@ -339,12 +339,17 @@ rewall why <programa> [--to ip[:puerto]] [--tcp|--udp] [--details] [--json]
 rewall why --last [<programa>]       descartes del registro de WFP
 rewall why --watch [<programa>]      se suscribe y explica cada descarte en el momento
 rewall status                        proveedores, subcapas y huérfanos; recogida de eventos
+rewall log [<programa>] [--json]     historial de bloqueos del servicio
 --state <state.xml>                  analiza una copia de netsh en vez del sistema
 rewall service install | uninstall   desarrollo (fase 2): instala o quita ReWALL
 ```
 
 En la fase 1 la CLI lee WFP ella misma y necesita una consola de administrador (salvo con
-`--state`). Desde la fase 2 preguntará al servicio por el pipe.
+`--state`). Desde la fase 2 (prompt 29), con el servicio en marcha, `status`, `why <programa>` y
+`why --last` se lo preguntan por el pipe **sin administrador**, `why --last` usa su historial y `log` lo
+lista; sin servicio, todo va como antes (`log` necesita el servicio). La salida dice de dónde vienen los
+datos. El servicio no abre la ruta que se le manda: el nombre, la firma y la versión del programa los pone
+`rewall` con los permisos de quien pregunta. La CLI no puede cambiar nada (R30).
 
 Hecha en el prompt 13 (`crates/rewall-cli`): la lógica está en la biblioteca
 (`rewall_cli::run(args, salida, errores, sistema)`, con el *trait* `System` para testearla con
