@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`31-avisos-toast.md`](31-avisos-toast.md).
+**Siguiente**: [`32-ventana-por-que.md`](32-ventana-por-que.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 31 | [Avisos *toast*](31-avisos-toast.md) | pendiente |
 | 32 | [Ventana mínima: "Por qué" y lista de bloqueos](32-ventana-por-que.md) | pendiente |
 | 32b | [Fondos y ajustes de apariencia](32b-fondos.md) | pendiente |
 | 33 | [Aceptación de la fase 2 (con Windows 10 en máquina virtual)](33-aceptacion-fase2.md) | pendiente |
