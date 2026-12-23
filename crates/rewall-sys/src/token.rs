@@ -5,11 +5,14 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
 use windows::Win32::Foundation::{ERROR_INVALID_DATA, ERROR_INVALID_SID, HANDLE};
 use windows::Win32::Security::{
-    GetTokenInformation, IsWellKnownSid, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
+    GetTokenInformation, IsWellKnownSid, RevertToSelf, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES,
     TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
     TokenElevation, TokenGroups, TokenSessionId, TokenUser, WinBuiltinAdministratorsSid,
 };
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
+};
 use windows::core::Result;
 
 use crate::handle::raw;
@@ -72,6 +75,24 @@ impl Token {
                 &mut returned,
             )
         }
+    }
+
+    /// El de quien abrió el otro extremo de `pipe`, que es el extremo del servidor. Windows solo lo da
+    /// después de haber leído algo de él, y no lo da si el cliente no deja saber quién es.
+    pub(crate) fn of_pipe_client(pipe: &OwnedHandle) -> Result<Self> {
+        // SAFETY: el handle es de un pipe abierto; el hilo deja de suplantar antes de volver.
+        unsafe { ImpersonateNamedPipeClient(raw(pipe)) }?;
+        let mut token = HANDLE::default();
+        // SAFETY: la salida es válida. Se abre con la identidad del proceso, no con la suplantada.
+        let opened = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut token) };
+        // SAFETY: sin punteros. Si fallara, el hilo seguiría con los permisos del cliente, nunca con
+        // más, y el error hace que se suelte la conexión y termine.
+        let reverted = unsafe { RevertToSelf() };
+        opened?;
+        // SAFETY: lo acaba de abrir `OpenThreadToken` y nadie más lo cierra.
+        let token = Self(unsafe { OwnedHandle::from_raw_handle(token.0) });
+        reverted?;
+        Ok(token)
     }
 
     /// `true` si es de un administrador con el UAC aceptado (o de SYSTEM).

@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::windows::fs::symlink_file;
+use std::os::windows::fs::{OpenOptionsExt, symlink_file};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,7 +31,7 @@ use rewall_sys::pipe::{
     ConnectError, Connection, Endpoint, Installation, MAX_CLIENTS_PER_USER, MESSAGE_LIMIT, NotUi,
     PipeClient, PipeServer, ServerError, Stopper, TestServer, UI_PROGRAM,
 };
-use rewall_sys::test_support::unelevated::Unelevated;
+use rewall_sys::test_support::unelevated::{Unelevated, impersonating};
 
 use crate::{TempDir, require_admin};
 
@@ -635,6 +635,46 @@ fn un_cliente_elevado_es_administrador() {
     let seen = server.seen_pid(std::process::id());
     assert!(seen.elevated && seen.administrator);
     server.stop();
+}
+
+/// Lo que es un cliente lo dice también el token de su conexión: si se conecta como un usuario estándar,
+/// no es administrador aunque su proceso lo sea (el número de proceso puede ser ya el de otro).
+#[test]
+fn la_conexion_dice_si_es_administrador() {
+    require_admin();
+    // Lo mismo que pide el cliente de ReWALL: leer y escribir sin crear instancias, y solo identificarse.
+    const CLIENT_ACCESS: u32 = 0x0012_019B;
+    const IDENTIFICATION: u32 = 0x0001_0000;
+    let (name, endpoint) = own_endpoint("identidad");
+    let mut server = PipeServer::new(&endpoint).expect("se crea");
+    for standard in [false, true] {
+        let path = format!(r"\\.\pipe\{name}");
+        let client = thread::spawn(move || {
+            let open = || {
+                OpenOptions::new()
+                    .access_mode(CLIENT_ACCESS)
+                    .security_qos_flags(IDENTIFICATION)
+                    .open(&path)
+            };
+            let opened = if standard {
+                impersonating(open).expect("se suplanta")
+            } else {
+                open()
+            };
+            let mut file = opened.expect("conecta");
+            file.write_all(b"x").expect("sale");
+            file
+        });
+        let mut connection = server.accept().expect("espera").expect("llega");
+        let _client = client.join().expect("conecta");
+        connection
+            .within(PLENTY)
+            .read_exact(&mut [0])
+            .expect("llega");
+        assert!(connection.peer().is_administrator(), "su proceso lo es");
+        connection.authenticate().expect("es el mismo usuario");
+        assert_eq!(connection.peer().is_administrator(), !standard);
+    }
 }
 
 /// Un programa sin administrador crea antes el pipe: ni un cliente elevado se fía de él ni el servicio lo

@@ -5,7 +5,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{ERROR_INVALID_DATA, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_DATA, WAIT_TIMEOUT};
 use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeClientSessionId};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -62,6 +62,18 @@ impl Peer {
             session,
             process,
         })
+    }
+
+    /// Contrasta lo que se supo por su número de proceso, que Windows puede haberle dado ya a otro, con
+    /// el token de la propia conexión: el usuario tiene que ser el mismo, y solo es administrador si lo es
+    /// según los dos. Solo después de haber leído algo de él.
+    pub(super) fn confirm(&mut self, pipe: &OwnedHandle) -> Result<()> {
+        let token = Token::of_pipe_client(pipe)?;
+        if token.user()? != self.user_sid {
+            return Err(ERROR_ACCESS_DENIED.into());
+        }
+        self.administrator = self.administrator && token.is_administrator()?;
+        Ok(())
     }
 
     pub fn pid(&self) -> u32 {

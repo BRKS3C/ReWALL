@@ -56,6 +56,8 @@ pub trait Client {
     where
         Self: 'a;
 
+    /// Confirma quién es con la propia conexión; solo después del saludo. `false`: no se le atiende.
+    fn authenticate(&mut self) -> bool;
     /// El SID de su usuario.
     fn user(&self) -> &str;
     /// Si tiene el grupo Administradores activado (D19).
@@ -147,6 +149,10 @@ impl<S: Sources> Server<S> {
             // Ya se le ha dicho nuestra versión: que le dé tiempo a leerla.
             Err(IpcError::VersionMismatch { .. }) => return client.finish(MESSAGE_LIMIT),
             Err(_) => return,
+        }
+        // Ya se ha leído algo de él: Windows deja mirar el token de su conexión.
+        if !client.authenticate() {
+            return;
         }
         while !self.is_stopping() {
             let Ok(Some(request)) = server::read_request(&mut client.within(MESSAGE_LIMIT)) else {

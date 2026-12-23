@@ -272,6 +272,8 @@ struct Fake {
     user: String,
     admin: bool,
     ui: bool,
+    /// El token de su conexión no confirma quién es.
+    doubtful: bool,
 }
 
 struct Ui;
@@ -279,6 +281,10 @@ impl VerifiedClient for Ui {}
 
 impl Client for Fake {
     type Io<'a> = &'a mut End;
+
+    fn authenticate(&mut self) -> bool {
+        !self.doubtful
+    }
 
     fn user(&self) -> &str {
         &self.user
@@ -425,6 +431,10 @@ impl World {
     }
 
     fn connect_as(&self, user: &str, admin: bool, ui: bool) -> App {
+        self.open(user, admin, ui, false)
+    }
+
+    fn open(&self, user: &str, admin: bool, ui: bool, doubtful: bool) -> App {
         let (to_server, from_app) = mpsc::channel();
         let (to_app, from_server) = mpsc::channel();
         let stuck = Arc::new(AtomicBool::new(false));
@@ -441,6 +451,7 @@ impl World {
             user: user.to_owned(),
             admin,
             ui,
+            doubtful,
         };
         let server = Arc::clone(&self.server);
         let serving = thread::spawn(move || server.serve(fake));
@@ -957,4 +968,20 @@ fn lo_del_sistema_que_la_interfaz_no_llego_a_recibir_vuelve_a_quedar_pendiente()
     hub.unsubscribe(first);
     let again = hub.subscribe(ME, false, true);
     assert!(hub.next(again, Duration::ZERO).is_some());
+}
+
+/// Lo que dice su número de proceso no basta: sin el token de la conexión, ni se le contesta.
+#[test]
+fn a_quien_no_se_confirma_quien_es_no_se_le_contesta() {
+    let world = World::new();
+    world.block(MINE, r"\device\harddiskvolume2\juego\mio.exe");
+    let mut app = world.open(MINE, true, false, true);
+    let query = QueryRequest::History {
+        from: None,
+        limit: PageLimit::MAX,
+    };
+    // Puede que ni llegue a salir: el servicio ya ha soltado la conexión.
+    let _ = send_query(&mut app.end, &query);
+    assert!(read_response(&mut app.end).is_err(), "no contesta");
+    app.closed();
 }

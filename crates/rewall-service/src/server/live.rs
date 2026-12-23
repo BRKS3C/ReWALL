@@ -52,6 +52,10 @@ impl Client for Piped<'_> {
     where
         Self: 'b;
 
+    fn authenticate(&mut self) -> bool {
+        self.connection.authenticate().is_ok()
+    }
+
     fn user(&self) -> &str {
         self.connection.peer().user_sid()
     }
