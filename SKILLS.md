@@ -1148,6 +1148,22 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     no funcionan todos, no prueban nada.
 - **Comprobado**: 2026-12-22 (prompt 26), con 8 tests de administrador en este PC.
 
+### Los avisos del servicio (`rewall_service::alerts` y `desk`): usarlos y probarlos
+- **Cuándo**: cambiar cuándo se avisa, entregar avisos o silenciar un programa.
+- **Cómo**:
+  - `Desk::new(historial, Alerts::open(carpeta), protegidas, reloj, entregar)` es lo que escucha `watch`. `entregar`
+    recibe cada `Delivery` (a quién y qué); `desk.change` silencia y `desk.page` marca lo silenciado por quien pregunta.
+  - `Alert::Update` es la misma notificación con más veces: no se enseña como una nueva.
+  - Los de `Owner::System` van a todos: quien entrega filtra cada destinatario con `Alerts::is_muted`. Los de
+    `Owner::Unknown`, solo a un administrador.
+  - Los números son constantes de `alerts/mod.rs` y `alerts/state.rs`, con su motivo.
+  - Tests con reloj y disco falsos (`alerts/tests.rs`, `Disk`); con la WFP real, `tests/admin/avisos.rs`.
+- **Ojo**:
+  - Todo lo que crece con datos de programas lleva tope de cuenta **y de bytes**, y los compartidos se vacían por el
+    usuario que más ocupa.
+  - Solo cuenta como avisado lo que se nombra.
+- **Comprobado**: 2026-12-23 (prompt 27), con los tests de administrador en este PC.
+
 ### Tests de administrador de Rust (`tests/admin/`)
 - **Cuándo**: lo que lee o escribe la WFP real, crea enlaces simbólicos o necesita
   administrador por otra razón. Política en `tests/README.md`, "Tests que necesitan

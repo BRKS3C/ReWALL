@@ -31,7 +31,8 @@ use rewall_ipc::{BlockEntry, BlockId, HistoryPage, PageLimit};
 use rewall_model::{FolderProblem, UtcTime};
 
 use crate::watch::{Health, Listener};
-use record::{BlockLine, Cause, Line, MAX_LINE, Owner, Times};
+pub use record::Owner;
+use record::{BlockLine, Cause, Line, MAX_LINE, Times};
 pub use storage::Storage;
 use storage::disk_reason;
 pub(crate) use storage::{folder_of, of_service, remove};
@@ -261,6 +262,15 @@ impl History {
 
     /// Guarda un bloqueo recién explicado, o lo suma al que ya hay por la misma causa. `None` si no cabe.
     pub fn record(&mut self, group: &DropGroup, diagnosis: &Diagnosis) -> Option<BlockId> {
+        self.record_block(group, diagnosis).map(|(id, _)| id)
+    }
+
+    /// Como [`Self::record`], y dice si es la primera vez que tiene esa entrada.
+    pub(crate) fn record_block(
+        &mut self,
+        group: &DropGroup,
+        diagnosis: &Diagnosis,
+    ) -> Option<(BlockId, bool)> {
         let now = (self.clock)();
         let user = group.latest.user_sid.as_deref();
         let owner = Owner::of(user, diagnosis.program.nt_path.as_deref());
@@ -298,7 +308,8 @@ impl History {
         );
         self.pending_since.get_or_insert(now);
         self.trim_memory();
-        self.blocks.contains_key(&id).then_some(BlockId(id))
+        let kept = self.blocks.contains_key(&id);
+        kept.then_some((BlockId(id), known.is_none()))
     }
 
     /// Un bloqueo se ha repetido. `false` si ya no está.

@@ -375,7 +375,8 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     existe si WFP lo confirma, y si existe lo guarda, por si desaparece antes de explicarlo.
   - El estado entero solo se lee antes de explicar algo, si tiene más de 60 s o le falta un filtro. En reposo
     no se lee, y el ruido no pregunta nada.
-  - Topes: 1024 grupos y 4 MiB; 512 en espera y 2 MiB, por turnos entre usuarios y entre sus programas; y
+  - Topes: 1024 grupos y 4 MiB; 512 en espera y 2 MiB, por turnos entre usuarios y entre sus programas (en cada
+    turno, primero los instalados); y
     un 10 % de un núcleo, con 2 s seguidos después de un rato en reposo. Lo que se pierde o no se puede
     explicar se cuenta (`Health`), y un bloqueo sin explicar tiene otra oportunidad si se repite.
   - Cada 30 s comprueba que WFP responde. Si no, vuelve a conectar a 1 s, 2 s, 4 s… hasta 1 min, y empieza
@@ -400,7 +401,20 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 - Comprueba que la recogida de eventos está activa y, si no, la activa. Antes lo anota en su clave del
   registro (`Parameters\EventCollectionWasOff`), y al quitar ReWALL queda apagada. Es lo único que
   escribe en WFP en esta fase: no cambia las palabras clave (afectan a todo el sistema).
-- Agrupa y limita los avisos antes de mandarlos a la bandeja.
+- **Decide cuándo avisar** (`rewall_service::alerts`, prompt 27). `desk` junta historial y avisos.
+  - Un aviso por entrada del historial (usuario, programa y causa, D27), la primera vez. Si sigue, la cuenta se pone
+    al día, como mucho cada minuto, sin otro aviso.
+  - Espera 2 s para juntar los que llegan a la vez: hasta 2, cada uno; más, un resumen que nombra 32 y cuenta el
+    resto. Como mucho 3 avisos por minuto y usuario.
+  - Los de entrada no avisan (D28). Silenciar es de cada usuario (256 programas y 128 KiB).
+  - Lo avisado no se repite tras reiniciar. Lo silenciado, lo que no dio tiempo y lo que un resumen solo contó se
+    recuerda (1024 y 256 KiB, repartidos entre usuarios) y sale si se repite. Va a `alerts.json`, junto al historial
+    (menos de 4 MiB, fuera de los 10 MB de D21).
+  - **Nadie esconde el de otro** inventando programas: al explicar y al nombrar van primero los instalados (Archivos
+    de programa y los de `System32`), y de cada editor uno antes que el segundo de otro. **Límite que queda**: entre
+    programas de una misma cuenta, uno sin firmar y fuera de esas carpetas puede quedarse sin explicar (se cuenta en
+    `Health::unexplained`) o solo contado en el resumen mientras dure la inundación.
+  - Entregarlos a la bandeja le toca al prompt 28.
 - Desde la fase 3, gestiona las reglas: la configuración de ReWALL es la fuente de verdad y,
   al arrancar, el servicio **reconcilia** WFP con ella (crea lo que falte y borra lo suyo que
   sobre).
@@ -547,6 +561,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D25**: la ventana lleva un **tema propio** (negro verdoso, tarjetas casi opacas con bordes finos en verde, datos técnicos en Cascadia Mono y, si no está, Consolas) y siete fondos: `muro` (**de fábrica**), `radar`, `rejilla`, `circuito`, `lluvia`, `terminal` y `sistema`. `sistema` es el de Windows, en claro u oscuro; los demás van siempre con el tema propio. El **acento es el verde de marca** en todos, no el de Windows. **Ningún fondo se mueve**: cada uno es una imagen quieta, la de las capturas del prototipo, y no hay ajuste de movimiento | Los eligió Claude por encargo del usuario; **que no sean animados es decisión del usuario** (2026-12-22), que cambia la primera versión, en la que se movían con la ventana a la vista. Contraste de 6,6:1 o más en el tema propio y 4,8:1 en el claro; quietos, no gastan CPU ni GPU. `muro` es de fábrica porque cuenta lo que hace ReWALL: paquetes que pasan y paquetes bloqueados. El acento de Windows (lila en este PC) desentona con el verde. Medidas y capturas, en `prototypes/ui/README.md` de `proto/ui` |
 | 2026-12-22 | **D26**: la interfaz instalada vale para pedir cambios aunque se lance **a través de un enlace** (simbólico o *junction*). No valen una copia, un enlace duro ni un programa que se cambie después por un enlace | Aprobado por el usuario. El proceso es la interfaz instalada: Windows da su ruta de verdad y el servicio no tiene una forma fiable de distinguirlo. Que no cargue DLL de la carpeta del enlace lo hace la interfaz (prompt 30) |
 | 2026-12-22 | **D27**: una entrada del historial es **un usuario, un programa y una causa** (el nombre del filtro, su proveedor, el caso y si entraba o salía). El destino no cuenta: se ve el de la última vez | Elección de Claude (prompt 26), para que la mire el usuario. Un programa sin red prueba con muchos destinos: con una entrada por destino llenaría la lista y echaría lo demás. A cambio, no queda la lista de todos los destinos |
+| 2026-12-23 | **D28**: los bloqueos de **entrada** (conexiones que llegan y ponerse a escuchar) **no avisan**: van al historial. Avisan los de salida, los de abrir un puerto y los que no dicen el sentido | Delegada por el usuario (prompt 27: «haz lo que veas mejor para evitar malware»): cualquiera de la red puede provocar bloqueos de entrada, y un aviso invitaría a abrir el puerto. Medido en este PC (de madrugada): en 21 min, 0 avisos con entrantes o sin ellos, y 289 eventos de WFP, todos ruido |
 
 ## Fases
 

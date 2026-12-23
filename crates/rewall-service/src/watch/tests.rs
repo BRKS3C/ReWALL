@@ -7,14 +7,19 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rewall_diag::Case;
-use rewall_ipc::BlockId;
+use rewall_ipc::{BlockId, PageLimit};
 use rewall_model::{
-    ActionType, Direction, Filter, FilterAction, Flags, Guid, Key, KnownFolder, LayerInfo,
-    NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider, RequestedWeight, ServiceState,
-    Signature, SnapshotParts, SubLayer, UninstallEntry, UtcTime, WfpSnapshot, wellknown as wk,
+    ActionType, Direction, Filter, FilterAction, Flags, FolderProblem, Guid, Key, KnownFolder,
+    LayerInfo, NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider, RequestedWeight,
+    ServiceState, Signature, SnapshotParts, SubLayer, UninstallEntry, UtcTime, WfpSnapshot,
+    wellknown as wk,
 };
 
 use super::*;
+use crate::alerts::{Alert, Alerts};
+use crate::desk::Desk;
+use crate::history::{History, Viewer};
+use crate::protected::Protected;
 
 const CONNECT_V4: u16 = 48;
 const INBOUND_DISCARD: u16 = 13;
@@ -65,6 +70,7 @@ struct Pc {
     explain_takes: Duration,
     /// Lo que se tarda en escribir los bloqueos, cada cinco.
     save_takes: Duration,
+    protected: Protected,
     calls: Rc<RefCell<Vec<(Duration, &'static str)>>>,
     subscriptions: Rc<Cell<usize>>,
 }
@@ -90,6 +96,7 @@ impl Pc {
             read_takes: millis(20),
             explain_takes: millis(1),
             save_takes: Duration::ZERO,
+            protected: Protected::default(),
             calls: Rc::default(),
             subscriptions: Rc::default(),
         }
@@ -164,6 +171,10 @@ impl System for Pc {
 
     fn probe(&self) -> &dyn SystemProbe {
         self
+    }
+
+    fn protected(&self) -> Protected {
+        self.protected.clone()
     }
 
     fn note_collection_was_off(&self) -> Result<(), ServiceError> {
@@ -658,6 +669,59 @@ fn con_miles_de_programas_el_trabajo_tiene_tope_y_lo_que_falta_se_cuenta() {
             assert!(worked <= limit, "{worked:?} en {window:?}");
         }
     }
+}
+
+/// Antes de avisar hay que explicar: un programa que inventa miles no puede dejar sin explicar al que está
+/// instalado, aunque llegue el último (punto 5 del prompt 27).
+#[test]
+fn con_miles_de_programas_inventados_se_explica_el_de_uno_instalado() {
+    const REAL: &str = r"\device\harddiskvolume2\program files\real\real.exe";
+    let invented = (0..5000u32).map(|i| {
+        let app = format!(r"\device\harddiskvolume2\{i}.exe");
+        (secs(5), event(OLD_FILTER, &app, 443))
+    });
+    let real = [(secs(5), event(OLD_FILTER, REAL, 443))];
+    let mut pc = Pc::new(HOUR).with_drops(invented.chain(real));
+    pc.explain_takes = millis(50);
+    pc.protected = Protected::new([r"\device\harddiskvolume2\program files\"], []);
+    let seen = pc.run();
+    assert!(seen.last_health().unexplained > 0, "no caben todos");
+    let at = seen.blocks.iter().position(|b| b.app == REAL);
+    assert!(at.is_some_and(|at| at < 5), "de los primeros: {at:?}");
+}
+
+/// CA7: reintentar sin parar es un aviso y una entrada.
+#[test]
+fn un_programa_que_reintenta_sin_parar_es_un_aviso_y_una_entrada() {
+    let java = |port| NetEvent {
+        user_sid: Some("S-1-5-21-1-2-3-1001".to_owned()),
+        ..event(OLD_FILTER, JAVA, port)
+    };
+    let drops = (0..1000u64).map(|i| (secs(5) + millis(500) * i as u32, java(443)));
+    let other = [(secs(100), java(80))];
+    let pc = Pc::new(secs(700)).with_drops(drops.chain(other));
+    let mut sent = Vec::new();
+    let mut desk = Desk::new(
+        History::open(
+            Err(FolderProblem::ForeignOwner),
+            Box::new(|| UtcTime::from_unix_seconds(1_797_897_600)),
+        ),
+        Alerts::open(None),
+        Protected::default(),
+        || pc.start + pc.clock.get(),
+        |delivery| sent.push(delivery),
+    );
+    pc.listen(&mut desk);
+    let page = desk.page(&Viewer::Administrator, "", None, PageLimit::MAX);
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].count, 1001);
+    drop(desk);
+    let shows = sent
+        .iter()
+        .filter(|d| matches!(d.alert, Alert::Show(_)))
+        .count();
+    assert_eq!(shows, 1, "{sent:?}");
+    assert!(!sent.iter().any(|d| matches!(d.alert, Alert::Many { .. })));
 }
 
 /// Un programa que descarta sin parar hacia destinos distintos no deja sin explicar a los demás.

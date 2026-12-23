@@ -3,24 +3,33 @@
 //! - [`main`]: lo que ejecuta `rewall-service.exe`, que arranca Windows.
 //! - [`watch`]: recibe los descartes y los explica al momento.
 //! - [`history`]: los guarda para que sobrevivan a un reinicio.
+//! - [`alerts`]: decide cuándo avisar de ellos.
+//! - [`desk`]: junta el historial y los avisos.
 //! - [`setup`]: instalarlo y quitarlo, para `rewall service install` y `rewall service uninstall`.
 
 #![forbid(unsafe_code)]
 
+pub mod alerts;
 mod collection;
+pub mod desk;
 pub mod history;
+mod protected;
 pub mod setup;
 pub mod watch;
 
+pub use protected::Protected;
+
 use std::io::Write as _;
 use std::process::ExitCode;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use rewall_model::UtcTime;
 use rewall_sys::service::{self, Host};
 
-use crate::history::History;
-use crate::watch::{LiveSystem, watch};
+use crate::alerts::Alerts;
+use crate::desk::Desk;
+use crate::history::{Clock, History};
+use crate::watch::{LiveSystem, System as _, watch};
 
 /// El nombre del servicio y el de su carpeta en `%ProgramFiles%`.
 pub const NAME: &str = "ReWALL";
@@ -44,14 +53,26 @@ pub fn main() -> ExitCode {
 fn serve(host: &Host) -> Result<(), u32> {
     // También sin WFP: el servicio sigue intentándolo, y mientras tanto puede decir qué pasa.
     host.ready();
-    let mut history = history_of(host.name());
-    watch(&LiveSystem::new(host), &mut history);
-    history.close();
+    let system = LiveSystem::new(host);
+    let folder = history::of_service(host.name());
+    let mut desk = Desk::new(
+        History::open(folder.clone(), clock()),
+        Alerts::open(folder.ok()),
+        system.protected(),
+        Instant::now,
+        // Los entrega por el pipe el prompt 28.
+        |_| {},
+    );
+    watch(&system, &mut desk);
+    desk.close();
     Ok(())
+}
+
+fn clock() -> Clock {
+    Box::new(|| UtcTime::from_system_time(SystemTime::now()))
 }
 
 /// El historial de un servicio, con el reloj del PC. Con el servicio en marcha es solo suyo.
 pub fn history_of(service: &str) -> History {
-    let clock = || UtcTime::from_system_time(SystemTime::now());
-    History::open(history::of_service(service), Box::new(clock))
+    History::open(history::of_service(service), clock())
 }

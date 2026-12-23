@@ -67,8 +67,9 @@ impl Line<'_> {
 }
 
 /// De quién es un bloqueo (D19).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) enum Owner {
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
     /// De Windows: lo ven todos.
     System,
     /// Del usuario con ese SID.
@@ -79,7 +80,7 @@ pub(super) enum Owner {
 
 impl Owner {
     /// `user` es el SID que da WFP y `app`, el programa.
-    pub(super) fn of(user: Option<&str>, app: Option<&str>) -> Self {
+    pub fn of(user: Option<&str>, app: Option<&str>) -> Self {
         /// SYSTEM, LOCAL SERVICE y NETWORK SERVICE.
         const ACCOUNTS: [&str; 3] = ["S-1-5-18", "S-1-5-19", "S-1-5-20"];
         /// Las cuentas virtuales de los servicios (`NT SERVICE\…`).

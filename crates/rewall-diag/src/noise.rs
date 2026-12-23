@@ -31,6 +31,8 @@ use rewall_model::wellknown as wk;
 use rewall_model::{Direction, Filter, Key, NetEvent, NetEventKind, UtcTime, WfpSnapshot};
 use serde::{Deserialize, Serialize};
 
+use crate::Diagnosis;
+
 /// Lo que es un evento para "¿por qué este programa no tiene internet?".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,6 +100,17 @@ fn is_inbound(direction: Direction, layer: Option<&KnownLayer>) -> bool {
             name.starts_with("ALE_AUTH_RECV_ACCEPT_") || name.starts_with("INBOUND_")
         }),
     }
+}
+
+/// Si lo bloqueado venía de fuera: una conexión que entraba, o ponerse a escuchar. Esas no avisan (D28).
+pub fn is_inbound_block(diagnosis: &Diagnosis) -> bool {
+    let layer = diagnosis.layer.as_ref().and_then(|l| l.key.guid());
+    let layer = layer.and_then(layer_by_key);
+    if layer.is_some_and(|l| l.short_name().starts_with("ALE_AUTH_LISTEN_")) {
+        return true;
+    }
+    let direction = diagnosis.connection.as_ref().and_then(|c| c.direction);
+    is_inbound(direction.unwrap_or(Direction::Other(0)), layer)
 }
 
 fn is_silent_drop_callout(filter: &Filter) -> bool {
