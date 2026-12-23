@@ -46,7 +46,7 @@ const PROFILE_LIST_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Pr
 const APP_PATHS_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
 
 /// Una clave abierta, cerrada al soltarla.
-struct RegKey(HKEY);
+pub(crate) struct RegKey(HKEY);
 
 impl Drop for RegKey {
     fn drop(&mut self) {
@@ -57,8 +57,17 @@ impl Drop for RegKey {
 }
 
 impl RegKey {
+    /// La clave, para abrir una de dentro. Vale mientras viva `self`.
+    pub(crate) fn raw(&self) -> HKEY {
+        self.0
+    }
+
     /// Abre `path` bajo `parent`. `Ok(None)` si no existe.
-    fn open(parent: HKEY, path: &str, access: REG_SAM_FLAGS) -> Result<Option<Self>, WIN32_ERROR> {
+    pub(crate) fn open(
+        parent: HKEY,
+        path: &str,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Option<Self>, WIN32_ERROR> {
         let path = wide(path).ok_or(ERROR_FILE_NOT_FOUND)?;
         let mut key = HKEY::default();
         // SAFETY: `parent` es una clave predefinida o una abierta que vive más que esta
@@ -73,7 +82,7 @@ impl RegKey {
     }
 
     /// Nombres de sus subclaves, como mucho `max`.
-    fn subkeys(&self, max: usize) -> Result<Vec<String>, WIN32_ERROR> {
+    pub(crate) fn subkeys(&self, max: usize) -> Result<Vec<String>, WIN32_ERROR> {
         let mut names = Vec::new();
         let mut buf = [0u16; MAX_KEY_NAME + 1];
         let mut index = 0u32;
@@ -113,7 +122,7 @@ impl RegKey {
 
     /// Un valor de texto (`REG_SZ` o `REG_EXPAND_SZ`, sin expandir), recortado a
     /// [`MAX_TEXT_CHARS`]. `Ok(None)` si no existe, es de otro tipo o es demasiado grande.
-    fn string(&self, value: &str) -> Result<Option<String>, WIN32_ERROR> {
+    pub(crate) fn string(&self, value: &str) -> Result<Option<String>, WIN32_ERROR> {
         let Some(value) = wide(value) else {
             return Ok(None);
         };

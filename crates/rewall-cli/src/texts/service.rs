@@ -30,8 +30,10 @@ pub(crate) fn installed(lang: Lang, folder: &Path) -> String {
     let folder = folder.display();
     tr!(
         lang,
-        "ReWALL está instalado en {folder} y su servicio, en marcha.\n",
-        "ReWALL is installed in {folder} and its service is running.\n"
+        "ReWALL está instalado en {folder} y su servicio, en marcha. Su icono aparecerá al iniciar sesión; \
+         para verlo ya, abre rewall-ui.exe en esa carpeta.\n",
+        "ReWALL is installed in {folder} and its service is running. Its icon will appear when you sign \
+         in; to see it now, open rewall-ui.exe in that folder.\n"
     )
 }
 
@@ -48,8 +50,9 @@ pub(crate) fn uninstalled(lang: Lang, folder: Option<&Path>) -> String {
     let folder = folder.display();
     tr!(
         lang,
-        "ReWALL ya no está instalado: se han borrado su servicio, su historial y {folder}.\n",
-        "ReWALL is no longer installed: its service, its history and {folder} have been deleted.\n"
+        "ReWALL ya no está instalado: se han borrado su servicio, su icono, su historial y {folder}.\n",
+        "ReWALL is no longer installed: its service, its icon, its history and {folder} have been \
+         deleted.\n"
     )
 }
 

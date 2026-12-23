@@ -41,6 +41,7 @@ pub mod test_support;
 mod token;
 #[cfg(feature = "ui")]
 pub mod ui;
+pub mod ui_setup;
 mod version;
 pub mod wfp;
 

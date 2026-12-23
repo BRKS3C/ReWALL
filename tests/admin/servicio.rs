@@ -4,8 +4,8 @@
 //! `ReWALL-test-<proceso>`. Lo que queda en Windows no se le pregunta a ReWALL, sino al registro
 //! (`reg.exe`), a `sc.exe` y a `whoami.exe`.
 //!
-//! Necesitan `rewall-service.exe` y `rewall.exe` en `target\debug`: `run-admin-tests.ps1` los compila
-//! antes.
+//! Necesitan `rewall-service.exe`, `rewall.exe` y `rewall-ui.exe` en `target\debug`:
+//! `run-admin-tests.ps1` los compila antes.
 
 use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, PipeReader};
@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use rewall_model::{EventCollectionStatus, Lang, NetEventKind};
 use rewall_service::SERVICE_PROGRAM;
 use rewall_service::setup::{self, CLI_PROGRAM, Failure, Leftover, Setup, SetupError};
+use rewall_sys::pipe::UI_PROGRAM;
 use rewall_sys::service::{self, Host, Service, ServiceError, State};
 use rewall_sys::test_support::unelevated::Unelevated;
 use rewall_sys::wfp::test_support::{TEST_BLOCK_ADDR, TEST_BLOCK_PORT, TestBlockSession};
@@ -37,6 +38,12 @@ const ONLY_PRIVILEGE: &str = "SeChangeNotifyPrivilege";
 
 /// `ERROR_SERVICE_DOES_NOT_EXIST`.
 const NO_SUCH_SERVICE: i32 = 1060;
+
+/// Lo que arranca con la sesión de cualquier usuario.
+const RUN_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+
+/// Donde Windows apunta cada icono de bandeja que ha visto del usuario.
+const NOTIFY_ICONS: &str = r"HKCU\Control Panel\NotifyIconSettings";
 
 // --- La instalación de prueba ---
 
@@ -110,7 +117,7 @@ impl Trial {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("ReWALL-test-{}-{number}", std::process::id());
         let from = TempDir::new(&format!("servicio-{number}"));
-        for program in [SERVICE_PROGRAM, CLI_PROGRAM] {
+        for program in [SERVICE_PROGRAM, CLI_PROGRAM, UI_PROGRAM] {
             std::fs::copy(built(program), from.path().join(program)).expect("se copia");
         }
         let folder = program_files().join(&name);
@@ -201,6 +208,12 @@ impl Trial {
         assert_eq!(sc(&["query", &self.name]), NO_SUCH_SERVICE, "queda él");
         assert_ne!(status("reg", &["query", &self.key()]), 0, "queda su clave");
         assert!(!self.folder.exists(), "queda su carpeta");
+        let autostart = ["query", RUN_KEY, "/v", &self.name];
+        assert_ne!(
+            status("reg", &autostart),
+            0,
+            "sigue arrancando con la sesión"
+        );
         let data = std::fs::symlink_metadata(&self.data);
         assert!(data.is_err(), "queda su historial");
         let mine = |line: &str| line.contains(self.name.as_str());
@@ -216,6 +229,11 @@ impl Drop for Trial {
             sc(&["delete", &self.name]);
             thread::sleep(Duration::from_millis(200));
         }
+        status("reg", &["delete", RUN_KEY, "/v", &self.name, "/f"]);
+        status(
+            "taskkill",
+            &["/f", "/fi", &format!("MODULES eq {UI_PROGRAM}")],
+        );
         for folder in [&self.folder, &self.data] {
             // Sin seguir enlaces: si es uno, se borra el enlace.
             while std::fs::remove_dir_all(folder).is_err()
@@ -390,6 +408,88 @@ fn si_falla_se_reinicia_con_esperas_crecientes() {
     println!("servicio: reiniciado en {:?}", killed.elapsed());
     assert!(trial.uninstall().expect("se quita"));
     trial.assert_nothing_left();
+}
+
+// --- La interfaz (prompt 30) ---
+
+/// Lo que dice `reg query` de un valor, o `None` si no está.
+fn value_of(key: &str, value: &str) -> Option<String> {
+    let out = Command::new("reg")
+        .args(["query", key, "/v", value])
+        .output()
+        .expect("se ejecuta reg");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    out.status.success().then(|| {
+        let line = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(value))
+            .expect("el valor");
+        let (_, data) = line.trim().split_once("    ").expect("tipo y dato");
+        data.trim().to_owned()
+    })
+}
+
+/// Una entrada como las que apunta Windows de un icono de bandeja, que se borra al soltarla.
+struct IconEntry(String);
+
+impl IconEntry {
+    fn add(name: &str, program: &Path) -> Self {
+        let key = format!(r"{NOTIFY_ICONS}\{name}");
+        let program = program.display().to_string();
+        let args = ["add", &key, "/v", "ExecutablePath", "/d", &program, "/f"];
+        assert_eq!(status("reg", &args), 0);
+        Self(key)
+    }
+
+    fn exists(&self) -> bool {
+        status("reg", &["query", &self.0]) == 0
+    }
+}
+
+impl Drop for IconEntry {
+    fn drop(&mut self) {
+        status("reg", &["delete", &self.0, "/f"]);
+    }
+}
+
+#[test]
+fn la_interfaz_arranca_con_la_sesion_y_al_quitar_se_cierra_y_no_queda_nada() {
+    require_admin();
+    let trial = Trial::installed();
+    let ui = trial.folder.join(UI_PROGRAM);
+    assert!(ui.is_file(), "se instala la interfaz");
+    // Entre comillas: sin ellas, Windows probaría antes `C:\Program.exe`.
+    let command = format!("\"{}\"", ui.display());
+    assert_eq!(value_of(RUN_KEY, &trial.name), Some(command));
+
+    let mut running = Command::new(&ui).spawn().expect("arranca la interfaz");
+    thread::sleep(Duration::from_secs(2));
+    assert!(running.try_wait().expect("se consulta").is_none(), "sigue");
+    let mine = IconEntry::add(&format!("{}-a", trial.name), &ui);
+    let other = Path::new(r"C:\ReWALL-test-otro\rewall-ui.exe");
+    let theirs = IconEntry::add(&format!("{}-b", trial.name), other);
+
+    let closing = Instant::now();
+    assert!(trial.uninstall().expect("se quita"));
+    println!("interfaz: cerrada y quitada en {:?}", closing.elapsed());
+    let ended = running.wait().expect("ha terminado");
+    // Se cierra ella, y quita su icono; terminada a la fuerza saldría con 1.
+    assert_eq!(ended.code(), Some(0), "no se ha cerrado sola");
+    trial.assert_nothing_left();
+    assert!(!mine.exists(), "queda lo que Windows apuntó de su icono");
+    assert!(theirs.exists(), "se ha borrado el de otro programa");
+}
+
+/// Un arranque con el mismo nombre que ejecuta otra cosa no es de ReWALL.
+#[test]
+fn al_quitar_no_se_toca_un_arranque_ajeno() {
+    require_admin();
+    let trial = Trial::installed();
+    let foreign = r"C:\Windows\System32\cmd.exe /c exit";
+    let args = ["add", RUN_KEY, "/v", &trial.name, "/d", foreign, "/f"];
+    assert_eq!(status("reg", &args), 0);
+    assert!(trial.uninstall().expect("se quita"));
+    assert_eq!(value_of(RUN_KEY, &trial.name).as_deref(), Some(foreign));
 }
 
 // --- Lo que puede hacer el servicio, y lo que pueden hacerle ---

@@ -114,12 +114,12 @@ pub(crate) fn run() -> ExitCode {
     let started = move |waker: Waker| {
         *lock(&shared.waker) = Some(waker);
         let checked = Arc::clone(&shared);
-        let followed = thread::Builder::new().name("servicio".to_owned()).spawn({
+        let followed = thread::Builder::new().name("service".to_owned()).spawn({
             let shared = Arc::clone(&shared);
             move || follow(shared)
         });
         let pinged = thread::Builder::new()
-            .name("comprobar".to_owned())
+            .name("health".to_owned())
             .spawn(move || check(&checked));
         // Sin ellos no se sabe nada del servicio.
         if followed.is_err() || pinged.is_err() {

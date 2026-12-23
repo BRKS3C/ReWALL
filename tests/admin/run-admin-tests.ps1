@@ -3,8 +3,8 @@
 # Se lanza desde una consola normal con la tarea \Claude\AdminRunner (tests/README.md):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 #
-# 1. cargo build -p rewall-cli -p rewall-service (el test de why --watch lanza rewall.exe y los del
-#    servicio instalan los dos) y
+# 1. cargo build -p rewall-cli -p rewall-service -p rewall-ui (el test de why --watch lanza rewall.exe
+#    y los del servicio instalan los tres) y
 #    cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture
 #    La salida va a target\admin-tests.log.
 # 2. Restos: en una carpeta nueva de %TEMP% (fuera del repositorio), netsh wfp show filters
@@ -18,7 +18,8 @@
 #    %ProgramFiles%, archivo de %TEMP% ni tarea programada de los tests. Tiene que haber cero.
 # 5. Servicio (tests/admin/servicio.rs): ningun servicio ReWALL-test* ni su clave del registro, y su
 #    carpeta, la de su historial en %ProgramData% (tests/admin/historial.rs) y su proceso, con los del
-#    punto 4. Tiene que haber cero.
+#    punto 4. Tiene que haber cero. Tampoco un arranque con la sesion (clave Run) ni un icono de
+#    bandeja apuntado de ReWALL-test*.
 # 6. Recogida de eventos de WFP (tests/admin/servicio_descartes.rs): igual que antes de los tests, con sus
 #    palabras clave. Si no, se deja como estaba y es un fallo: la tenia que dejar asi el test.
 # 7. Lo que un test no ha podido montar en este PC (lineas "NO PROBADO" del log) se ensena: no
@@ -47,7 +48,7 @@ $collectionBefore = Get-Collection
 
 # El test de "rewall why --watch" lanza target\debug\rewall.exe, y los del servicio lo instalan con
 # rewall-service.exe: se compilan antes (sin cambios, no hace nada).
-cmd /c "cargo build -p rewall-cli -p rewall-service > target\admin-tests.log 2>&1"
+cmd /c "cargo build -p rewall-cli -p rewall-service -p rewall-ui > target\admin-tests.log 2>&1"
 cmd /c "cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture >> target\admin-tests.log 2>&1"
 $testExit = $LASTEXITCODE
 
@@ -154,6 +155,29 @@ else {
 }
 Add-Content -Path $log -Value $serviceLine -Encoding ASCII
 
+# Interfaz de prueba: arranques con la sesion y lo que Windows apunta de sus iconos.
+$uiLeft = -1
+try {
+    $run = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -ErrorAction Stop
+    $values = @($run.PSObject.Properties | Where-Object { $_.Name -like 'ReWALL-test*' })
+    $icons = @(Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction Stop | Where-Object {
+        $_.GetValue('ExecutablePath') -like '*ReWALL-test*' })
+    $uiLeft = $values.Count + $icons.Count
+}
+catch {
+    $uiLeft = -1
+}
+if ($uiLeft -lt 0) {
+    $uiLine = 'RESTOS: no se pudieron comprobar los de la interfaz'
+}
+elseif ($uiLeft -eq 0) {
+    $uiLine = 'RESTOS: 0 de la interfaz (arranques con la sesion e iconos de bandeja apuntados)'
+}
+else {
+    $uiLine = "RESTOS: de la interfaz, $uiLeft entre arranques e iconos apuntados: QUEDAN RESTOS"
+}
+Add-Content -Path $log -Value $uiLine -Encoding ASCII
+
 # La recogida de eventos, como estaba.
 $collectionAfter = Get-Collection
 $collectionKept = $collectionBefore -and ($collectionAfter -eq $collectionBefore)
@@ -177,6 +201,7 @@ Write-Output $line
 Write-Output $certLine
 Write-Output $pipeLine
 Write-Output $serviceLine
+Write-Output $uiLine
 Write-Output $collectionLine
 $notProven | ForEach-Object { Write-Output $_ }
 
@@ -185,5 +210,6 @@ if ($found -ne 0) { exit 1 }
 if ($certExit -ne 0) { exit 1 }
 if ($pipeFailed -or $pipeLeft.Count) { exit 1 }
 if ($serviceLeft -ne 0) { exit 1 }
+if ($uiLeft -ne 0) { exit 1 }
 if (-not $collectionKept) { exit 1 }
 exit 0

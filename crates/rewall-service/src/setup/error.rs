@@ -57,6 +57,8 @@ pub enum SetupError {
     History(ProbeReason),
     /// No se pudo apagar la recogida de eventos de WFP, que encendió ReWALL.
     Collection(WfpReason),
+    /// No se pudo dejar la interfaz arrancando con la sesión, o quitarla.
+    Autostart(ProbeReason),
 }
 
 impl SetupError {
@@ -133,6 +135,14 @@ impl SetupError {
                     lang,
                     "no se pudo borrar el historial de bloqueos: {reason}",
                     "could not delete the block history: {reason}"
+                )
+            }
+            Self::Autostart(reason) => {
+                let reason = reason.text(lang);
+                tr!(
+                    lang,
+                    "no se pudo cambiar el arranque del icono de ReWALL: {reason}",
+                    "could not change the startup of the ReWALL icon: {reason}"
                 )
             }
             Self::Collection(reason) => {

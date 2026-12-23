@@ -28,9 +28,7 @@ use windows::core::{HSTRING, w};
 
 use super::menu::{self, MENU_CHOSEN, MENU_CLOSED};
 use super::{App, Flow, View, ico};
-
-/// La clase de la ventana oculta. Quien desinstala la busca para pedirle que se cierre.
-pub const TRAY_CLASS: &str = "ReWALL.Tray";
+use crate::ui_setup::TRAY_CLASS;
 
 const ICON_EVENT: u32 = WM_APP + 1;
 const WAKE: u32 = WM_APP + 2;

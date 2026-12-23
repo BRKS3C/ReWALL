@@ -1,5 +1,6 @@
-//! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%`, su servicio y el historial que
-//! guarda en `%ProgramData%`, y la recogida de eventos de WFP como estaba. Exige administrador.
+//! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%`, su servicio, la interfaz que
+//! arranca con cada sesión y el historial que guarda en `%ProgramData%`, y la recogida de eventos de WFP como
+//! estaba. Exige administrador.
 //!
 //! Son para el desarrollo (`rewall service install` y `uninstall`); el instalador llega en la fase 5.
 //!
@@ -18,7 +19,11 @@ use std::time::{Duration, Instant};
 use rewall_model::{
     KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _, WfpReason,
 };
+use rewall_sys::pipe::UI_PROGRAM;
 use rewall_sys::service::{NewService, Service, ServiceError, State, quoted, wait_gone};
+use rewall_sys::ui_setup::{
+    autostart, close_running, forget_tray_icon, remove_autostart, set_autostart,
+};
 use rewall_sys::{FolderOwner, LiveProbe, folder_owner, read_local_file};
 
 pub use error::{Failure, Leftover, SetupError};
@@ -28,7 +33,7 @@ use crate::{NAME, SERVICE_PROGRAM, collection, history};
 /// La línea de órdenes, que se instala con el servicio.
 pub const CLI_PROGRAM: &str = "rewall.exe";
 
-const PROGRAMS: [&str; 2] = [SERVICE_PROGRAM, CLI_PROGRAM];
+const PROGRAMS: [&str; 3] = [SERVICE_PROGRAM, CLI_PROGRAM, UI_PROGRAM];
 
 /// D7: de los privilegios de LocalSystem, el servicio conserva solo el que tienen todos los procesos
 /// (atravesar carpetas). Para WFP no hace falta ninguno: cuenta la cuenta.
@@ -103,8 +108,8 @@ impl Setup {
     }
 }
 
-/// Copia los programas, crea el servicio y lo arranca. La descripción del servicio, que enseña Windows,
-/// va en `lang`.
+/// Copia los programas, crea el servicio, lo arranca y deja la interfaz arrancando con la sesión. La
+/// descripción del servicio, que enseña Windows, va en `lang`.
 pub fn install(setup: &Setup, lang: Lang) -> Result<(), Failure> {
     if Service::open(&setup.name)?.is_some() {
         return Err(SetupError::AlreadyInstalled.into());
@@ -172,6 +177,8 @@ fn build(made: &mut Made<'_>, lang: Lang) -> Result<(), SetupError> {
     let service = made.service.insert(Service::create(&new)?);
     service.configure(&new)?;
     service.start(SERVICE_LIMIT)?;
+    let command = quoted(&setup.folder.join(UI_PROGRAM))?;
+    set_autostart(&setup.name, &command).map_err(SetupError::Autostart)?;
     Ok(())
 }
 
@@ -244,9 +251,18 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
 
     let mut problem = None;
     let mut left = Vec::new();
+    // Antes que nada, que no vuelva a arrancar la interfaz y cerrar la que esté en marcha. Que algo falle aquí
+    // no impide quitar lo demás.
+    let ui = setup.folder.join(UI_PROGRAM);
+    match remove_ui(&setup.name, &ui) {
+        Ok(removed) => found |= removed,
+        Err(reason) => {
+            problem = Some(SetupError::Autostart(reason));
+        }
+    }
     if let Some(service) = service {
         if let Err(reason) = remove_service(&service, &setup.name)? {
-            problem = Some(SetupError::Collection(reason));
+            problem.get_or_insert(SetupError::Collection(reason));
             left.push(Leftover::Collection);
         }
         drop(service);
@@ -276,6 +292,19 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
         Some(why) => Err(Failure { why, left }),
         None => Ok(found),
     }
+}
+
+/// Quita el arranque de la interfaz, si es el suyo, la cierra y borra lo que Windows apuntó de su icono.
+/// `true` si arrancaba o estaba en marcha.
+fn remove_ui(name: &str, ui: &Path) -> Result<bool, ProbeReason> {
+    let ours = quoted(ui).map_err(|_| ProbeReason::BadPathElement)?;
+    let starts = autostart(name)?.is_some_and(|command| command.eq_ignore_ascii_case(&ours));
+    if starts {
+        remove_autostart(name)?;
+    }
+    let closed = close_running(ui, SERVICE_LIMIT)?;
+    forget_tray_icon(ui)?;
+    Ok(starts || closed > 0)
 }
 
 /// ¿Ejecuta `command` el programa `ours` (entre comillas), con argumentos o sin ellos?

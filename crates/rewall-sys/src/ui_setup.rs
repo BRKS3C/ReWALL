@@ -1,0 +1,369 @@
+//! Lo que la instalación hace con la interfaz (`rewall-ui.exe`): que arranque con la sesión de cada usuario,
+//! cerrarla y borrar lo que Windows apunta de ella. Todo exige administrador. Lo usa `rewall service`; el
+//! servicio, no.
+
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt as _;
+use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rewall_model::{KnownFolder, ProbeReason};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM, WAIT_OBJECT_0, WIN32_ERROR, WPARAM,
+};
+use windows::Win32::Security::{
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_DEBUG_NAME,
+    SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_QUERY_VALUE, KEY_READ, KEY_WRITE, REG_SZ,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegSetKeyValueW,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+};
+use windows::core::{BOOL, PCWSTR, PWSTR};
+
+use crate::handle::raw;
+use crate::registry::{self, RegKey};
+use crate::{MAX_NT_PATH, wide, win32_error};
+
+/// La clase de la ventana oculta de la interfaz, con la que se le pide que se cierre.
+pub const TRAY_CLASS: &str = "ReWALL.Tray";
+
+const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+/// Donde Windows apunta que un arranque se ha desactivado.
+const APPROVED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+const NOTIFY_ICONS: &str = r"Control Panel\NotifyIconSettings";
+/// `FOLDERID_ProgramFilesX64`, como lo escribe Windows en [`NOTIFY_ICONS`].
+const PROGRAM_FILES_ID: &str = "{6D809377-6AF0-444B-8957-A3773F02200E}";
+/// Perfiles cargados y iconos de cada uno: de sobra, y no se recorre sin fin.
+const MAX_ENTRIES: usize = 4096;
+
+fn failed(code: WIN32_ERROR) -> ProbeReason {
+    ProbeReason::Windows(win32_error(code))
+}
+
+fn windows_failed(error: windows::core::Error) -> ProbeReason {
+    ProbeReason::windows_message(error.message())
+}
+
+fn done(code: WIN32_ERROR) -> Result<(), ProbeReason> {
+    match code {
+        ERROR_SUCCESS => Ok(()),
+        other => Err(failed(other)),
+    }
+}
+
+/// Que al iniciar sesión cualquier usuario arranque `command`, apuntado como `name`.
+pub fn set_autostart(name: &str, command: &str) -> Result<(), ProbeReason> {
+    let (key, name, data) = (
+        wide(RUN).ok_or(ProbeReason::NulInPath)?,
+        wide(name).ok_or(ProbeReason::NulInPath)?,
+        wide(command).ok_or(ProbeReason::NulInPath)?,
+    );
+    let bytes = u32::try_from(data.len() * 2).map_err(|_| ProbeReason::BadPathElement)?;
+    // SAFETY: textos terminados en cero y el dato con su tamaño en bytes, contando el cero.
+    done(unsafe {
+        RegSetKeyValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            REG_SZ.0,
+            Some(data.as_ptr().cast()),
+            bytes,
+        )
+    })
+}
+
+/// Lo que arranca con ese nombre, o `None` si no hay nada.
+pub fn autostart(name: &str) -> Result<Option<String>, ProbeReason> {
+    let Some(key) = RegKey::open(HKEY_LOCAL_MACHINE, RUN, KEY_QUERY_VALUE).map_err(failed)? else {
+        return Ok(None);
+    };
+    key.string(name).map_err(failed)
+}
+
+/// Deja de arrancar `name`, y olvida que se desactivara. Sin nada apuntado, no hace nada.
+pub fn remove_autostart(name: &str) -> Result<(), ProbeReason> {
+    let name = wide(name).ok_or(ProbeReason::NulInPath)?;
+    for key in [RUN, APPROVED] {
+        let key = wide(key).ok_or(ProbeReason::NulInPath)?;
+        // SAFETY: textos terminados en cero.
+        let code = unsafe {
+            RegDeleteKeyValueW(
+                HKEY_LOCAL_MACHINE,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+            )
+        };
+        if code != ERROR_FILE_NOT_FOUND {
+            done(code)?;
+        }
+    }
+    Ok(())
+}
+
+/// ¿Es `stored`, como lo apunta Windows, el programa `program`?
+fn is_program(stored: &str, program: &Path, program_files: Option<&Path>) -> bool {
+    let program_text = program.to_string_lossy();
+    if stored.eq_ignore_ascii_case(&program_text) {
+        return true;
+    }
+    let Some(rest) = program_files.and_then(|folder| program.strip_prefix(folder).ok()) else {
+        return false;
+    };
+    stored.eq_ignore_ascii_case(&format!(r"{PROGRAM_FILES_ID}\{}", rest.to_string_lossy()))
+}
+
+/// Borra lo que Windows apunta de los iconos de bandeja de `program`, en los usuarios con la sesión cargada.
+/// Windows no lo quita nunca solo.
+pub fn forget_tray_icon(program: &Path) -> Result<(), ProbeReason> {
+    let program_files = registry::program_files(KnownFolder::ProgramFiles)
+        .ok()
+        .flatten();
+    let users = RegKey::open(HKEY_USERS, "", KEY_READ)
+        .map_err(failed)?
+        .ok_or_else(|| failed(ERROR_FILE_NOT_FOUND))?;
+    let mut first_error = Ok(());
+    for user in users.subkeys(MAX_ENTRIES).map_err(failed)? {
+        let path = format!(r"{user}\{NOTIFY_ICONS}");
+        // El de un usuario que no se puede abrir (o sin iconos) se deja.
+        let Ok(Some(icons)) = RegKey::open(HKEY_USERS, &path, KEY_READ | KEY_WRITE) else {
+            continue;
+        };
+        for entry in icons.subkeys(MAX_ENTRIES).map_err(failed)? {
+            let Ok(Some(icon)) = RegKey::open(icons.raw(), &entry, KEY_QUERY_VALUE) else {
+                continue;
+            };
+            let stored = icon.string("ExecutablePath").ok().flatten();
+            drop(icon);
+            if stored.is_none_or(|stored| !is_program(&stored, program, program_files.as_deref())) {
+                continue;
+            }
+            let entry = wide(&entry).ok_or(ProbeReason::NulInPath)?;
+            // SAFETY: la clave está abierta con permiso de escritura y el nombre termina en cero.
+            let code = unsafe { RegDeleteTreeW(icons.raw(), PCWSTR(entry.as_ptr())) };
+            first_error = first_error.and(done(code));
+        }
+    }
+    first_error
+}
+
+/// El ejecutable de un proceso, si se puede saber.
+fn image_of(process: &OwnedHandle) -> Option<PathBuf> {
+    let mut buffer = vec![0u16; MAX_NT_PATH + 1];
+    let mut len = u32::try_from(buffer.len()).ok()?;
+    // SAFETY: el proceso está abierto con permiso de consulta; `len` dice cuánto cabe en `buffer`.
+    unsafe {
+        QueryFullProcessImageNameW(
+            raw(process),
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        )
+    }
+    .ok()?;
+    let path = buffer.get(..usize::try_from(len).ok()?)?;
+    Some(OsString::from_wide(path).into())
+}
+
+fn is_same(one: &Path, other: &Path) -> bool {
+    one.as_os_str().eq_ignore_ascii_case(other)
+}
+
+fn open_process(pid: u32) -> Option<OwnedHandle> {
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE;
+    // SAFETY: sin punteros; el handle lo cierra `OwnedHandle`.
+    let handle = unsafe { OpenProcess(access, false, pid) }.ok()?;
+    // SAFETY: lo acaba de abrir `OpenProcess` y nadie más lo cierra.
+    Some(unsafe { OwnedHandle::from_raw_handle(handle.0) })
+}
+
+/// Los procesos que ejecutan `program`, de cualquier usuario.
+fn running(program: &Path) -> Result<Vec<(u32, OwnedHandle)>, ProbeReason> {
+    let name = program.file_name().ok_or(ProbeReason::BadPathElement)?;
+    // SAFETY: sin punteros; el handle lo cierra `OwnedHandle`.
+    let snapshot =
+        unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.map_err(windows_failed)?;
+    // SAFETY: lo acaba de abrir y nadie más lo cierra.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut found = Vec::new();
+    // SAFETY: la foto está abierta y `entry` dice su tamaño.
+    let mut more = unsafe { Process32FirstW(raw(&snapshot), &mut entry) }.is_ok();
+    while more {
+        let length = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        if OsString::from_wide(&entry.szExeFile[..length]).eq_ignore_ascii_case(name)
+            && let Some(process) = open_process(entry.th32ProcessID)
+            && image_of(&process).is_some_and(|image| is_same(&image, program))
+        {
+            found.push((entry.th32ProcessID, process));
+        }
+        // SAFETY: como arriba.
+        more = unsafe { Process32NextW(raw(&snapshot), &mut entry) }.is_ok();
+    }
+    Ok(found)
+}
+
+struct Ask<'a> {
+    pids: &'a [u32],
+}
+
+/// Pide que se cierre cada ventana de la interfaz de esos procesos.
+extern "system" fn ask_to_close(window: HWND, context: LPARAM) -> BOOL {
+    // SAFETY: `context` es el `Ask` que pasa `close_running`, vivo mientras dura `EnumWindows`.
+    let ask = unsafe { &*(context.0 as *const Ask<'_>) };
+    let mut pid = 0;
+    let mut class = [0u16; 64];
+    // SAFETY: las salidas son nuestras, con su tamaño.
+    let length = unsafe {
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        GetClassNameW(window, &mut class)
+    };
+    let length = usize::try_from(length).unwrap_or(0).min(class.len());
+    if ask.pids.contains(&pid) && String::from_utf16_lossy(&class[..length]) == TRAY_CLASS {
+        // SAFETY: un mensaje sin punteros; si la ventana ya no está, falla sin más.
+        let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+    BOOL(1)
+}
+
+/// Un administrador solo puede abrir los procesos de otros usuarios con este privilegio, que tiene apagado.
+fn enable_debug_privilege() -> windows::core::Result<()> {
+    let mut token = Default::default();
+    // SAFETY: el pseudo-handle de este proceso y una salida válida.
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) }?;
+    // SAFETY: lo acaba de abrir `OpenProcessToken`.
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let mut privileges = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES {
+            Attributes: SE_PRIVILEGE_ENABLED,
+            ..Default::default()
+        }],
+    };
+    // SAFETY: un nombre fijo y una salida válida; `privileges` vive durante la llamada.
+    unsafe {
+        LookupPrivilegeValueW(None, SE_DEBUG_NAME, &mut privileges.Privileges[0].Luid)?;
+        AdjustTokenPrivileges(
+            raw(&token),
+            false,
+            Some(&raw const privileges),
+            0,
+            None,
+            None,
+        )
+    }
+}
+
+/// Cierra los procesos que ejecutan `program`: les pide que se cierren, para que quiten su icono, y a los que
+/// sigan pasado `limit` los termina. Devuelve cuántos había.
+pub fn close_running(program: &Path, limit: Duration) -> Result<usize, ProbeReason> {
+    // Sin él solo se ven los de este usuario: lo que quede lo dirá el borrado de la carpeta.
+    let _ = enable_debug_privilege();
+    let processes = running(program)?;
+    if processes.is_empty() {
+        return Ok(0);
+    }
+    let pids: Vec<u32> = processes.iter().map(|(pid, _)| *pid).collect();
+    let ask = Ask { pids: &pids };
+    // SAFETY: `ask` vive hasta que `EnumWindows` vuelve, y la función tiene la firma que pide.
+    let _ = unsafe { EnumWindows(Some(ask_to_close), LPARAM(&raw const ask as isize)) };
+    let deadline = Instant::now() + limit;
+    for (_, process) in &processes {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let millis = u32::try_from(left.as_millis()).unwrap_or(u32::MAX - 1);
+        // SAFETY: el proceso está abierto con `PROCESS_SYNCHRONIZE` y `PROCESS_TERMINATE`.
+        unsafe {
+            if WaitForSingleObject(raw(process), millis) != WAIT_OBJECT_0 {
+                // Con 1: se distingue del que se ha cerrado solo.
+                TerminateProcess(raw(process), 1).map_err(windows_failed)?;
+                WaitForSingleObject(raw(process), 5000);
+            }
+        }
+    }
+    Ok(processes.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconoce_el_programa_como_lo_apunta_windows() {
+        let files = Path::new(r"C:\Program Files");
+        let program = files.join(r"ReWALL\rewall-ui.exe");
+        let is = |stored: &str| is_program(stored, &program, Some(files));
+        assert!(is(r"c:\program files\rewall\REWALL-UI.EXE"));
+        assert!(is(
+            r"{6D809377-6AF0-444B-8957-A3773F02200E}\ReWALL\rewall-ui.exe"
+        ));
+        assert!(!is(
+            r"{6D809377-6AF0-444B-8957-A3773F02200E}\ReWALL2\rewall-ui.exe"
+        ));
+        assert!(!is(r"C:\otro\rewall-ui.exe"));
+        assert!(!is(""));
+        assert!(!is_program(
+            r"{6D809377-6AF0-444B-8957-A3773F02200E}\x\rewall-ui.exe",
+            Path::new(r"D:\x\rewall-ui.exe"),
+            Some(files)
+        ));
+    }
+
+    #[test]
+    fn sin_nada_apuntado_no_hay_arranque_ni_procesos() {
+        let name = "ReWALL-test-no-existe";
+        assert_eq!(autostart(name), Ok(None));
+        let program = Path::new(r"C:\no\existe\rewall-ui-test.exe");
+        assert_eq!(close_running(program, Duration::ZERO), Ok(0));
+    }
+
+    #[test]
+    fn close_running_cierra_uno_propio_y_no_toca_otro_del_mismo_nombre() {
+        let folder =
+            std::env::temp_dir().join(format!("ReWALL-test-cerrar-{}", std::process::id()));
+        let other = folder.join("otro");
+        std::fs::create_dir_all(&other).unwrap();
+        // `ping` espera sin ventana ni consola que abrir.
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let ping = system.join(r"System32\PING.EXE");
+        let launch = |folder: &Path| {
+            let program = folder.join("rewall-ui-prueba.exe");
+            std::fs::copy(&ping, &program).unwrap();
+            let child = std::process::Command::new(&program)
+                .args(["-n", "60", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            (program, child)
+        };
+        let (program, mut mine) = launch(&folder);
+        let (_, mut theirs) = launch(&other);
+        assert_eq!(close_running(&program, Duration::from_millis(100)), Ok(1));
+        assert!(mine.wait().is_ok());
+        assert!(
+            theirs.try_wait().unwrap().is_none(),
+            "el de otra carpeta sigue"
+        );
+        theirs.kill().unwrap();
+        theirs.wait().unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

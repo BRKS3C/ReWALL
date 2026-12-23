@@ -14,7 +14,7 @@ mod tray;
 
 pub use menu::{Picture, picture};
 pub use process::{SingleInstance, restrict_dll_search};
-pub use tray::{TRAY_CLASS, Waker, run};
+pub use tray::{Waker, run};
 
 /// Cómo se ve la bandeja ahora.
 #[derive(Debug, Clone, PartialEq, Eq)]
