@@ -44,3 +44,13 @@ fn rewall_exe_sale_en_el_idioma_de_windows() {
         assert_ne!((&real.stdout, &real.stderr), (&out, &err), "{args:?}");
     }
 }
+
+#[path = "../../../tests/support/pe.rs"]
+mod pe;
+
+/// R41: el `.exe` publicado arranca en cualquier Windows 10 22H2 u 11, también recién instalado.
+#[test]
+fn arranca_en_un_windows_limpio() {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_rewall"));
+    assert_eq!(pe::Pe::read(program).redistributables(), [""; 0]);
+}

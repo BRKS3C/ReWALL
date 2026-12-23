@@ -1,0 +1,4 @@
+# R41: los `.exe` publicados arrancan en un Windows recién instalado, que no trae las DLL de Visual C++: su
+# biblioteca de C va dentro. Lo comprueban los tests `arranca_en_un_windows_limpio`.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
