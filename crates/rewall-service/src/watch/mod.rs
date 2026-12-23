@@ -34,6 +34,8 @@ pub use live::LiveSystem;
 use state::State;
 use waiting::Waiting;
 
+use crate::protected::Protected;
+
 /// Los grupos que se recuerdan, para no explicarlos otra vez, y lo que ocupan. Uno normal ocupa 1 o 2 KiB.
 /// Mucho menos que en `why --watch`: el servicio está siempre en marcha (R35).
 const MAX_GROUPS: usize = 1024;
@@ -56,6 +58,10 @@ const LAST_RETRY: Duration = Duration::from_secs(60);
 pub trait System {
     fn connect(&self) -> Result<Box<dyn Wfp + '_>, WfpReason>;
     fn probe(&self) -> &dyn SystemProbe;
+    /// Las carpetas de los programas instalados, para los turnos de explicar.
+    fn protected(&self) -> Protected {
+        Protected::default()
+    }
     /// Apunta que la recogida de eventos estaba apagada, para dejarla así al desinstalar.
     fn note_collection_was_off(&self) -> Result<(), ServiceError>;
     fn now(&self) -> Instant;
@@ -180,7 +186,7 @@ impl Watcher<'_> {
             events,
             state: state?,
             groups: DropGroups::with_limits(MAX_GROUPS, MAX_GROUP_BYTES),
-            waiting: Waiting::default(),
+            waiting: Waiting::protecting(self.system.protected()),
             saved: HashMap::new(),
         };
         self.health.problem = None;

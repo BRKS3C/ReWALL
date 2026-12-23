@@ -3,13 +3,18 @@
 //! esperar del usuario que más ocupa.
 //!
 //! Así, un programa que descarta sin parar hacia destinos distintos no retrasa a los demás ni los echa, y otra
-//! cuenta tampoco, aunque use muchos programas (revisión de seguridad del prompt 25). Entre los programas de un
-//! mismo usuario no se puede hacer más: van por orden de llegada.
+//! cuenta tampoco, aunque use muchos programas (revisión de seguridad del prompt 25).
+//!
+//! Entre los programas de un mismo usuario van por orden de llegada, pero, en cada turno, primero los
+//! instalados ([`Protected`]): un programa sin administrador no puede poner ninguno ahí, así que no puede
+//! dejar sin explicar el de otro inventando miles (prompt 27).
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher as _, RandomState};
 
 use rewall_diag::DropGroup;
+
+use crate::protected::Protected;
 
 /// Los que esperan a la vez, y lo que ocupan.
 const MAX_WAITING: usize = 512;
@@ -24,18 +29,22 @@ pub(super) struct Waiting {
     len: usize,
     bytes: usize,
     hasher: RandomState,
+    protected: Protected,
 }
 
 /// Los de un usuario. Solo está mientras tenga alguno.
 struct User {
-    /// Por orden: cuántos de su programa tenía delante, y su número.
-    turns: BTreeMap<(usize, u64), Turn>,
+    /// Por orden.
+    turns: BTreeMap<Order, Turn>,
     /// Cuántos esperan de cada programa.
     programs: HashMap<u64, usize>,
     bytes: usize,
     /// Cuándo se atendió al último, o cuándo llegó el primero.
     last_served: u64,
 }
+
+/// Cuántos de su programa tenía delante, si no está instalado, y su número.
+type Order = (usize, bool, u64);
 
 struct Turn {
     program: u64,
@@ -55,6 +64,13 @@ impl User {
 }
 
 impl Waiting {
+    pub(super) fn protecting(protected: Protected) -> Self {
+        Self {
+            protected,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn len(&self) -> usize {
         self.len
     }
@@ -64,6 +80,8 @@ impl Waiting {
         let program = self.hasher.hash_one(&group.key.app_id);
         let user = self.hasher.hash_one(&group.latest.user_sid);
         let bytes = group.bytes();
+        let app = group.key.app_id.as_deref();
+        let other = !app.is_some_and(|app| self.protected.contains(app));
         // Quien llega se pone detrás de los que ya esperaban: vaciar la lista y volver no adelanta a nadie.
         let user = self.users.entry(user).or_insert_with(|| User {
             turns: BTreeMap::new(),
@@ -72,7 +90,7 @@ impl Waiting {
             last_served: self.served,
         });
         let ahead = user.programs.entry(program).or_default();
-        let turn = (*ahead, number);
+        let turn = (*ahead, other, number);
         *ahead += 1;
         user.bytes = user.bytes.saturating_add(bytes);
         user.turns.insert(turn, Turn { program, group });
@@ -120,10 +138,10 @@ impl Waiting {
     fn take(
         &mut self,
         id: u64,
-        which: impl Fn(&mut BTreeMap<(usize, u64), Turn>) -> Option<((usize, u64), Turn)>,
+        which: impl Fn(&mut BTreeMap<Order, Turn>) -> Option<(Order, Turn)>,
     ) -> Option<(u64, DropGroup)> {
         let user = self.users.get_mut(&id)?;
-        let ((_, number), turn) = which(&mut user.turns)?;
+        let ((_, _, number), turn) = which(&mut user.turns)?;
         user.removed(&turn);
         if user.turns.is_empty() {
             self.users.remove(&id);
@@ -217,6 +235,21 @@ mod tests {
             mine += u32::from(served < 100);
         }
         assert_eq!(mine, 3);
+    }
+
+    /// Uno instalado pasa delante de los que no, y no sale por los que se inventen.
+    #[test]
+    fn lo_instalado_no_se_pierde_entre_inventados() {
+        let folder = r"\device\harddiskvolume2\program files\";
+        let mut waiting = Waiting::protecting(Protected::new([folder], []));
+        let mut out = Vec::new();
+        for number in 0..10_000 {
+            out.extend(waiting.push(number, group(&format!("{number}"))));
+        }
+        let real = 10_000;
+        out.extend(waiting.push(real, group(&format!("{folder}a.exe"))));
+        assert!(!out.contains(&real));
+        assert_eq!(waiting.pop().unwrap().0, real);
     }
 
     #[test]

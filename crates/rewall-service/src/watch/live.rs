@@ -9,15 +9,20 @@ use rewall_sys::wfp::{self, Engine, EventSource};
 
 use super::{System, Wfp};
 use crate::collection;
+use crate::protected::Protected;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct LiveSystem<'a> {
     host: &'a Host,
+    protected: Protected,
 }
 
 impl<'a> LiveSystem<'a> {
     pub fn new(host: &'a Host) -> Self {
-        Self { host }
+        Self {
+            host,
+            protected: Protected::of_this_pc(),
+        }
     }
 }
 
@@ -28,6 +33,10 @@ impl System for LiveSystem<'_> {
 
     fn probe(&self) -> &dyn SystemProbe {
         &LiveProbe
+    }
+
+    fn protected(&self) -> Protected {
+        self.protected.clone()
     }
 
     fn note_collection_was_off(&self) -> Result<(), ServiceError> {

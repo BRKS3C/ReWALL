@@ -61,6 +61,7 @@ pub use known::{
 pub use noise::{
     Destination, DropGroup, DropGroups, DropKey, EventClass, GoneFilters, Grouped,
     LOCAL_DISCOVERY_UDP_PORTS, NoiseReason, classify_event, filter_is_gone, group_events,
+    is_inbound_block,
 };
 pub use query::{NULL_SID, Query, Truth};
 pub use render::{TextOptions, render_text, render_text_with};

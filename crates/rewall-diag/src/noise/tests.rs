@@ -10,6 +10,8 @@ use rewall_model::{
 };
 
 use super::*;
+use crate::{LayerSummary, explain_event};
+use rewall_model::ProbeReason;
 
 const SVCHOST: &str = r"\device\harddiskvolume3\windows\system32\svchost.exe";
 const FIREFOX: &str = r"\device\harddiskvolume3\program files\mozilla firefox\firefox.exe";
@@ -1050,4 +1052,34 @@ fn el_tope_de_bytes_de_la_tabla_se_puede_bajar() {
     }
     assert!(groups.bytes <= limit && !groups.groups().is_empty());
     assert!(groups.dropped() > 0);
+}
+
+/// D28: solo avisan los bloqueos de salida. Escuchar es para recibir conexiones.
+#[test]
+fn son_de_entrada_los_que_vienen_de_fuera_y_los_de_escuchar() {
+    let of = |direction: Option<Direction>, layer: Guid| {
+        let event = drop(1, 1, Direction::Outbound);
+        let probe = crate::cache::Unchecked(ProbeReason::NoNtPath);
+        let mut diagnosis = explain_event(&snapshot(), &event, &probe);
+        diagnosis.connection.as_mut().expect("hay").direction = direction;
+        diagnosis.layer = Some(LayerSummary {
+            layer_id: 1,
+            key: Key::Guid(layer),
+            name: String::new(),
+            discard: false,
+        });
+        is_inbound_block(&diagnosis)
+    };
+    let connect = wk::FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+    let accept = wk::FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
+    let listen = wk::FWPM_LAYER_ALE_AUTH_LISTEN_V4;
+    let bind = wk::FWPM_LAYER_ALE_RESOURCE_ASSIGNMENT_V4;
+    assert!(of(Some(Direction::Inbound), connect));
+    assert!(of(Some(Direction::Other(0)), accept));
+    assert!(of(Some(Direction::Other(0)), listen));
+    assert!(of(None, listen));
+    assert!(!of(Some(Direction::Outbound), connect));
+    // Abrir un puerto también hace falta para salir.
+    assert!(!of(Some(Direction::Other(0)), bind));
+    assert!(!of(None, connect));
 }

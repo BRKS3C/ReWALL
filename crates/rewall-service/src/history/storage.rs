@@ -9,6 +9,7 @@ use rewall_model::{FolderProblem, ProbeReason, WindowsCode, WindowsError};
 use rewall_sys::{FolderOwner, PrivateFolder, folder_owner, program_data};
 
 use super::file_number;
+use crate::alerts::STATE_FILE;
 
 /// Lo más que se lee de un archivo. Los que escribe ReWALL no llegan.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
@@ -71,7 +72,7 @@ fn remove_files(folder: &Path) -> io::Result<bool> {
         let name = entry.file_name();
         let is_ours = name
             .to_str()
-            .is_some_and(|name| name == NEW || file_number(name).is_some());
+            .is_some_and(|name| name == NEW || name == STATE_FILE || file_number(name).is_some());
         if is_ours && entry.file_type()?.is_file() {
             fs::remove_file(entry.path())?;
             ours = true;
@@ -177,6 +178,18 @@ pub(super) fn disk_reason(error: &io::Error) -> ProbeReason {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Desinstalar borra también lo que guardan los avisos.
+    #[test]
+    fn el_estado_de_los_avisos_tambien_es_del_historial() {
+        let folder = std::env::temp_dir().join(format!("ReWALL-avisos-{}", std::process::id()));
+        fs::create_dir(&folder).expect("se crea");
+        for name in ["history-1.jsonl", crate::alerts::STATE_FILE] {
+            fs::write(folder.join(name), b"x").expect("se escribe");
+        }
+        assert!(remove_files(&folder).expect("se borra"));
+        assert!(!folder.exists(), "no queda nada");
+    }
 
     /// En una carpeta que podría ser de otro programa.
     #[test]
