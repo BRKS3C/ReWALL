@@ -42,7 +42,6 @@ const RETRY_TIMER: usize = 1;
 struct Tray {
     app: Rc<dyn App>,
     taskbar_created: u32,
-    added: Cell<bool>,
     /// El último botón que se pulsó en el icono fue del ratón.
     mouse: Cell<bool>,
     /// El menú se ha abierto sin ratón: al cerrarlo, el foco vuelve al icono.
@@ -128,10 +127,19 @@ fn tip(text: &str, into: &mut [u16]) {
     into[used..].fill(0);
 }
 
+/// Deja el icono como toca, con lo que sabe hacer el shell: cambiarlo o, si no está, ponerlo. `true` si está
+/// puesto. No se recuerda si ya estaba: Windows reenvía `TaskbarCreated` también al cambiar la escala, con el
+/// icono todavía puesto, y entonces añadirlo falla.
+fn put(modify: impl FnOnce() -> bool, add: impl FnOnce() -> bool) -> bool {
+    modify() || add()
+}
+
 /// Pone el icono con lo de ahora. Si no se puede (la barra de tareas todavía no está), lo vuelve a intentar.
 fn refresh(hwnd: HWND, tray: &Tray) {
     let view: View = tray.app.view();
     let Some(icon) = Icon::small(view.icon) else {
+        // SAFETY: un temporizador de nuestra ventana: se vuelve a intentar.
+        unsafe { SetTimer(Some(hwnd), RETRY_TIMER, RETRY_MS, None) };
         return;
     };
     let mut data = icon_data(hwnd);
@@ -142,19 +150,20 @@ fn refresh(hwnd: HWND, tray: &Tray) {
     // El título de la ventana, que no se ve, dice lo mismo: así se puede comprobar desde fuera.
     // SAFETY: nuestra ventana y un texto terminado en cero.
     let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(view.tooltip.as_str())) };
-    // SAFETY: `data` vive durante las llamadas; el shell copia el icono.
-    let added = unsafe {
-        if tray.added.get() && Shell_NotifyIconW(NIM_MODIFY, &raw const data).as_bool() {
-            true
-        } else if Shell_NotifyIconW(NIM_ADD, &raw const data).as_bool() {
-            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-            let _ = Shell_NotifyIconW(NIM_SETVERSION, &raw const data);
-            true
-        } else {
-            false
-        }
-    };
-    tray.added.set(added);
+    let added = put(
+        // SAFETY: `data` vive durante la llamada; el shell copia el icono.
+        || unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) }.as_bool(),
+        || {
+            // SAFETY: como arriba; la versión se pide para el icono recién puesto.
+            let added = unsafe { Shell_NotifyIconW(NIM_ADD, &raw const data) }.as_bool();
+            if added {
+                let mut versioned = data;
+                versioned.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &raw const versioned) };
+            }
+            added
+        },
+    );
     // SAFETY: un temporizador de nuestra ventana.
     unsafe {
         if added {
@@ -226,10 +235,7 @@ extern "system" fn proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM
             }
         }
         // El Explorador se ha reiniciado: la barra es nueva y no tiene nuestro icono.
-        m if m == tray.taskbar_created && m != 0 => {
-            tray.added.set(false);
-            refresh(hwnd, &tray);
-        }
+        m if m == tray.taskbar_created && m != 0 => refresh(hwnd, &tray),
         // SAFETY: como arriba.
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
@@ -282,7 +288,6 @@ pub fn run(app: Box<dyn App>, started: impl FnOnce(Waker)) -> std::io::Result<()
     let tray = Rc::new(Tray {
         app: Rc::from(app),
         taskbar_created,
-        added: Cell::new(false),
         mouse: Cell::new(false),
         keyboard: Cell::new(false),
     });
@@ -305,6 +310,28 @@ pub fn run(app: Box<dyn App>, started: impl FnOnce(Waker)) -> std::io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lo que hace el shell: solo cambia un icono que está, y solo pone uno que no está.
+    fn shell(there: bool) -> (bool, &'static str) {
+        let did = std::cell::Cell::new("nada");
+        let note = |what: &'static str, works: bool| {
+            if works {
+                did.set(what);
+            }
+            works
+        };
+        let is = put(|| note("cambia", there), || note("pone", !there));
+        (is, did.get())
+    }
+
+    #[test]
+    fn el_icono_se_cambia_si_esta_y_se_pone_si_no() {
+        // Al arrancar, o tras reiniciarse el Explorador: no está.
+        assert_eq!(shell(false), (true, "pone"));
+        // Ya está: también cuando Windows reenvía `TaskbarCreated` al cambiar la escala.
+        assert_eq!(shell(true), (true, "cambia"));
+        assert!(!put(|| false, || false), "no hay barra de tareas");
+    }
 
     #[test]
     fn el_texto_del_icono_se_corta_sin_partir_un_caracter() {
