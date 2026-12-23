@@ -327,7 +327,8 @@ ReWALL/
 │   ├── rewall-ipc/        Protocolo del named pipe: mensajes, topes y versión
 │   ├── rewall-sys/        El único crate con unsafe: API de Windows
 │   ├── rewall-service/    Servicio de Windows, y su instalación para el desarrollo
-│   └── rewall-cli/        Binario rewall
+│   ├── rewall-cli/        Binario rewall
+│   └── rewall-ui/         Binario rewall-ui: icono de bandeja (y la ventana desde el prompt 32)
 ├── assets/logo/           Logo e iconos (SVG y .ico); los .ico los genera scripts/logo
 ├── scripts/               check.ps1 (comprobaciones de la regla de oro), generadores (logo/) y
 │                          claude-admin/ (copia del ejecutor de administrador)
@@ -342,8 +343,7 @@ ReWALL/
 
 Las comprobaciones de la regla de oro se pasan juntas con
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1` (para en el primer
-fallo y devuelve su código de salida). El crate que falta de la fase 2 (`rewall-ui`) se añade a
-`crates/` cuando toque.
+fallo y devuelve su código de salida).
 
 ## Entorno
 

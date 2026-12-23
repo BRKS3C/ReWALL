@@ -12,6 +12,7 @@ derecha hasta el cursor de una terminal, por dos huecos del marco. Elegido por e
 | `bandeja-activo.ico` | Bandeja: funcionando. Es el logo pequeño |
 | `bandeja-bloqueos.svg`, `.ico` | Bandeja: bloqueos nuevos. Disco rojo con «!» que muerde el escudo |
 | `bandeja-parado.svg`, `.ico` | Bandeja: servicio parado. Escudo hueco y gris, con el pulso plano, y disco ámbar con «×» |
+| `bandeja-parado-grande.svg` | Lo mismo desde 24 px, con la «×» en diagonales: la de 16 y 20 px, píxel a píxel, se ve a cuadros |
 
 Cada `.ico` lleva 16, 20, 24, 32, 40, 48, 64 y 256 px. Los tres de la bandeja tienen siluetas
 distintas, no solo colores, y sirven igual en una barra de tareas clara y en una oscura.

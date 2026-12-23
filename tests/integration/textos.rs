@@ -36,6 +36,7 @@ const USER_FACING: &[&str] = &[
     "rewall-sys/src/pipe/error.rs",
     "rewall-sys/src/service/error.rs",
     "rewall-sys/src/wfp/mod.rs",
+    "rewall-ui/src/",
 ];
 
 /// Palabras que solo salen en un texto en español, además de las que llevan tilde o eñe.

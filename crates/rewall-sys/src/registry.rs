@@ -20,8 +20,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_WOW64_32KEY,
-    KEY_WOW64_64KEY, REG_SAM_FLAGS, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
-    RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    KEY_WOW64_64KEY, REG_OPTION_OPEN_LINK, REG_SAM_FLAGS, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
+    RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -46,7 +46,7 @@ const PROFILE_LIST_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Pr
 const APP_PATHS_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
 
 /// Una clave abierta, cerrada al soltarla.
-struct RegKey(HKEY);
+pub(crate) struct RegKey(HKEY);
 
 impl Drop for RegKey {
     fn drop(&mut self) {
@@ -57,14 +57,32 @@ impl Drop for RegKey {
 }
 
 impl RegKey {
+    /// La clave, para abrir una de dentro. Vale mientras viva `self`.
+    pub(crate) fn raw(&self) -> HKEY {
+        self.0
+    }
+
     /// Abre `path` bajo `parent`. `Ok(None)` si no existe.
-    fn open(parent: HKEY, path: &str, access: REG_SAM_FLAGS) -> Result<Option<Self>, WIN32_ERROR> {
+    pub(crate) fn open(
+        parent: HKEY,
+        path: &str,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Option<Self>, WIN32_ERROR> {
+        Self::open_with(parent, path, None, access)
+    }
+
+    fn open_with(
+        parent: HKEY,
+        path: &str,
+        options: Option<u32>,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Option<Self>, WIN32_ERROR> {
         let path = wide(path).ok_or(ERROR_FILE_NOT_FOUND)?;
         let mut key = HKEY::default();
         // SAFETY: `parent` es una clave predefinida o una abierta que vive más que esta
         // llamada, `path` termina en cero y `key` vive durante la llamada.
         let status =
-            unsafe { RegOpenKeyExW(parent, PCWSTR(path.as_ptr()), None, access, &mut key) };
+            unsafe { RegOpenKeyExW(parent, PCWSTR(path.as_ptr()), options, access, &mut key) };
         match status {
             ERROR_SUCCESS => Ok(Some(Self(key))),
             ERROR_FILE_NOT_FOUND => Ok(None),
@@ -72,8 +90,27 @@ impl RegKey {
         }
     }
 
+    /// Como [`Self::open`], pero si la última clave de `path` es un enlace del registro, abre el enlace y
+    /// no aquello a lo que apunta. Para lo que escribe otro usuario.
+    pub(crate) fn open_without_following(
+        parent: HKEY,
+        path: &str,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Option<Self>, WIN32_ERROR> {
+        Self::open_with(parent, path, Some(REG_OPTION_OPEN_LINK.0), access)
+    }
+
+    /// Borra **esta** clave, la del handle y no otra que ahora tenga su nombre. Falla si tiene subclaves.
+    pub(crate) fn delete(&self) -> Result<(), WIN32_ERROR> {
+        // SAFETY: la clave está abierta con `DELETE`; con un nombre vacío se borra ella.
+        match unsafe { RegDeleteKeyW(self.0, PCWSTR([0].as_ptr())) } {
+            ERROR_SUCCESS => Ok(()),
+            other => Err(other),
+        }
+    }
+
     /// Nombres de sus subclaves, como mucho `max`.
-    fn subkeys(&self, max: usize) -> Result<Vec<String>, WIN32_ERROR> {
+    pub(crate) fn subkeys(&self, max: usize) -> Result<Vec<String>, WIN32_ERROR> {
         let mut names = Vec::new();
         let mut buf = [0u16; MAX_KEY_NAME + 1];
         let mut index = 0u32;
@@ -113,7 +150,7 @@ impl RegKey {
 
     /// Un valor de texto (`REG_SZ` o `REG_EXPAND_SZ`, sin expandir), recortado a
     /// [`MAX_TEXT_CHARS`]. `Ok(None)` si no existe, es de otro tipo o es demasiado grande.
-    fn string(&self, value: &str) -> Result<Option<String>, WIN32_ERROR> {
+    pub(crate) fn string(&self, value: &str) -> Result<Option<String>, WIN32_ERROR> {
         let Some(value) = wide(value) else {
             return Ok(None);
         };

@@ -1,0 +1,27 @@
+[package]
+name = "rewall-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# La lógica vive en la biblioteca, que se testea con un servicio falso; `main.rs` solo la conecta con
+# el icono de bandeja y el pipe de verdad.
+[lib]
+name = "rewall_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rewall-ui"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rewall-model.workspace = true
+rewall-ipc.workspace = true
+rewall-sys = { workspace = true, features = ["ui"] }
+
+# Un servicio falso al otro lado de un pipe de verdad.
+[dev-dependencies]
+rewall-sys = { workspace = true, features = ["ui", "test-support"] }

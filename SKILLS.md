@@ -1585,30 +1585,42 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
 - **Comprobado**: 2026-12-22 (prompt 17c), Windows 11 y escala del 100 %.
 
 ### Bandeja: icono, menú y RAM
-- **Cuándo**: la parte residente de `rewall-ui` (prompt 30). El icono, en "Iconos: del SVG al `.ico`".
-- **Cómo** (`prototypes/ui/bandeja/src/`):
-  - Ventana oculta de nivel superior, `Shell_NotifyIconW` con `NOTIFYICON_VERSION_4` (el suceso va en
-    la parte baja de `lParam` y el punto, en `wParam`) y volver a poner el icono con el mensaje
-    `TaskbarCreated`, que no llega a las ventanas solo de mensajes.
-  - El color del icono va con la barra de tareas (`SystemUsesLightTheme`), no con las aplicaciones
-    (`AppsUseLightTheme`), y se repasa en `WM_SETTINGCHANGE`.
-  - **Menú propio**: `WS_POPUP` con `DWMSBT_TRANSIENTWINDOW`, `DWMWCP_ROUND` y el marco extendido.
-    Encima del acrílico, un tinte (`2C2C2C` al 60 % en oscuro, `F9F9F9` al 82 % en claro): sin él, en
-    claro sobre un fondo oscuro no se lee. Se cierra al perder el foco (`WM_ACTIVATE`).
-  - Se dibuja con GDI sobre una imagen de 32 bits, sin cargar Direct2D: el texto se pinta a cuatro
-    veces su tamaño, se reduce y se usa como cobertura, porque GDI no escribe el alfa.
+- **Cuándo**: cambiar `rewall-ui` o probarlo (prompts 30 a 32). El icono, en "Iconos: del SVG al `.ico`".
+- **Cómo** (`crates/rewall-sys/src/ui/`, tras la *feature* `ui`; la lógica y los textos, en `crates/rewall-ui`):
+  - Ventana oculta de nivel superior, `Shell_NotifyIconW` con `NOTIFYICON_VERSION_4` (el suceso va en la parte
+    baja de `lParam` y el punto, en `wParam`). El título de la ventana lleva el texto del icono: así se
+    comprueba desde fuera (`FindWindowW("ReWALL.Tray")` y `GetWindowTextW`).
+  - El menú se abre desde fuera mandando `WM_APP + 1` (`0x8001`) a esa ventana, con `lParam` = `0x007B`
+    (`WM_CONTEXTMENU`) y en `wParam` la esquina de abajo a la derecha.
+  - Menú propio: `WS_POPUP` con `DWMSBT_TRANSIENTWINDOW`, `DWMWCP_ROUND` y el marco extendido; encima del
+    acrílico, un tinte, o en claro no se lee. Se dibuja con GDI sobre una imagen de 32 bits.
+  - Accesible: `WM_GETOBJECT` con `UiaRootObjectId` devuelve un proveedor de UI Automation (`#[implement]`
+    pide `windows-core` como dependencia). Comprobarlo con `System.Windows.Automation`
+    (`AutomationElement::FromHandle`), que ve lo mismo que un lector.
+  - Para mirar el menú en cada estado, tema y escala sin ventana:
+    `cargo run -p rewall-ui --example preview -- <carpeta> [es|en]`.
+  - Para probar de punta a punta: `rewall service install` (administrador), abrir
+    `C:\Program Files\ReWALL\rewall-ui.exe` sin elevar (`explorer.exe <ruta>`), parar y arrancar el
+    servicio, y `cargo build -p rewall-ui --example provocar` + ejecutarlo como administrador para un
+    bloqueo que se avise. Un servicio colgado: `NtSuspendProcess` a `rewall-service`.
 - **Ojo**:
-  - `hbmpItem` de un menú nativo no se dibuja, y no avisa, si la imagen sigue seleccionada en un DC.
-  - El menú nativo en oscuro pide `SetPreferredAppMode` y `FlushMenuThemes`, los ordinales 135 y 136
-    de `uxtheme.dll`, sin documentar.
-  - Un menú propio no existe para los lectores de pantalla si no se le añade UI Automation.
-  - Si se mata el proceso, su icono puede quedarse en la barra: se cierra con `WM_CLOSE`.
-  - Windows guarda una entrada por cada `.exe` que pone un icono, en `HKCU\Control
-    Panel\NotifyIconSettings`, y no la borra: la desinstalación tiene que quitar la suya.
-- **Medido** (2026-12-22, `release`): sola en su `.exe`, 10,2 MB de *working set* y 1,7 privados;
-  en el `.exe` de Slint, 13,0 y 2,3. Tras abrir el menú, 14,9 y 16,7 MB, sin crecer con más
-  aperturas (30 seguidas en el primero). CPU 0 en 60 s.
-- **Comprobado**: 2026-12-22 (prompt 17), Windows 11 y escala del 100 %.
+  - Windows reenvía `TaskbarCreated` **también al cambiar la escala**, con el icono puesto: probar siempre
+    `NIM_MODIFY` y, si falla, `NIM_ADD`.
+  - Windows 11 pone cada icono nuevo en el desplegable de la bandeja: no sale en la barra hasta que el usuario
+    lo saca.
+  - Guarda una entrada por cada `.exe` que pone un icono en `HKCU\Control Panel\NotifyIconSettings` (las rutas
+    de Archivos de programa, como `{6D809377-…}\…`) y no la borra. Borrarla como administrador desde la
+    colmena de otro: `REG_OPTION_OPEN_LINK` y borrar el handle mirado; `RegDeleteTreeW` sigue enlaces del
+    registro.
+  - `cargo test` del binario no basta para las DLL: `crates/rewall-ui/tests/carga.rs` mira
+    `DependentLoadFlags` y planta DLL falsas al lado de una copia. `/DEPENDENTLOADFLAG` va en `build.rs` con
+    `cargo:rustc-link-arg-bins`; el `.res` del icono se escribe a mano y `link.exe` lo admite.
+  - Las ventanas de otra sesión no se ven con `EnumWindows`: al desinstalar, lo que no se cierra se termina
+    (con `SeDebugPrivilege` para los procesos de otros usuarios).
+  - `Select-Object -First 1` sobre la salida de un script que captura la pantalla lo corta antes de guardar.
+- **Medido** (2026-12-23, `release`, Windows 11, 100 %): 11,4 MB (1,4 privados), 17,3 tras abrir el menú y sin
+  crecer en diez aperturas; 16 ms de CPU en 60 s.
+- **Comprobado**: 2026-12-23 (prompt 30).
 
 ### Iconos: del SVG al `.ico`, y que se lean a 16 px
 - **Cuándo**: cambiar el logo o añadir un estado a la bandeja (R43).
