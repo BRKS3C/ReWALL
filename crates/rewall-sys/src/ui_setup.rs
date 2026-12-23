@@ -20,8 +20,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Registry::{
-    HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_QUERY_VALUE, KEY_READ, KEY_WRITE, REG_SZ,
-    RegDeleteKeyValueW, RegDeleteTreeW, RegSetKeyValueW,
+    HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_QUERY_VALUE, KEY_READ, REG_SAM_FLAGS, REG_SZ,
+    RegDeleteKeyValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
@@ -46,6 +46,8 @@ const APPROVED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Star
 const NOTIFY_ICONS: &str = r"Control Panel\NotifyIconSettings";
 /// `FOLDERID_ProgramFilesX64`, como lo escribe Windows en [`NOTIFY_ICONS`].
 const PROGRAM_FILES_ID: &str = "{6D809377-6AF0-444B-8957-A3773F02200E}";
+/// El derecho `DELETE` sobre una clave.
+const KEY_DELETE: REG_SAM_FLAGS = REG_SAM_FLAGS(0x0001_0000);
 /// Perfiles cargados y iconos de cada uno: de sobra, y no se recorre sin fin.
 const MAX_ENTRIES: usize = 4096;
 
@@ -138,22 +140,20 @@ pub fn forget_tray_icon(program: &Path) -> Result<(), ProbeReason> {
     for user in users.subkeys(MAX_ENTRIES).map_err(failed)? {
         let path = format!(r"{user}\{NOTIFY_ICONS}");
         // El de un usuario que no se puede abrir (o sin iconos) se deja.
-        let Ok(Some(icons)) = RegKey::open(HKEY_USERS, &path, KEY_READ | KEY_WRITE) else {
+        let Ok(Some(icons)) = RegKey::open(HKEY_USERS, &path, KEY_READ) else {
             continue;
         };
         for entry in icons.subkeys(MAX_ENTRIES).map_err(failed)? {
-            let Ok(Some(icon)) = RegKey::open(icons.raw(), &entry, KEY_QUERY_VALUE) else {
+            // La colmena es de su usuario, que puede poner un enlace hacia cualquier clave: no se sigue, y
+            // se borra la misma clave que se ha mirado, sin nada de dentro.
+            let access = KEY_QUERY_VALUE | KEY_DELETE;
+            let Ok(Some(icon)) = RegKey::open_without_following(icons.raw(), &entry, access) else {
                 continue;
             };
             let stored = icon.string("ExecutablePath").ok().flatten();
-            drop(icon);
-            if stored.is_none_or(|stored| !is_program(&stored, program, program_files.as_deref())) {
-                continue;
+            if stored.is_some_and(|stored| is_program(&stored, program, program_files.as_deref())) {
+                first_error = first_error.and(icon.delete().map_err(failed));
             }
-            let entry = wide(&entry).ok_or(ProbeReason::NulInPath)?;
-            // SAFETY: la clave está abierta con permiso de escritura y el nombre termina en cero.
-            let code = unsafe { RegDeleteTreeW(icons.raw(), PCWSTR(entry.as_ptr())) };
-            first_error = first_error.and(done(code));
         }
     }
     first_error
@@ -333,6 +333,137 @@ mod tests {
         assert_eq!(autostart(name), Ok(None));
         let program = Path::new(r"C:\no\existe\rewall-ui-test.exe");
         assert_eq!(close_running(program, Duration::ZERO), Ok(0));
+    }
+
+    /// Claves de registro de prueba en la colmena de este usuario, volátiles.
+    mod keys {
+        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_LINK, REG_OPEN_CREATE_OPTIONS,
+            REG_OPTION_CREATE_LINK, REG_OPTION_OPEN_LINK, REG_OPTION_VOLATILE, REG_SZ, RegCloseKey,
+            RegCreateKeyExW, RegDeleteKeyW, RegOpenKeyExW, RegSetValueExW,
+        };
+        use windows::core::{PCWSTR, w};
+
+        use crate::wide;
+
+        fn create(path: &str, options: REG_OPEN_CREATE_OPTIONS) -> HKEY {
+            let path = wide(path).unwrap();
+            let mut key = HKEY::default();
+            // SAFETY: textos terminados en cero y una salida válida.
+            let code = unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(path.as_ptr()),
+                    None,
+                    None,
+                    options,
+                    KEY_ALL_ACCESS,
+                    None,
+                    &mut key,
+                    None,
+                )
+            };
+            assert_eq!(code, ERROR_SUCCESS, "se crea la clave");
+            key
+        }
+
+        fn set(
+            key: HKEY,
+            name: PCWSTR,
+            kind: windows::Win32::System::Registry::REG_VALUE_TYPE,
+            data: &[u16],
+        ) {
+            let bytes: Vec<u8> = data.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+            // SAFETY: la clave está abierta y el nombre termina en cero.
+            let code = unsafe { RegSetValueExW(key, name, None, kind, Some(&bytes)) };
+            assert_eq!(code, ERROR_SUCCESS, "se escribe");
+            // SAFETY: la abrió `create` y no se usa más.
+            let _ = unsafe { RegCloseKey(key) };
+        }
+
+        pub fn with_program(path: &str, program: &str) {
+            let data = wide(program).unwrap();
+            set(
+                create(path, REG_OPTION_VOLATILE),
+                w!("ExecutablePath"),
+                REG_SZ,
+                &data,
+            );
+        }
+
+        /// Un enlace del registro en `path` hacia `target`, una ruta del núcleo (`\Registry\…`).
+        pub fn link(path: &str, target: &str) {
+            let options = REG_OPEN_CREATE_OPTIONS(REG_OPTION_VOLATILE.0 | REG_OPTION_CREATE_LINK.0);
+            // Sin el cero del final.
+            let data: Vec<u16> = target.encode_utf16().collect();
+            set(
+                create(path, options),
+                w!("SymbolicLinkValue"),
+                REG_LINK,
+                &data,
+            );
+        }
+
+        fn open(path: &str) -> Option<HKEY> {
+            let path = wide(path).unwrap();
+            let mut key = HKEY::default();
+            // SAFETY: textos terminados en cero y una salida válida.
+            let code = unsafe {
+                RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(path.as_ptr()),
+                    Some(REG_OPTION_OPEN_LINK.0),
+                    KEY_ALL_ACCESS,
+                    &mut key,
+                )
+            };
+            (code == ERROR_SUCCESS).then_some(key)
+        }
+
+        pub fn exists(path: &str) -> bool {
+            open(path)
+                // SAFETY: recién abierta.
+                .map(|key| unsafe { RegCloseKey(key) })
+                .is_some()
+        }
+
+        /// Borra la clave o el propio enlace, sin seguirlo.
+        pub fn remove(path: &str) {
+            if let Some(key) = open(path) {
+                // SAFETY: la clave está abierta; con un nombre vacío se borra ella.
+                unsafe {
+                    let _ = RegDeleteKeyW(key, w!(""));
+                    let _ = RegCloseKey(key);
+                }
+            }
+        }
+    }
+
+    /// La colmena de un usuario la escribe él: un enlace suyo hacia otra clave no puede hacer que el
+    /// administrador que desinstala la borre.
+    #[test]
+    fn al_olvidar_un_icono_no_se_sigue_un_enlace_del_registro() {
+        let id = std::process::id();
+        let program = PathBuf::from(format!(r"C:\ReWALL-test-{id}\rewall-ui.exe"));
+        let target = format!(r"Software\ReWALL-test-enlace-{id}");
+        let link = format!(r"{NOTIFY_ICONS}\ReWALL-test-enlace-{id}");
+        let plain = format!(r"{NOTIFY_ICONS}\ReWALL-test-normal-{id}");
+        let user = crate::token::Token::of_this_process()
+            .and_then(|token| token.user())
+            .unwrap();
+        keys::with_program(&target, &program.to_string_lossy());
+        keys::with_program(&plain, &program.to_string_lossy());
+        keys::link(&link, &format!(r"\Registry\User\{user}\{target}"));
+
+        let forgotten = forget_tray_icon(&program);
+        let left = (keys::exists(&plain), keys::exists(&target));
+        for key in [&link, &plain, &target] {
+            keys::remove(key);
+        }
+        assert_eq!(forgotten, Ok(()));
+        assert!(!left.0, "no borra la entrada del programa");
+        assert!(left.1, "ha seguido el enlace y ha borrado lo de otro sitio");
     }
 
     #[test]
