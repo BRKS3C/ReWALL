@@ -11,10 +11,9 @@ use windows::Data::Xml::Dom::{IXmlNode, XmlDocument};
 use windows::UI::Notifications::{NotificationData, ToastNotification, ToastNotificationManager};
 use windows::Win32::Foundation::{CLASS_E_NOAGGREGATION, E_POINTER};
 use windows::Win32::System::Com::{
-    CLSCTX_LOCAL_SERVER, CoRegisterClassObject, CoRevokeClassObject, IClassFactory,
-    IClassFactory_Impl, REGCLS_MULTIPLEUSE,
+    CLSCTX_LOCAL_SERVER, CoIncrementMTAUsage, CoRegisterClassObject, CoRevokeClassObject,
+    IClassFactory, IClassFactory_Impl, REGCLS_MULTIPLEUSE,
 };
-use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::Notifications::{
     INotificationActivationCallback, INotificationActivationCallback_Impl,
     NOTIFICATION_USER_INPUT_DATA,
@@ -132,11 +131,14 @@ impl Toasts {
     }
 }
 
-/// Prepara este hilo para hablar con Windows de avisos. Hay que llamarla en los hilos que no sean el
-/// de la interfaz, una vez.
+/// Prepara el proceso para hablar con Windows de avisos desde hilos que no sean el de la interfaz.
+///
+/// Mantiene el apartamento multihilo mientras viva el proceso, en lugar de iniciarlo en cada hilo: Windows
+/// guarda la fábrica de cada clase de WinRT, y si al acabar un hilo se desmontara su apartamento, el
+/// siguiente que la usara caería con una violación de acceso.
 pub fn init_notification_thread() {
-    // SAFETY: sin punteros. Que ya estuviera iniciado no es un fallo.
-    let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+    // SAFETY: sin punteros. La referencia no se suelta nunca, a propósito.
+    let _ = unsafe { CoIncrementMTAUsage() };
 }
 
 /// Lee lo que dice el clic, hasta [`MAX_ARGUMENTS`]. `None` si no hay nada o es más largo.
@@ -323,6 +325,20 @@ mod tests {
         });
         assert!(!text.contains("<actions"), "{text}");
         assert!(!text.contains("launch="), "{text}");
+    }
+
+    /// Windows guarda en memoria la fábrica de cada clase de WinRT: si al acabar el hilo que la usó se
+    /// desmontara su apartamento, el siguiente que la usara caería con una violación de acceso.
+    #[test]
+    fn siguen_funcionando_cuando_acaba_el_hilo_que_los_uso() {
+        for _ in 0..3 {
+            std::thread::spawn(|| {
+                init_notification_thread();
+                document(&toast()).expect("se escribe");
+            })
+            .join()
+            .expect("acaba");
+        }
     }
 
     #[test]
