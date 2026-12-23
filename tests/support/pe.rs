@@ -1,7 +1,7 @@
 //! Lo justo para leer un PE de 64 bits en los tests de los programas de ReWALL (`#[path]`): sus directorios de
 //! datos y las DLL que importa.
 
-#![allow(dead_code)]
+#![allow(dead_code, clippy::unwrap_used)]
 
 use std::path::Path;
 
