@@ -1,5 +1,6 @@
 //! Lo que la interfaz hace consigo misma al arrancar.
 
+use std::os::windows::ffi::OsStringExt as _;
 use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HLOCAL, LocalFree};
@@ -15,12 +16,31 @@ use windows::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories, SetDllDirectoryW,
 };
 use windows::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    SetProcessWorkingSetSize,
+    CreateMutexW, GetCurrentProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, SetProcessWorkingSetSize,
 };
 use windows::core::{HSTRING, PWSTR, w};
 
 use crate::token::Token;
+
+/// El archivo que se está ejecutando, sin los enlaces por los que se lanzara.
+pub fn own_image() -> std::io::Result<std::path::PathBuf> {
+    // La ruta más larga que admite Windows.
+    let mut path = vec![0u16; 32_768];
+    let mut length = path.len() as u32;
+    // SAFETY: el pseudo-handle de este proceso; `path` tiene el sitio que dice `length`, que vuelve con
+    // lo que se ha escrito, sin el cero.
+    unsafe {
+        QueryFullProcessImageNameW(
+            GetCurrentProcess(),
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &raw mut length,
+        )
+    }?;
+    path.truncate(length as usize);
+    Ok(std::ffi::OsString::from_wide(&path).into())
+}
 
 /// Desde ahora, las DLL que se carguen salen solo de System32: ni de la carpeta del programa ni de la actual.
 ///
@@ -231,6 +251,49 @@ mod tests {
     #[test]
     fn los_tests_corren_con_integridad_media_o_mas() {
         assert!(has_medium_integrity());
+    }
+
+    /// La bandeja abre la ventana lanzándose a sí misma. Si la lanzaron por un enlace (D26), quien manda en
+    /// su carpeta puede cambiarlo después: hay que lanzar el archivo que se está ejecutando, no el camino.
+    #[test]
+    fn la_imagen_propia_no_pasa_por_el_enlace_por_el_que_se_lanzo() {
+        const CHILD: &str = "REWALL_TEST_OWN_IMAGE";
+        if std::env::var_os(CHILD).is_some() {
+            println!("IMAGE={}", own_image().expect("se sabe").display());
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ReWALL-test-image-{}", std::process::id()));
+        let (real, link) = (dir.join("real"), dir.join("link"));
+        std::fs::create_dir_all(&real).expect("se crea");
+        let copy = real.join("copia.exe");
+        std::fs::copy(std::env::current_exe().expect("este programa"), &copy).expect("se copia");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &real])
+            .output()
+            .expect("cmd");
+        assert!(made.status.success(), "{made:?}");
+        let output = std::process::Command::new(link.join("copia.exe"))
+            .args([
+                "--exact",
+                "ui::process::tests::la_imagen_propia_no_pasa_por_el_enlace_por_el_que_se_lanzo",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("arranca");
+        let expected = std::fs::canonicalize(&copy).expect("existe");
+        // Quita el enlace sin tocar lo de dentro, y después lo demás.
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = String::from_utf8_lossy(&output.stdout);
+        let image = text
+            .lines()
+            .find_map(|line| line.split_once("IMAGE=").map(|(_, path)| path.to_owned()))
+            .unwrap_or_else(|| panic!("{text}"));
+        let expected = expected.display().to_string();
+        let expected = expected.trim_start_matches(r"\\?\");
+        assert_eq!(image.to_lowercase(), expected.to_lowercase());
     }
 
     #[test]

@@ -17,7 +17,7 @@ use rewall_sys::ui::{
     self, Appearance, HighContrast, HostEvent, Rgb, SingleInstance, WINDOW_CLASS, WindowHost,
     allow_service_to_identify, has_medium_integrity,
 };
-use rewall_ui::browse::{Browser, Screen};
+use rewall_ui::browse::{self, Browser, Screen};
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
 use rewall_ui::palette::{Color, Palette, System};
@@ -276,7 +276,12 @@ impl Timer for Clock {
 /// Atiende lo que pide la ventana, fuera del hilo de la interfaz.
 fn serve(commands: Receiver<Command>, window: Weak<AppWindow>, failed: Arc<AtomicBool>) {
     let service = Pipe::new(Endpoint::rewall());
+    let mut read: Option<Instant> = None;
     while let Ok(first) = commands.recv() {
+        // Los avisos pueden llegar sin parar: entre una lectura y otra pasa un rato. Silenciar no espera.
+        if let (Command::Reload, Some(read)) = (&first, read) {
+            thread::sleep(browse::pause(read.elapsed()));
+        }
         // Varios avisos seguidos son una sola lectura.
         let mut reload = false;
         let mut mute_failed = false;
@@ -293,6 +298,7 @@ fn serve(commands: Receiver<Command>, window: Weak<AppWindow>, failed: Arc<Atomi
             continue;
         }
         let history = service.history();
+        read = Some(Instant::now());
         failed.store(history.is_err(), Ordering::Relaxed);
         let shown = window.upgrade_in_event_loop(move |window| {
             update(&window, |browser| {

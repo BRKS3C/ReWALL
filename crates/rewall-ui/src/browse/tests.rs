@@ -497,3 +497,14 @@ fn si_el_servicio_se_va_a_media_lectura_no_se_da_por_bueno() {
     });
     assert_eq!(result.map(|h| h.entries.len()), Err(Down::Stopped));
 }
+
+#[test]
+fn entre_dos_lecturas_del_historial_pasa_un_rato() {
+    use std::time::Duration;
+
+    assert_eq!(pause(Duration::ZERO), BETWEEN_READS);
+    assert_eq!(pause(BETWEEN_READS / 4), BETWEEN_READS * 3 / 4);
+    assert_eq!(pause(BETWEEN_READS), Duration::ZERO);
+    assert_eq!(pause(Duration::from_secs(3600)), Duration::ZERO);
+    assert!(BETWEEN_READS >= Duration::from_secs(2));
+}

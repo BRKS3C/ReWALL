@@ -15,7 +15,8 @@ use rewall_model::identity::{TOAST_ACTIVATOR, TOAST_AUMID};
 use rewall_sys::pipe::Endpoint;
 use rewall_sys::ui::{
     self, App, Flow, SingleInstance, ToastActivator, Toasts, View, Waker, allow_foreground,
-    allow_service_to_identify, has_medium_integrity, init_notification_thread, release_memory,
+    allow_service_to_identify, has_medium_integrity, init_notification_thread, own_image,
+    release_memory,
 };
 use rewall_ui::args;
 use rewall_ui::link::{self, Timer};
@@ -163,7 +164,8 @@ fn act(clicks: Receiver<Activation>, toasts: Toasts, lang: Lang) {
 /// Abre la ventana en otro proceso de este programa, que termina al cerrarla. Si ya hay una, la nueva le pide
 /// que enseñe ese bloqueo.
 fn open_window(block: Option<BlockId>) {
-    let Ok(program) = std::env::current_exe() else {
+    // El archivo que está en marcha, no el camino por el que se lanzó (D26): un enlace se puede cambiar.
+    let Ok(program) = own_image() else {
         return;
     };
     let id = block.map(|id| id.0.to_string());

@@ -3,6 +3,7 @@
 //! Windows.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use rewall_diag::{
     Diagnosis, Explanation, IdentityStatus, TextOptions, app_id_key, display_text, explanation,
@@ -17,6 +18,15 @@ use crate::texts::{self, window as words};
 pub const MAX_ENTRIES: usize = 2000;
 /// Que un servicio que no acabara nunca de dar páginas no cuelgue la ventana.
 const MAX_PAGES: usize = 64;
+
+/// Lo que pasa como poco entre dos lecturas del historial: los avisos los puede provocar cualquiera y cada
+/// lectura gasta lo que este usuario puede pedir al servicio.
+pub const BETWEEN_READS: Duration = Duration::from_secs(2);
+
+/// Lo que hay que esperar para volver a leer, si la última lectura fue hace `since`.
+pub fn pause(since: Duration) -> Duration {
+    BETWEEN_READS.saturating_sub(since)
+}
 
 /// El historial, juntado de sus páginas.
 #[derive(Debug, Clone, Default, PartialEq)]

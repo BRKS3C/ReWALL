@@ -16,7 +16,7 @@ mod window;
 
 pub use menu::{Picture, picture};
 pub use process::{
-    SingleInstance, allow_service_to_identify, has_medium_integrity, release_memory,
+    SingleInstance, allow_service_to_identify, has_medium_integrity, own_image, release_memory,
     restrict_dll_search,
 };
 pub use toast::{Toast, ToastActivator, Toasts, init_notification_thread};

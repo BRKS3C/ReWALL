@@ -1,6 +1,7 @@
 //! El servicio de verdad, por su named pipe. El cliente del pipe comprueba antes de nada que al otro lado
 //! está el servicio de ReWALL.
 
+use std::thread;
 use std::time::Duration;
 
 use rewall_ipc::client::{handshake, read_notice, read_response, send_change, send_query};
@@ -13,6 +14,11 @@ use rewall_sys::pipe::{ConnectError, Endpoint, PipeClient};
 use crate::browse::{History, collect};
 use crate::link::{Notices, Service};
 use crate::state::Down;
+
+/// Con el servicio ocupado, lo que se espera antes de volver a pedir una página, y cuántas veces: en ese
+/// tiempo el usuario recupera de sobra lo que puede pedir.
+const BUSY_WAIT: Duration = Duration::from_millis(500);
+const BUSY_TRIES: usize = 30;
 
 /// Lo que tiene el servicio para cada paso de la conversación.
 const LIMIT: Duration = Duration::from_secs(5);
@@ -45,10 +51,15 @@ impl Pipe {
                 from,
                 limit: PageLimit::MAX,
             };
-            match self.ask(&query)?.1 {
-                Response::History(page) => Ok(page),
-                _ => Err(Down::Unresponsive),
+            for _ in 0..BUSY_TRIES {
+                match self.ask(&query)?.1 {
+                    Response::History(page) => return Ok(page),
+                    // Contesta: se le deja respirar y se vuelve a pedir.
+                    Response::Refused(Refusal::Busy) => thread::sleep(BUSY_WAIT),
+                    _ => break,
+                }
             }
+            Err(Down::Unresponsive)
         })
     }
 

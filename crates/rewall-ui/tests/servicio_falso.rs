@@ -216,6 +216,35 @@ fn lee_el_historial_para_la_ventana() {
     );
 }
 
+/// Cualquiera puede provocar avisos seguidos, y leer el historial gasta el presupuesto del usuario: que
+/// el servicio diga que está ocupado no es que no conteste.
+#[test]
+fn si_el_servicio_esta_ocupado_se_vuelve_a_pedir_la_pagina() {
+    let endpoint = endpoint("ocupado");
+    let mut server = PipeServer::for_tests(&endpoint, 4, 4).expect("se crea el pipe");
+    let service = thread::spawn(move || {
+        let page = HistoryPage {
+            entries: vec![entry(2, Some(PROGRAM))],
+            ..HistoryPage::default()
+        };
+        let answers = [
+            Response::Refused(Refusal::Busy),
+            Response::Refused(Refusal::Busy),
+            Response::History(page),
+        ];
+        for answer in answers {
+            let mut connection = server.accept().expect("conecta").expect("sin parar");
+            handshake(&mut connection.within(LIMIT)).expect("saluda");
+            read_request(&mut connection.within(LIMIT)).expect("pregunta");
+            send_response(&mut connection.within(LIMIT), &answer).expect("contesta");
+            connection.finish(Duration::from_secs(1));
+        }
+    });
+    let history = Pipe::new(endpoint).history().expect("se lee al final");
+    assert_eq!(history.entries.len(), 1);
+    service.join().expect("acaba");
+}
+
 /// El bloqueo ya no está (sale el siguiente), no hay ruta o no hay nada: no se pide ningún cambio.
 #[test]
 fn sin_ese_bloqueo_no_se_silencia_otro() {
