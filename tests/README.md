@@ -29,8 +29,10 @@ Detalle en `CLAUDE.md`, "Se adapta el programa a los tests, no los tests al prog
 
 Los **tests unitarios** no van aquí. En Rust viven junto al código que prueban, en un módulo
 `#[cfg(test)] mod tests` dentro del mismo archivo, y nunca necesitan administrador. Tampoco va aquí
-`crates/rewall-cli/tests/binario.rs`, que lanza `rewall.exe`: Cargo solo dice dónde está el binario a
-los tests de su propio crate.
+`crates/rewall-cli/tests/binario.rs`, que lanza `rewall.exe`, ni `crates/rewall-ui/tests/`
+(`carga.rs`, de dónde carga sus DLL `rewall-ui.exe`, y `servicio_falso.rs`, su conexión contra un
+servicio falso por un pipe de verdad): Cargo solo dice dónde está el binario a los tests de su propio
+crate.
 
 Esta carpeta es un crate miembro del workspace, `rewall-tests` (`tests/Cargo.toml`), para que
 `cargo test --workspace` ejecute `integration/` (el test `integration`, con su raíz en
@@ -70,12 +72,13 @@ podrían interferir entre sí.
 Claude Code no se ejecuta elevado y el usuario no quiere aceptar avisos de UAC. Claude los
 lanza con la tarea de administrador (`SKILLS.md`, "Ejecutar como administrador sin aviso de
 UAC") mediante `tests/admin/run-admin-tests.ps1` (solo ASCII). Ese script compila antes
-`rewall.exe` (`cargo build -p rewall-cli`: el test de `rewall why --watch` lo lanza como
-proceso aparte), ejecuta
+`rewall.exe`, `rewall-service.exe` y `rewall-ui.exe` (los lanza el test de `rewall why --watch` y los
+instalan los del servicio), ejecuta
 `cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture` con la
 salida en `target\admin-tests.log` y después hace la comprobación de restos (ver "Los tests
 que crean filtros usan sesiones WFP dinámicas") y la de certificados de prueba
-(`certificados-de-prueba.ps1 -Action Comprobar`, abajo), cuyos resultados añade al final del log
+(`certificados-de-prueba.ps1 -Action Comprobar`, abajo) y la de la interfaz (arranques con la sesión e
+iconos de bandeja apuntados de `ReWALL-test*`), cuyos resultados añade al final del log
 (`RESTOS: …`). Sale con el código de cargo si algún test falla, con 1 si quedan restos o no se
 pudieron comprobar y con 0 si todo va bien.
 
@@ -83,7 +86,7 @@ Se compila antes como usuario normal, se lanza desde una consola normal y despu�
 log:
 
 ```powershell
-cargo build -p rewall-cli -p rewall-service
+cargo build -p rewall-cli -p rewall-service -p rewall-ui
 cargo test -p rewall-tests --features admin-tests --no-run
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 Get-Content target\admin-tests.log -Tail 40

@@ -465,6 +465,17 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 
 - Una parte residente mínima: icono de bandeja (`Shell_NotifyIconW`) y avisos *toast* (WinRT,
   con un AUMID registrado ⚠️). Arranca con la sesión del usuario.
+- **La bandeja, hecha en el prompt 30** (`crates/rewall-ui` y `rewall_sys::ui`):
+  - Estados: funcionando, con bloqueos nuevos (hasta que se cierra el menú; a partir de 99, «más de 99») y
+    servicio parado, que no responde o de otra versión. Mientras no se sabe, tampoco parece que va bien.
+  - Conexión: una suscrita a los avisos, que se rehace a 1, 2, 4… 30 s, y cada 30 s una pregunta barata en
+    otra: un servicio colgado se dice en ese plazo.
+  - El menú propio (D23) tiene estado, «Abrir ReWALL» (desactivado hasta el prompt 32) y «Salir»; con
+    ratón, teclado y UI Automation, y con contraste alto, los colores del usuario. Hasta que haya ventana,
+    el clic izquierdo también abre el menú.
+  - `rewall service install` la copia y la deja en `HKLM\…\Run`; `uninstall` la cierra y borra su arranque
+    y lo que Windows apuntó de su icono en los usuarios con sesión.
+  - Medido: 11,4 MB (1,4 de *working set* privado) y 17,3 tras abrir el menú, sin crecer; 16 ms de CPU en 60 s.
 - Los avisos ofrecen "Permitir siempre", "Permitir hasta reiniciar", "Mantener bloqueado" y
   "Ver por qué" (los botones de acción llegan con las fases 3 y 4).
 - La ventana, en **Slint** (D1), se abre bajo demanda como otro proceso del mismo
@@ -562,6 +573,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D21**: el historial del servicio guarda 30 días o 10 MB, lo que llegue antes | Aprobado por el usuario con el desglose (prompt 15) |
 | 2026-12-22 | **D1**: la ventana se hace con **Slint**. La bandeja y los avisos siguen en Win32 nativo, en el mismo `rewall-ui.exe`; la ventana es otro proceso, bajo demanda | Decisión del usuario (prompt 17): quiere un diseño muy moderno, con estilo y fondos propios (R43, R44). Medido, mediana de 7: arranque 209 ms (egui 174, Win32 52), RAM 83 MB (66, 29), `.exe` 11,8 MB (5,9 y 0,3), CPU en reposo 0. La bandeja en ese `.exe` ocupa 13 MB, y 17 tras abrir el menú (R35). Se usa con la licencia gratuita, que obliga a citar a Slint en "Acerca de" (prompt 32) |
 | 2026-12-22 | **D23**: el menú de la bandeja es **propio, con acrílico** y aspecto de Windows 11, no el nativo | Recomendación del prompt 17, coherente con el diseño moderno que pide el usuario; él no se pronunció sobre el menú, así que se le confirma con las capturas del prompt 30. El nativo se ve más antiguo y su modo oscuro usa funciones sin documentar; a cambio, al propio hay que darle accesibilidad |
+| 2026-12-23 | **D23**, hecha: el menú propio con acrílico. El usuario aprobó de antemano el prompt 30 (dijo «apruebo todo»), antes de ver las capturas | Petición del usuario |
 | 2026-12-22 | **D24**: el logo es un **escudo atravesado por un pulso** que acaba en el cursor de una terminal (`assets/logo/`). Verde de marca: `#1EDC7E` en oscuro, con texto `#04140C`, y `#007A41` en claro, con texto blanco | Decisión del usuario, que mandó su lámina; sustituye a la sirena que había elegido Claude por encargo suyo. En la bandeja, el estado lo dicen un disco («!» o «×») y el escudo, que con el servicio parado sale hueco y con el pulso plano: cambia la silueta, no solo el color |
 | 2026-12-22 | **D25**: la ventana lleva un **tema propio** (negro verdoso, tarjetas casi opacas con bordes finos en verde, datos técnicos en Cascadia Mono y, si no está, Consolas) y siete fondos: `muro` (**de fábrica**), `radar`, `rejilla`, `circuito`, `lluvia`, `terminal` y `sistema`. `sistema` es el de Windows, en claro u oscuro; los demás van siempre con el tema propio. El **acento es el verde de marca** en todos, no el de Windows. **Ningún fondo se mueve**: cada uno es una imagen quieta, la de las capturas del prototipo, y no hay ajuste de movimiento | Los eligió Claude por encargo del usuario; **que no sean animados es decisión del usuario** (2026-12-22), que cambia la primera versión, en la que se movían con la ventana a la vista. Contraste de 6,6:1 o más en el tema propio y 4,8:1 en el claro; quietos, no gastan CPU ni GPU. `muro` es de fábrica porque cuenta lo que hace ReWALL: paquetes que pasan y paquetes bloqueados. El acento de Windows (lila en este PC) desentona con el verde. Medidas y capturas, en `prototypes/ui/README.md` de `proto/ui` |
 | 2026-12-22 | **D26**: la interfaz instalada vale para pedir cambios aunque se lance **a través de un enlace** (simbólico o *junction*). No valen una copia, un enlace duro ni un programa que se cambie después por un enlace | Aprobado por el usuario. El proceso es la interfaz instalada: Windows da su ruta de verdad y el servicio no tiene una forma fiable de distinguirlo. Que no cargue DLL de la carpeta del enlace lo hace la interfaz (prompt 30) |

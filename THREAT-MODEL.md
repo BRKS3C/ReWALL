@@ -8,6 +8,7 @@ de los prompts 14c1 a 14c6 (I39–I43 y los cambios de I1, I5, I13, I23, I24, I2
 I37 e I38), y también la superficie S7, N2 y los cambios de System, W1, S2 e I46 (prompt 23).
 El 2026-12-23 (prompt 29b) aprobó lo que añade el servicio: System, P2, A9, A10, las superficies S8 a
 S11 (I59–I77), los cambios de I9, I10, I28, I47, G1 y S7, y la ampliación de N2.
+Lo del prompt 30 (S12, I78–I84 y los añadidos de S9 y G1) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -497,6 +498,15 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-service/src/setup/mod.rs` `uninstall`, `remove_folder`.
 - límite: quien pueda cambiar los programas de al lado de `rewall.exe` ya puede cambiar `rewall.exe`.
 - sinks: `CreateServiceW`, la copia a `%ProgramFiles%` y el borrado de archivos y del servicio.
+- additions (prompt 30) (assumed): la interfaz arranca con la sesión por `HKLM\…\Run`, con la ruta entre
+  comillas, y al quitarla solo se borra si es la nuestra; para cerrarla se usa `SeDebugPrivilege` y solo
+  se toca un proceso cuyo ejecutable es el instalado. I81 e I82, abajo.
+  - I81 (assumed) En la colmena de un usuario, que manda él, no se sigue un enlace del registro y se borra
+    exactamente la clave que se ha mirado, sin nada de dentro. Enforced:
+    `crates/rewall-sys/src/ui_setup.rs` `forget_tray_icon`, `crates/rewall-sys/src/registry.rs`
+    `RegKey::open_without_following`, `RegKey::delete`.
+  - I82 (assumed) Nada de lo que haga un usuario sin administrador en su colmena hace fallar la
+    desinstalación. Enforced: `crates/rewall-sys/src/ui_setup.rs` `forget_tray_icon`.
 
 ### S10 Historial del servicio (prompt 26)
 - paths: `crates/rewall-service/src/history/**`, `crates/rewall-sys/src/private_folder.rs`
@@ -537,12 +547,36 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     Enforced: `crates/rewall-service/src/collection.rs` `note_was_off`, `restore`.
 - sinks: `set_event_collection`, el historial (S10) y los avisos (S8).
 
+### S12 La interfaz `rewall-ui.exe`: icono de bandeja y menú (prompt 30) (assumed)
+- paths: `crates/rewall-ui/src/**`, `crates/rewall-sys/src/ui/**`, `crates/rewall-ui/build.rs`
+- reached by: P2 (mensajes de ventana y UI Automation desde la misma sesión), P1 y P2 (la carpeta desde
+  la que se lanza, D26), y el servicio
+- input: los avisos del servicio, los mensajes a sus ventanas, las preguntas de UI Automation y las DLL
+  que haya donde se lanza.
+- invariants:
+  - I78 (assumed) Solo carga DLL de System32, las importadas y las que se carguen después, y lleva el
+    manifiesto dentro. Enforced: `crates/rewall-ui/build.rs` (`/DEPENDENTLOADFLAG:0x800`,
+    `/MANIFEST:EMBED`), `crates/rewall-sys/src/ui/process.rs` `restrict_dll_search`.
+  - I79 (assumed) De un aviso solo usa cuántos bloqueos trae: ningún texto de fuera se pinta ni llega al
+    icono. Enforced: `crates/rewall-ui/src/state.rs` `blocks_in`, `crates/rewall-ui/src/view.rs` `view`.
+  - I80 (assumed) Sin una conexión con el servicio que conteste, el icono y su texto lo dicen. Enforced:
+    `crates/rewall-ui/src/state.rs` `State::status`, `crates/rewall-ui/src/link.rs` `check`.
+  - I83 (assumed) El código de la interfaz no tiene `unsafe`: está en `rewall-sys`, tras la *feature*
+    `ui`, que el servicio no activa. Enforced: `crates/rewall-ui/src/lib.rs` `#![deny(unsafe_code)]` y
+    `#[forbid(unsafe_code)]` en cada módulo.
+  - I84 (assumed) Una sola interfaz por sesión. Enforced: `crates/rewall-sys/src/ui/process.rs`
+    `SingleInstance::acquire`.
+- límite: un programa de la misma cuenta puede cerrarla, abrir su menú o elegir sus órdenes (N2). Hoy las
+  órdenes no cambian nada; las que añadan los prompts 31 y 32 cuentan con ello (D11).
+- sinks: `Shell_NotifyIconW`, el menú y, desde los prompts 31 y 32, los cambios que pida al servicio.
+
 ## Global invariants
 - G1 Solo `rewall-sys` tiene `unsafe`; los demás crates lo prohíben. Enforced:
   `#![forbid(unsafe_code)]` en `crates/rewall-model/src/lib.rs`, `crates/rewall-netsh/src/lib.rs`,
   `crates/rewall-diag/src/lib.rs`, `crates/rewall-ipc/src/lib.rs` (assumed),
   `crates/rewall-service/src/lib.rs`, `crates/rewall-service/src/main.rs`,
-  `crates/rewall-cli/src/lib.rs` y `crates/rewall-cli/src/main.rs`.
+  `crates/rewall-cli/src/lib.rs` y `crates/rewall-cli/src/main.rs`; `rewall-ui` lo niega (I83)
+  (assumed).
 - G2 `SystemProbe` nunca toca la red, y "no se pudo comprobar" (`ProbeError`) no es lo mismo que
   "no existe". Enforced: `crates/rewall-model/src/probe.rs` `SystemProbe`,
   `crates/rewall-model/src/probe_error.rs` `ProbeError`;
