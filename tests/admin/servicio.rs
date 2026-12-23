@@ -230,9 +230,13 @@ impl Drop for Trial {
             thread::sleep(Duration::from_millis(200));
         }
         status("reg", &["delete", RUN_KEY, "/v", &self.name, "/f"]);
+        // Solo la interfaz de la carpeta de este test: nunca la de una instalación.
+        let ui = self.folder.join(UI_PROGRAM).display().to_string();
+        let stop =
+            format!("Get-Process | Where-Object {{ $_.Path -eq '{ui}' }} | Stop-Process -Force");
         status(
-            "taskkill",
-            &["/f", "/fi", &format!("MODULES eq {UI_PROGRAM}")],
+            "powershell",
+            &["-NoProfile", "-NonInteractive", "-Command", &stop],
         );
         for folder in [&self.folder, &self.data] {
             // Sin seguir enlaces: si es uno, se borra el enlace.
