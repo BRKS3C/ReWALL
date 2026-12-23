@@ -19,6 +19,8 @@ workspace = true
 
 [dependencies]
 rewall-model.workspace = true
+# Los datos de un bloqueo y cómo limpiar los textos de fuera.
+rewall-diag.workspace = true
 rewall-ipc.workspace = true
 rewall-sys = { workspace = true, features = ["ui"] }
 

@@ -42,8 +42,14 @@ pub trait Timer {
     fn wait(&self, limit: Duration) -> bool;
 }
 
-/// Sigue los avisos del servicio hasta que `timer` diga que hay que dejarlo, contando lo que pasa.
-pub fn follow(service: &impl Service, timer: &impl Timer, report: &mut dyn FnMut(Update)) {
+/// Sigue los avisos del servicio hasta que `timer` diga que hay que dejarlo, contando lo que pasa y
+/// entregando a `notify` cada aviso.
+pub fn follow(
+    service: &impl Service,
+    timer: &impl Timer,
+    report: &mut dyn FnMut(Update),
+    notify: &mut dyn FnMut(&Notice),
+) {
     let mut retry = FIRST_RETRY;
     loop {
         let down = match service.subscribe() {
@@ -52,10 +58,13 @@ pub fn follow(service: &impl Service, timer: &impl Timer, report: &mut dyn FnMut
                 report(Update::Subscribed);
                 let down = loop {
                     match notices.next() {
-                        Ok(notice) => match blocks_in(&notice) {
-                            0 => {}
-                            blocks => report(Update::Blocks(blocks)),
-                        },
+                        Ok(notice) => {
+                            match blocks_in(&notice) {
+                                0 => {}
+                                blocks => report(Update::Blocks(blocks)),
+                            }
+                            notify(&notice);
+                        }
                         Err(down) => break down,
                     }
                 };
@@ -190,8 +199,35 @@ mod tests {
     fn followed(clock: &Clock, attempts: Vec<Attempt>) -> Vec<Update> {
         let service = Fake::new(clock, attempts);
         let mut updates = Vec::new();
-        follow(&service, clock, &mut |update| updates.push(update));
+        follow(
+            &service,
+            clock,
+            &mut |update| updates.push(update),
+            &mut |_| {},
+        );
         updates
+    }
+
+    #[test]
+    fn cada_aviso_llega_a_quien_lo_ensena() {
+        let clock = Clock::new(1);
+        let service = Fake::new(
+            &clock,
+            vec![Attempt::Lasts {
+                lasts: 60,
+                blocks: vec![2, 0, 5],
+            }],
+        );
+        let mut notified = Vec::new();
+        follow(&service, &clock, &mut |_| {}, &mut |notice| {
+            notified.push(notice.clone());
+        });
+        let many = |more| Notice::Many {
+            blocks: Vec::new(),
+            more,
+        };
+        // También los que no suman bloqueos: ponen al día un aviso.
+        assert_eq!(notified, [many(2), many(0), many(5)]);
     }
 
     #[test]

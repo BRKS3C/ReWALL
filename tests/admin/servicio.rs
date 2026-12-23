@@ -22,6 +22,7 @@ use rewall_service::setup::{self, CLI_PROGRAM, Failure, Leftover, Setup, SetupEr
 use rewall_sys::pipe::UI_PROGRAM;
 use rewall_sys::service::{self, Host, Service, ServiceError, State};
 use rewall_sys::test_support::unelevated::Unelevated;
+use rewall_sys::ui::{Toast, Toasts, init_notification_thread};
 use rewall_sys::wfp::test_support::{TEST_BLOCK_ADDR, TEST_BLOCK_PORT, TestBlockSession};
 use rewall_sys::wfp::{self, Engine};
 
@@ -218,6 +219,18 @@ impl Trial {
         assert!(data.is_err(), "queda su historial");
         let mine = |line: &str| line.contains(self.name.as_str());
         assert!(!process_paths().lines().any(mine), "queda su proceso");
+        for key in self.toast_keys() {
+            assert_ne!(status("reg", &["query", &key]), 0, "queda {key}");
+        }
+    }
+
+    /// Las claves con las que se registran los avisos de este test.
+    fn toast_keys(&self) -> [String; 2] {
+        let (aumid, activator) = self.setup.toasts();
+        [
+            format!(r"HKLM\SOFTWARE\Classes\AppUserModelId\{aumid}"),
+            format!(r"HKLM\SOFTWARE\Classes\CLSID\{activator}"),
+        ]
     }
 }
 
@@ -230,6 +243,9 @@ impl Drop for Trial {
             thread::sleep(Duration::from_millis(200));
         }
         status("reg", &["delete", RUN_KEY, "/v", &self.name, "/f"]);
+        for key in self.toast_keys() {
+            status("reg", &["delete", &key, "/f"]);
+        }
         // Solo la interfaz de la carpeta de este test: nunca la de una instalación.
         let ui = self.folder.join(UI_PROGRAM).display().to_string();
         let stop =
@@ -482,6 +498,86 @@ fn la_interfaz_arranca_con_la_sesion_y_al_quitar_se_cierra_y_no_queda_nada() {
     trial.assert_nothing_left();
     assert!(!mine.exists(), "queda lo que Windows apuntó de su icono");
     assert!(theirs.exists(), "se ha borrado el de otro programa");
+}
+
+/// Cuántos avisos de `aumid` quedan en el centro de notificaciones de este usuario.
+fn toasts_of(aumid: &str) -> String {
+    let script = format!(
+        "$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, \
+         ContentType = WindowsRuntime]; \
+         @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('{aumid}')).Count"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .expect("se ejecuta powershell");
+    assert!(out.status.success(), "no se leen los avisos: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[test]
+fn los_avisos_se_registran_y_al_quitar_no_queda_ninguno_ni_su_rastro() {
+    require_admin();
+    let trial = Trial::installed();
+    let (aumid, activator) = trial.setup.toasts();
+    let [aumid_key, clsid_key] = trial.toast_keys();
+    let ui = trial.folder.join(UI_PROGRAM);
+    let icon = trial.folder.join("rewall-aviso.png");
+    assert!(icon.is_file(), "se instala el logo");
+    assert_eq!(
+        value_of(&aumid_key, "IconUri"),
+        Some(icon.display().to_string())
+    );
+    assert_eq!(
+        value_of(&aumid_key, "CustomActivator"),
+        Some(activator.to_string())
+    );
+    // La orden por defecto del activador, entre comillas.
+    let command = format!("\"{}\" -ToastActivated", ui.display());
+    let server = format!(r"{clsid_key}\LocalServer32");
+    let out = Command::new("reg")
+        .args(["query", &server, "/ve"])
+        .output()
+        .expect("se ejecuta reg");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(&command),
+        "{out:?}"
+    );
+
+    // Un aviso en el centro de notificaciones, y lo que Windows apunta de ellos.
+    init_notification_thread();
+    Toasts::new(aumid)
+        .show(&Toast {
+            tag: "p1".to_owned(),
+            lines: vec!["Prueba de ReWALL".to_owned()],
+            foot: String::new(),
+            actions: Vec::new(),
+            launch: String::new(),
+        })
+        .expect("se enseña");
+    wait_until("que llegue el aviso", || toasts_of(aumid) == "1");
+    let settings =
+        format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{aumid}");
+    wait_until("que Windows lo apunte", || {
+        status("reg", &["query", &settings]) == 0
+    });
+    let other = format!("{settings}-otro");
+    assert_eq!(status("reg", &["add", &other, "/f"]), 0);
+
+    assert!(trial.uninstall().expect("se quita"));
+    trial.assert_nothing_left();
+    assert_eq!(toasts_of(aumid), "0", "queda un aviso");
+    assert_ne!(
+        status("reg", &["query", &settings]),
+        0,
+        "quedan sus ajustes"
+    );
+    let backup =
+        format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications\Backup\{aumid}");
+    assert_ne!(status("reg", &["query", &backup]), 0, "queda su copia");
+    let kept = status("reg", &["query", &other]);
+    status("reg", &["delete", &other, "/f"]);
+    assert_eq!(kept, 0, "se ha borrado lo de otra aplicación");
 }
 
 /// Un arranque con el mismo nombre que ejecuta otra cosa no es de ReWALL.

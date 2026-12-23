@@ -21,7 +21,7 @@ serde_json.workspace = true
 [features]
 # Tests de administrador (admin/): sin esta feature ni se compilan (ver README.md). Activa el
 # apoyo a los tests de rewall-sys (sesion WFP dinamica con un filtro de prueba).
-admin-tests = ["rewall-sys/test-support"]
+admin-tests = ["rewall-sys/test-support", "rewall-sys/ui"]
 
 [[test]]
 name = "integration"

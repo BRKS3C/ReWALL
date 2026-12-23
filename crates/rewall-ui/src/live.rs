@@ -3,8 +3,11 @@
 
 use std::time::Duration;
 
-use rewall_ipc::client::{handshake, read_notice, read_response, send_query};
-use rewall_ipc::{IpcError, Notice, PageLimit, QueryRequest, Refusal, Response};
+use rewall_ipc::client::{handshake, read_notice, read_response, send_change, send_query};
+use rewall_ipc::{
+    BlockId, ChangeRequest, IpcError, Notice, PageLimit, ProgramPath, QueryRequest, Refusal,
+    Response,
+};
 use rewall_sys::pipe::{ConnectError, Endpoint, PipeClient};
 
 use crate::link::{Notices, Service};
@@ -12,6 +15,10 @@ use crate::state::Down;
 
 /// Lo que tiene el servicio para cada paso de la conversación.
 const LIMIT: Duration = Duration::from_secs(5);
+
+/// No se ha podido silenciar: no hay servicio, ese bloqueo ya no está o el servicio ha dicho que no.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MuteFailed;
 
 /// El servicio de ReWALL.
 pub struct Pipe {
@@ -28,6 +35,34 @@ impl Pipe {
         let mut client = PipeClient::connect(&self.endpoint, LIMIT).map_err(not_connected)?;
         handshake(&mut client.within(LIMIT)).map_err(not_understood)?;
         Ok(client)
+    }
+
+    /// No avisar más del programa del bloqueo `id`. El servicio solo lo acepta de la interfaz instalada
+    /// (R30), y solo de los bloqueos que este usuario puede ver (D19).
+    pub fn mute(&self, id: BlockId) -> Result<(), MuteFailed> {
+        let failed = |_| MuteFailed;
+        let query = QueryRequest::History {
+            from: Some(id),
+            limit: PageLimit::new(1).ok_or(MuteFailed)?,
+        };
+        let (mut client, response) = self.ask(&query).map_err(failed)?;
+        let Response::History(page) = response else {
+            return Err(MuteFailed);
+        };
+        // Si ese ya no está, la página trae otro: no vale.
+        let entry = page
+            .entries
+            .into_iter()
+            .next()
+            .filter(|entry| entry.id == id);
+        let path = entry.and_then(|entry| entry.diagnosis.program.nt_path);
+        let program = ProgramPath::new(path.ok_or(MuteFailed)?).map_err(|_| MuteFailed)?;
+        let change = ChangeRequest::Mute { program };
+        send_change(&mut client.within(LIMIT), &change).map_err(|_| MuteFailed)?;
+        match read_response(&mut client.within(LIMIT)) {
+            Ok(Response::Done) => Ok(()),
+            _ => Err(MuteFailed),
+        }
     }
 
     /// Pregunta `query` en una conexión nueva. Que conteste que está ocupado es contestar.

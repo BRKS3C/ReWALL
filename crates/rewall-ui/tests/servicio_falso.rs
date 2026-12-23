@@ -6,11 +6,16 @@
 use std::thread;
 use std::time::Duration;
 
+use rewall_diag::{Diagnosis, Program, Verdict};
 use rewall_ipc::server::{handshake, read_request, send_notice, send_response};
-use rewall_ipc::{Notice, QueryRequest, Refusal, Request, Response};
+use rewall_ipc::{
+    BlockEntry, BlockId, ChangeRequest, HistoryPage, Notice, ProgramPath, QueryRequest, Refusal,
+    Request, Response, VerifiedClient,
+};
+use rewall_model::UtcTime;
 use rewall_sys::pipe::{Endpoint, PipeServer, TestServer};
 use rewall_ui::link::{Notices as _, Service as _};
-use rewall_ui::live::Pipe;
+use rewall_ui::live::{MuteFailed, Pipe};
 use rewall_ui::state::Down;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -94,4 +99,105 @@ fn sin_pipe_el_servicio_esta_parado() {
     let pipe = Pipe::new(endpoint("no-hay"));
     assert!(matches!(pipe.subscribe(), Err(Down::Stopped)));
     assert_eq!(pipe.ping(), Err(Down::Stopped));
+}
+
+/// Solo en el test: el servicio de verdad exige que el cliente sea la interfaz instalada (R30).
+struct TestUi;
+impl VerifiedClient for TestUi {}
+
+const PROGRAM: &str = r"\device\harddiskvolume2\a\b.exe";
+
+fn entry(id: u64, nt_path: Option<&str>) -> BlockEntry {
+    BlockEntry {
+        id: BlockId(id),
+        diagnosis: Diagnosis {
+            program: Program {
+                nt_path: nt_path.map(str::to_owned),
+                ..Program::default()
+            },
+            verdict: Verdict::Blocked,
+            connection: None,
+            query: None,
+            filter_id: None,
+            layer: None,
+            filter: None,
+            sublayer: None,
+            provider: None,
+            strength: None,
+            arbitration: None,
+            owner: None,
+            others: None,
+            simulation: Vec::new(),
+            case: None,
+            actions: Vec::new(),
+            notes: Vec::new(),
+        },
+        count: 1,
+        first_seen: UtcTime(0),
+        last_seen: UtcTime(0),
+        muted: false,
+    }
+}
+
+/// Un servicio que enseña `page` y, si le piden un cambio, contesta `answer`. Devuelve el cambio.
+fn muting_service(
+    endpoint: &Endpoint,
+    page: Vec<BlockEntry>,
+    answer: Response,
+) -> thread::JoinHandle<Option<ChangeRequest>> {
+    let mut server = PipeServer::for_tests(endpoint, 1, 1).expect("se crea el pipe");
+    thread::spawn(move || {
+        let mut connection = server.accept().expect("conecta").expect("sin parar");
+        handshake(&mut connection.within(LIMIT)).expect("saluda");
+        let request = read_request(&mut connection.within(LIMIT)).expect("pregunta");
+        assert!(matches!(
+            request,
+            Some(Request::Query(QueryRequest::History { .. }))
+        ));
+        let page = HistoryPage {
+            entries: page,
+            ..HistoryPage::default()
+        };
+        send_response(&mut connection.within(LIMIT), &Response::History(page)).expect("contesta");
+        // Si no hay nada que pedir, cierra.
+        let change = match read_request(&mut connection.within(LIMIT)) {
+            Ok(Some(Request::Change(change))) => change.authorize(&TestUi),
+            _ => return None,
+        };
+        send_response(&mut connection.within(LIMIT), &answer).expect("contesta");
+        connection.finish(Duration::from_secs(1));
+        Some(change)
+    })
+}
+
+#[test]
+fn silenciar_pide_el_programa_del_bloqueo_que_se_pulso() {
+    for (answer, result) in [
+        (Response::Done, Ok(())),
+        (Response::Refused(Refusal::Busy), Err(MuteFailed)),
+    ] {
+        let endpoint = endpoint("silenciar");
+        let service = muting_service(&endpoint, vec![entry(7, Some(PROGRAM))], answer);
+        assert_eq!(Pipe::new(endpoint).mute(BlockId(7)), result);
+        let program = ProgramPath::new(PROGRAM).expect("vale");
+        assert_eq!(
+            service.join().expect("acaba"),
+            Some(ChangeRequest::Mute { program })
+        );
+    }
+}
+
+/// El bloqueo ya no está (sale el siguiente), no hay ruta o no hay nada: no se pide ningún cambio.
+#[test]
+fn sin_ese_bloqueo_no_se_silencia_otro() {
+    for page in [
+        vec![entry(6, Some(PROGRAM))],
+        vec![entry(7, None)],
+        Vec::new(),
+    ] {
+        let endpoint = endpoint("nada");
+        let service = muting_service(&endpoint, page, Response::Done);
+        assert_eq!(Pipe::new(endpoint).mute(BlockId(7)), Err(MuteFailed));
+        assert_eq!(service.join().expect("acaba"), None);
+    }
 }

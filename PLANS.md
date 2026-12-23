@@ -476,8 +476,21 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
   - `rewall service install` la copia y la deja en `HKLM\…\Run`; `uninstall` la cierra y borra su arranque
     y lo que Windows apuntó de su icono en los usuarios con sesión.
   - Medido: 11,4 MB (1,4 de *working set* privado) y 17,3 tras abrir el menú, sin crecer; 16 ms de CPU en 60 s.
-- Los avisos ofrecen "Permitir siempre", "Permitir hasta reiniciar", "Mantener bloqueado" y
-  "Ver por qué" (los botones de acción llegan con las fases 3 y 4).
+- **Los avisos, hechos en el prompt 31** (`rewall_ui::toast` y `rewall_sys::ui`):
+  - Sin empaquetar: AUMID `ReWALL` y su activador COM en `HKLM`, que escribe `rewall service install` y
+    quita `uninstall` (con los avisos que queden). Un clic llega a la bandeja; si no está en marcha, Windows
+    la arranca.
+  - Qué dicen: programa, quién lo bloquea y, si se sabe, que su dueño ya no está (con su certeza), el
+    filtro y, si no casa por las mayúsculas, que hay un permiso que Windows no aplica (D14). El editor, solo
+    con firma válida. Más de una vez, el pie se pone al día sin volver a enseñarlo.
+  - Un aviso por programa (misma etiqueta: el nuevo sustituye al anterior) y un solo resumen. "No molestar"
+    lo aplica Windows: ningún aviso pide saltárselo.
+  - Botón: "Silenciar este programa". "Ver por qué" llega con la ventana (prompt 32); permitir y bloquear,
+    en las fases 3 y 4.
+- Los botones que dejen pasar tráfico **no actúan desde el aviso**: cualquier programa del usuario puede
+  llamar al activador (N2). Abren la ventana y se confirman en ella (fases 3 y 4).
+- En las fases 3 y 4, los avisos ofrecen además "Permitir siempre", "Permitir hasta reiniciar" y
+  "Mantener bloqueado".
 - La ventana, en **Slint** (D1), se abre bajo demanda como otro proceso del mismo
   `rewall-ui.exe`; al cerrarla, termina y devuelve su memoria. En la fase 2 es mínima y de solo lectura ("Por qué" y la lista de bloqueos, D18); la completa (reglas,
   registro) llega en la fase 5.
@@ -621,7 +634,7 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
   porque compara la ruta letra a letra. Hecho en el diagnóstico (prompt 20): `Note::PermitLetterCase`,
   con la regla, su dueño y la letra. No cambia el veredicto. Se dice de los permisos de la misma capa
   que podrían valer para esa conexión, y solo con letras que está comprobado que el kernel pasa a
-  minúsculas. Falta el aviso (prompt 31).
+  minúsculas. El aviso también (prompt 31).
 
 ### Fase 3 — Reglas propias
 

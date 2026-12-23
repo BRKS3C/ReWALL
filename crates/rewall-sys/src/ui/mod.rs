@@ -1,5 +1,5 @@
 //! La parte de Windows de la interfaz (R16, R39): el icono de bandeja, su menú propio con acrílico (D23),
-//! accesible con lector de pantalla, la instancia única y de dónde se cargan las DLL. Solo con la
+//! accesible con lector de pantalla, los avisos (`toast`), la instancia única y de dónde se cargan las DLL. Solo con la
 //! *feature* `ui`, que activa `rewall-ui` y no el servicio.
 //!
 //! Quien la usa dice cómo se ve ([`View`]) y qué hace cada orden ([`App`]); aquí no hay textos.
@@ -10,10 +10,12 @@ mod ico;
 mod menu;
 mod process;
 mod theme;
+mod toast;
 mod tray;
 
 pub use menu::{Picture, picture};
 pub use process::{SingleInstance, restrict_dll_search};
+pub use toast::{Toast, ToastActivator, Toasts, init_notification_thread};
 pub use tray::{Waker, run};
 
 /// Cómo se ve la bandeja ahora.
@@ -54,6 +56,9 @@ pub trait App {
 
     /// Se ha cerrado el menú.
     fn menu_closed(&self) {}
+
+    /// Se va a desinstalar ReWALL: lo que haya que recoger de este usuario antes de cerrarse.
+    fn uninstalling(&self) {}
 
     /// Se ha elegido una orden activada.
     fn choose(&self, id: u32) -> Flow;

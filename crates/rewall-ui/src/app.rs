@@ -1,17 +1,24 @@
-//! La bandeja: une la conexión con el servicio y el icono.
+//! La bandeja: une la conexión con el servicio, el icono y los avisos.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rewall_ipc::Notice;
 use rewall_model::Lang;
+use rewall_model::identity::{TOAST_ACTIVATOR, TOAST_AUMID};
 use rewall_sys::pipe::Endpoint;
-use rewall_sys::ui::{self, App, Flow, SingleInstance, View, Waker};
+use rewall_sys::ui::{
+    self, App, Flow, SingleInstance, ToastActivator, Toasts, View, Waker, init_notification_thread,
+};
 use rewall_ui::link::{self, Timer};
 use rewall_ui::live::Pipe;
 use rewall_ui::state::{Down, State, Status, Update};
+use rewall_ui::toast::{self, Activation, Message};
 use rewall_ui::view::{self, EXIT};
 
 /// Lo que se ve y con qué despertar a la bandeja cuando cambia.
@@ -35,6 +42,7 @@ impl Shared {
 }
 
 struct Tray {
+    toasts: Toasts,
     shared: Arc<Shared>,
     lang: Lang,
     /// Los bloqueos nuevos que enseñaba el menú al abrirse.
@@ -56,6 +64,11 @@ impl App for Tray {
 
     fn menu_closed(&self) {
         self.shared.apply(Update::Seen(self.shown.replace(0)));
+    }
+
+    fn uninstalling(&self) {
+        // Si falla, quedan en el centro de notificaciones hasta que Windows los caduque.
+        let _ = self.toasts.clear();
     }
 
     fn choose(&self, id: u32) -> Flow {
@@ -90,10 +103,60 @@ impl Drop for Watched {
     }
 }
 
-fn follow(shared: Arc<Shared>) {
+fn follow(shared: Arc<Shared>, toasts: Toasts, lang: Lang) {
     let guard = Watched(shared);
     let service = Pipe::new(Endpoint::rewall());
-    link::follow(&service, &Clock, &mut |update| guard.0.apply(update));
+    init_notification_thread();
+    link::follow(
+        &service,
+        &Clock,
+        &mut |update| guard.0.apply(update),
+        &mut |notice| notify(&toasts, notice, lang),
+    );
+}
+
+/// Enseña un aviso o pone al día el que ya había. Si Windows no deja, el bloqueo sigue en la bandeja y en
+/// el historial.
+fn notify(toasts: &Toasts, notice: &Notice, lang: Lang) {
+    let _ = match toast::from_notice(notice, lang) {
+        Some(Message::Show(toast)) => toasts.show(&toast),
+        Some(Message::Update { tag, foot }) => toasts.update(&tag, &foot),
+        None => Ok(()),
+    };
+}
+
+/// Atiende lo que se pulsa en los avisos, fuera del hilo de la interfaz.
+fn act(clicks: Receiver<Activation>, toasts: Toasts, lang: Lang) {
+    let service = Pipe::new(Endpoint::rewall());
+    init_notification_thread();
+    for click in clicks {
+        match click {
+            Activation::Mute(id) => {
+                if service.mute(id).is_err() {
+                    let _ = toasts.show(&toast::mute_failed(lang));
+                }
+            }
+            // La ventana llega en el prompt 32.
+            Activation::Open(_) => {}
+        }
+    }
+}
+
+/// Desde ahora llegan los clics de los avisos: también el que ha hecho que Windows arranque la interfaz.
+/// Si no se puede, los avisos se ven igual y sus botones no hacen nada.
+fn listen_to_clicks(lang: Lang) -> Option<ToastActivator> {
+    let (send, clicks) = mpsc::channel();
+    let toasts = Toasts::new(TOAST_AUMID);
+    thread::Builder::new()
+        .name("toasts".to_owned())
+        .spawn(move || act(clicks, toasts, lang))
+        .ok()?;
+    ToastActivator::register(TOAST_ACTIVATOR, move |arguments| {
+        if let Some(activation) = toast::activation(arguments) {
+            let _ = send.send(activation);
+        }
+    })
+    .ok()
 }
 
 fn check(shared: &Shared) {
@@ -106,17 +169,25 @@ pub(crate) fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     };
     let shared = Arc::new(Shared::default());
+    let lang = rewall_sys::ui_lang();
+    let toasts = Toasts::new(TOAST_AUMID);
     let tray = Tray {
+        toasts: toasts.clone(),
         shared: Arc::clone(&shared),
-        lang: rewall_sys::ui_lang(),
+        lang,
         shown: Cell::new(0),
     };
+    // Vive mientras la bandeja: al soltarlo se deja de atender clics.
+    let activator = Rc::new(RefCell::new(None));
+    let registered = Rc::clone(&activator);
     let started = move |waker: Waker| {
         *lock(&shared.waker) = Some(waker);
+        // En este hilo, que es el que atiende los mensajes.
+        *registered.borrow_mut() = listen_to_clicks(lang);
         let checked = Arc::clone(&shared);
         let followed = thread::Builder::new().name("service".to_owned()).spawn({
             let shared = Arc::clone(&shared);
-            move || follow(shared)
+            move || follow(shared, toasts, lang)
         });
         let pinged = thread::Builder::new()
             .name("health".to_owned())
@@ -126,8 +197,10 @@ pub(crate) fn run() -> ExitCode {
             shared.apply(Update::Lost(Down::Unresponsive));
         }
     };
-    match ui::run(Box::new(tray), started) {
+    let code = match ui::run(Box::new(tray), started) {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
-    }
+    };
+    drop(activator);
+    code
 }

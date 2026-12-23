@@ -1622,6 +1622,35 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   crecer en diez aperturas; 16 ms de CPU en 60 s.
 - **Comprobado**: 2026-12-23 (prompt 30).
 
+### Avisos *toast* de una aplicación sin empaquetar
+- **Cuándo**: cambiar los avisos, su registro o lo que hace un clic (prompts 31 y 32).
+- **Cómo** (`crates/rewall-sys/src/ui/toast.rs`, `ui_setup.rs`; el contenido, en `rewall-ui/src/toast.rs`):
+  - Registro (lo escribe `rewall service install`, para todos los usuarios):
+    `HKLM\SOFTWARE\Classes\AppUserModelId\<AUMID>` con `DisplayName`, `IconUri` (PNG) y `CustomActivator`
+    (`{CLSID}`), y `HKLM\SOFTWARE\Classes\CLSID\{CLSID}\LocalServer32` =
+    `"<exe>" -ToastActivated`. Sin acceso directo en el menú Inicio.
+  - `ToastNotificationManager::CreateToastNotifierWithId(AUMID)`; el XML se monta con el DOM
+    (`CreateTextNode`, `SetAttribute`), nunca juntando cadenas. Misma etiqueta y grupo: se sustituye.
+    Datos ligados (`{foot}`) y `UpdateWithTagAndGroup` para cambiarlo sin enseñarlo otra vez (si ya no
+    está, da `NotificationNotFound` y no vuelve).
+  - El clic: `CoRegisterClassObject` de un `INotificationActivationCallback` en el hilo de la interfaz. Con la
+    bandeja en marcha llega ahí; sin ella, Windows arranca el `.exe` de `LocalServer32`, que se registra y
+    lo recibe. Los botones `foreground` (no `protocol`).
+  - Contar y borrar desde PowerShell: `[Windows.UI.Notifications.ToastNotificationManager]::History`
+    (`GetHistory('ReWALL')`, `Clear('ReWALL')`). Vale también elevado, para el mismo usuario.
+- **Ojo**:
+  - Quitar el registro **no** borra los avisos: hay que borrar el historial antes. Los de otro usuario solo los
+    puede borrar su propio proceso (la bandeja, al recibir `UNINSTALL_MESSAGE`).
+  - Windows apunta cada AUMID en `HKCU\...\CurrentVersion\Notifications\Settings\<AUMID>` y
+    `PushNotifications\Backup\<AUMID>` y no lo quita solo.
+  - Cualquier programa del usuario puede llamar al activador o enseñar avisos con ese AUMID (N2): por ahí no
+    se permite tráfico.
+  - `windows-core` 0.101: `#[implement]` exige `Send + Sync`; el cierre del activador, `Arc<dyn Fn + Send + Sync>`.
+  - La documentación de Microsoft de las apps sin empaquetar sin el Windows App SDK ya no está en
+    `learn.microsoft.com`; sirve el código de `ToastNotificationManagerCompat` (Windows Community Toolkit,
+    rama `rel/7.1.3`) y "Respond to toast activations" (`previous-versions`).
+- **Comprobado**: 2026-12-23 (prompt 31), Windows 11.
+
 ### Iconos: del SVG al `.ico`, y que se lean a 16 px
 - **Cuándo**: cambiar el logo o añadir un estado a la bandeja (R43).
 - **Cómo**: retocar el SVG de `assets/logo/` y

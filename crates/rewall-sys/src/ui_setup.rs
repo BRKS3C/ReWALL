@@ -8,7 +8,8 @@ use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rewall_model::{KnownFolder, ProbeReason};
+use rewall_model::{Guid, KnownFolder, ProbeReason};
+use windows::UI::Notifications::ToastNotificationManager;
 use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM, WAIT_OBJECT_0, WIN32_ERROR, WPARAM,
 };
@@ -21,7 +22,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_QUERY_VALUE, KEY_READ, REG_SAM_FLAGS, REG_SZ,
-    RegDeleteKeyValueW, RegSetKeyValueW,
+    RegDeleteKeyValueW, RegDeleteKeyW, RegSetKeyValueW,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
@@ -29,9 +30,9 @@ use windows::Win32::System::Threading::{
     QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, WM_APP, WM_CLOSE,
 };
-use windows::core::{BOOL, PCWSTR, PWSTR};
+use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
 
 use crate::handle::raw;
 use crate::registry::{self, RegKey};
@@ -39,11 +40,21 @@ use crate::{MAX_NT_PATH, wide, win32_error};
 
 /// La clase de la ventana oculta de la interfaz, con la que se le pide que se cierre.
 pub const TRAY_CLASS: &str = "ReWALL.Tray";
+/// Con el que la desinstalación le pide que recoja lo suyo y se cierre.
+pub const UNINSTALL_MESSAGE: u32 = WM_APP + 3;
 
 const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 /// Donde Windows apunta que un arranque se ha desactivado.
 const APPROVED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const NOTIFY_ICONS: &str = r"Control Panel\NotifyIconSettings";
+const AUMIDS: &str = r"SOFTWARE\Classes\AppUserModelId";
+const CLASSES: &str = r"SOFTWARE\Classes\CLSID";
+/// Donde Windows apunta, en cada usuario, las preferencias de los avisos de cada aplicación. No las
+/// borra nunca solo.
+const TOAST_SETTINGS: [&str; 2] = [
+    r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings",
+    r"Software\Microsoft\Windows\CurrentVersion\PushNotifications\Backup",
+];
 /// `FOLDERID_ProgramFilesX64`, como lo escribe Windows en [`NOTIFY_ICONS`].
 const PROGRAM_FILES_ID: &str = "{6D809377-6AF0-444B-8957-A3773F02200E}";
 /// El derecho `DELETE` sobre una clave.
@@ -110,6 +121,152 @@ pub fn remove_autostart(name: &str) -> Result<(), ProbeReason> {
         };
         if code != ERROR_FILE_NOT_FOUND {
             done(code)?;
+        }
+    }
+    Ok(())
+}
+
+/// Cómo se registran los avisos de una aplicación sin empaquetar.
+#[derive(Debug, Clone)]
+pub struct ToastApp<'a> {
+    /// El AUMID: con él se enseñan y se borran.
+    pub aumid: &'a str,
+    /// El nombre que Windows pone encima de cada aviso.
+    pub name: &'a str,
+    /// El CLSID del activador, que recibe los clics.
+    pub activator: Guid,
+    /// El programa que arranca Windows si hay un clic y no está en marcha.
+    pub program: &'a Path,
+    /// El logo, un PNG en la carpeta de instalación.
+    pub icon: &'a Path,
+}
+
+fn activator_key(activator: Guid) -> String {
+    format!(r"{CLASSES}\{activator}")
+}
+
+/// La orden con la que Windows arranca `program` para un clic.
+fn activator_command(program: &Path) -> String {
+    format!("\"{}\" -ToastActivated", program.display())
+}
+
+/// Escribe un valor de texto de `HKLM`, creando la clave si falta.
+fn set_text(key: &str, value: &str, data: &str) -> Result<(), ProbeReason> {
+    let (key, value, data) = (
+        wide(key).ok_or(ProbeReason::NulInPath)?,
+        wide(value).ok_or(ProbeReason::NulInPath)?,
+        wide(data).ok_or(ProbeReason::NulInPath)?,
+    );
+    let bytes = u32::try_from(data.len() * 2).map_err(|_| ProbeReason::BadPathElement)?;
+    // SAFETY: textos terminados en cero y el dato con su tamaño en bytes, contando el cero.
+    done(unsafe {
+        RegSetKeyValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            REG_SZ.0,
+            Some(data.as_ptr().cast()),
+            bytes,
+        )
+    })
+}
+
+/// Borra una clave de `HKLM` sin subclaves. Si no está, no es un fallo.
+fn delete_key(key: &str) -> Result<(), ProbeReason> {
+    let key = wide(key).ok_or(ProbeReason::NulInPath)?;
+    // SAFETY: un texto terminado en cero.
+    let code = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr())) };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    done(code)
+}
+
+/// Registra el AUMID y el activador para todos los usuarios.
+pub fn register_toasts(app: &ToastApp<'_>) -> Result<(), ProbeReason> {
+    let aumid = format!(r"{AUMIDS}\{}", app.aumid);
+    let activator = activator_key(app.activator);
+    set_text(
+        &format!(r"{activator}\LocalServer32"),
+        "",
+        &activator_command(app.program),
+    )?;
+    set_text(&aumid, "DisplayName", app.name)?;
+    set_text(&aumid, "IconUri", &app.icon.to_string_lossy())?;
+    set_text(&aumid, "CustomActivator", &app.activator.to_string())
+}
+
+/// La orden del activador registrado, o `None`.
+pub fn toast_activator_command(activator: Guid) -> Result<Option<String>, ProbeReason> {
+    let path = format!(r"{}\LocalServer32", activator_key(activator));
+    let Some(key) = RegKey::open(HKEY_LOCAL_MACHINE, &path, KEY_QUERY_VALUE).map_err(failed)?
+    else {
+        return Ok(None);
+    };
+    key.string("").map_err(failed)
+}
+
+/// Quita el registro, salvo que el activador arranque otro programa. `true` si había algo.
+pub fn unregister_toasts(
+    aumid: &str,
+    activator: Guid,
+    program: &Path,
+) -> Result<bool, ProbeReason> {
+    let command = toast_activator_command(activator)?;
+    if command
+        .as_deref()
+        .is_some_and(|command| !command.eq_ignore_ascii_case(&activator_command(program)))
+    {
+        return Ok(false);
+    }
+    let key = activator_key(activator);
+    delete_key(&format!(r"{key}\LocalServer32"))?;
+    delete_key(&key)?;
+    delete_key(&format!(r"{AUMIDS}\{aumid}"))?;
+    Ok(command.is_some())
+}
+
+/// Quita del centro de notificaciones los avisos de `aumid` **de este usuario**. Los de otro usuario
+/// no se pueden tocar desde aquí: los quita su interfaz al cerrarse ([`UNINSTALL_MESSAGE`]).
+pub fn clear_toasts(aumid: &str) -> Result<(), ProbeReason> {
+    ToastNotificationManager::History()
+        .and_then(|history| history.ClearWithId(&HSTRING::from(aumid)))
+        .map_err(windows_failed)
+}
+
+/// Abre una clave de la colmena de un usuario sin seguir ningún enlace por el camino: en ella manda él.
+fn open_without_links(root: &RegKey, path: &str, access: REG_SAM_FLAGS) -> Option<RegKey> {
+    let mut parts = path.split('\\');
+    let mut key = RegKey::open_without_following(root.raw(), parts.next()?, KEY_READ)
+        .ok()
+        .flatten()?;
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        let access = if parts.peek().is_none() {
+            access
+        } else {
+            KEY_READ
+        };
+        key = RegKey::open_without_following(key.raw(), part, access)
+            .ok()
+            .flatten()?;
+    }
+    Some(key)
+}
+
+/// Borra lo que Windows apunta de los avisos de `aumid`, en los usuarios con la sesión cargada. Como
+/// con los iconos, lo que no se deje borrar se queda.
+pub fn forget_toast_settings(aumid: &str) -> Result<(), ProbeReason> {
+    let users = RegKey::open(HKEY_USERS, "", KEY_READ)
+        .map_err(failed)?
+        .ok_or_else(|| failed(ERROR_FILE_NOT_FOUND))?;
+    for user in users.subkeys(MAX_ENTRIES).map_err(failed)? {
+        for parent in TOAST_SETTINGS {
+            let path = format!(r"{user}\{parent}\{aumid}");
+            let access = KEY_QUERY_VALUE | KEY_DELETE;
+            if let Some(key) = open_without_links(&users, &path, access) {
+                let _ = key.delete();
+            }
         }
     }
     Ok(())
@@ -241,7 +398,10 @@ extern "system" fn ask_to_close(window: HWND, context: LPARAM) -> BOOL {
     let length = usize::try_from(length).unwrap_or(0).min(class.len());
     if ask.pids.contains(&pid) && String::from_utf16_lossy(&class[..length]) == TRAY_CLASS {
         // SAFETY: un mensaje sin punteros; si la ventana ya no está, falla sin más.
-        let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        let post = |message| unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+        // Primero, que recoja sus avisos; si no lo entiende, que se cierre igual.
+        let _ = post(UNINSTALL_MESSAGE);
+        let _ = post(WM_CLOSE);
     }
     BOOL(1)
 }

@@ -16,16 +16,20 @@ test-support = ["windows/Win32_System_Ioctl", "windows/Win32_System_SystemServic
 # El icono de bandeja y su menu (rewall_sys::ui). Solo la activa rewall-ui: el servicio no.
 ui = [
     "dep:windows-core",
+    "windows/Data_Xml_Dom",
+    "windows/Foundation_Collections",
     "windows/Win32_Graphics_Dwm",
     "windows/Win32_Graphics_Gdi",
     "windows/Win32_System_Com",
     "windows/Win32_System_LibraryLoader",
     "windows/Win32_System_Ole",
     "windows/Win32_System_Variant",
+    "windows/Win32_System_WinRT",
     "windows/Win32_UI_Accessibility",
     "windows/Win32_UI_Controls",
     "windows/Win32_UI_HiDpi",
     "windows/Win32_UI_Input_KeyboardAndMouse",
+    "windows/Win32_UI_Notifications",
     "windows/Win32_UI_Shell",
     "windows/Win32_UI_WindowsAndMessaging",
 ]
@@ -39,6 +43,8 @@ windows-core = { workspace = true, optional = true }
 
 # ReWALL es solo para Windows (R33): `windows` va siempre.
 windows = { workspace = true, features = [
+    # Para borrar los avisos al desinstalar (ui_setup).
+    "UI_Notifications",
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Wdk_System_SystemServices",

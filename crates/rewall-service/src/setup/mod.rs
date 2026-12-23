@@ -1,6 +1,6 @@
 //! Instalar ReWALL y quitarlo sin dejar nada: su carpeta de `%ProgramFiles%`, su servicio, la interfaz que
-//! arranca con cada sesión y el historial que guarda en `%ProgramData%`, y la recogida de eventos de WFP como
-//! estaba. Exige administrador.
+//! arranca con cada sesión, el registro de sus avisos (y los que queden) y el historial que guarda en
+//! `%ProgramData%`, y la recogida de eventos de WFP como estaba. Exige administrador.
 //!
 //! Son para el desarrollo (`rewall service install` y `uninstall`); el instalador llega en la fase 5.
 //!
@@ -16,13 +16,15 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rewall_model::identity::{TOAST_ACTIVATOR, TOAST_AUMID};
 use rewall_model::{
-    KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _, WfpReason,
+    Guid, KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _, WfpReason,
 };
 use rewall_sys::pipe::UI_PROGRAM;
 use rewall_sys::service::{NewService, Service, ServiceError, State, quoted, wait_gone};
 use rewall_sys::ui_setup::{
-    autostart, close_running, forget_tray_icon, remove_autostart, set_autostart,
+    ToastApp, autostart, clear_toasts, close_running, forget_toast_settings, forget_tray_icon,
+    register_toasts, remove_autostart, set_autostart, unregister_toasts,
 };
 use rewall_sys::{FolderOwner, LiveProbe, folder_owner, read_local_file};
 
@@ -34,6 +36,10 @@ use crate::{NAME, SERVICE_PROGRAM, collection, history};
 pub const CLI_PROGRAM: &str = "rewall.exe";
 
 const PROGRAMS: [&str; 3] = [SERVICE_PROGRAM, CLI_PROGRAM, UI_PROGRAM];
+
+/// El logo que Windows enseña en los avisos, que va en la carpeta.
+const TOAST_ICON: &str = "rewall-aviso.png";
+const TOAST_ICON_BYTES: &[u8] = include_bytes!("../../../../assets/logo/rewall-aviso.png");
 
 /// D7: de los privilegios de LocalSystem, el servicio conserva solo el que tienen todos los procesos
 /// (atravesar carpetas). Para WFP no hace falta ninguno: cuenta la cuenta.
@@ -69,6 +75,8 @@ pub struct Setup {
     name: String,
     folder: PathBuf,
     from: PathBuf,
+    /// Con qué AUMID y qué activador se registran los avisos.
+    toasts: (String, Guid),
 }
 
 impl Setup {
@@ -95,11 +103,23 @@ impl Setup {
 
     /// Con otro nombre y otra carpeta, para los tests: nunca tocan una instalación real.
     pub fn new(name: &str, folder: &Path, from: &Path) -> Self {
+        let toasts = if name == NAME {
+            (TOAST_AUMID.to_owned(), TOAST_ACTIVATOR)
+        } else {
+            // Otra, sacada del nombre: un test no toca la de una instalación de verdad.
+            (name.to_owned(), activator_of(name))
+        };
         Self {
             name: name.to_owned(),
             folder: folder.to_owned(),
             from: from.to_owned(),
+            toasts,
         }
+    }
+
+    /// El AUMID y el CLSID del activador de los avisos.
+    pub fn toasts(&self) -> (&str, Guid) {
+        (&self.toasts.0, self.toasts.1)
     }
 
     /// Donde se instala.
@@ -117,6 +137,7 @@ pub fn install(setup: &Setup, lang: Lang) -> Result<(), Failure> {
     let mut made = Made {
         setup,
         folder: false,
+        toasts: false,
         service: None,
         had_history: may_have_history(&setup.name),
     };
@@ -130,6 +151,7 @@ pub fn install(setup: &Setup, lang: Lang) -> Result<(), Failure> {
 struct Made<'a> {
     setup: &'a Setup,
     folder: bool,
+    toasts: bool,
     service: Option<Service>,
     /// Ya había un historial, de una instalación anterior, o no se sabe: no lo ha creado esta.
     had_history: bool,
@@ -163,6 +185,22 @@ fn build(made: &mut Made<'_>, lang: Lang) -> Result<(), SetupError> {
     for (path, bytes) in programs {
         write_new(&path, &bytes).map_err(|error| SetupError::Write { path, error })?;
     }
+    let icon = setup.folder.join(TOAST_ICON);
+    write_new(&icon, TOAST_ICON_BYTES).map_err(|error| SetupError::Write {
+        path: icon.clone(),
+        error,
+    })?;
+    let (aumid, activator) = setup.toasts();
+    // Antes de registrar: si se queda a medias, que se deshaga lo que haya.
+    made.toasts = true;
+    register_toasts(&ToastApp {
+        aumid,
+        name: NAME,
+        activator,
+        program: &setup.folder.join(UI_PROGRAM),
+        icon: &icon,
+    })
+    .map_err(SetupError::Toasts)?;
 
     let program = setup.folder.join(SERVICE_PROGRAM);
     let new = NewService {
@@ -218,6 +256,13 @@ impl Made<'_> {
                 left.push(Leftover::Folder(folder));
             }
         }
+        if self.toasts {
+            let (aumid, activator) = self.setup.toasts();
+            let program = self.setup.folder.join(UI_PROGRAM);
+            if unregister_toasts(aumid, activator, &program).is_err() {
+                left.push(Leftover::Toasts);
+            }
+        }
         if self.folder && remove_folder(&self.setup.folder).is_err() {
             left.push(Leftover::Folder(self.setup.folder.clone()));
         }
@@ -258,6 +303,14 @@ pub fn uninstall(setup: &Setup) -> Result<bool, Failure> {
         Ok(removed) => found |= removed,
         Err(reason) => {
             problem = Some(SetupError::Autostart(reason));
+        }
+    }
+    // Con la interfaz cerrada, sus avisos ya no vuelven.
+    match remove_toasts(setup, &ui) {
+        Ok(removed) => found |= removed,
+        Err(reason) => {
+            problem.get_or_insert(SetupError::Toasts(reason));
+            left.push(Leftover::Toasts);
         }
     }
     if let Some(service) = service {
@@ -305,6 +358,32 @@ fn remove_ui(name: &str, ui: &Path) -> Result<bool, ProbeReason> {
     let closed = close_running(ui, SERVICE_LIMIT)?;
     forget_tray_icon(ui)?;
     Ok(starts || closed > 0)
+}
+
+/// Borra los avisos que queden de este usuario (los demás los borra su interfaz al cerrarse), su
+/// registro y lo que Windows apuntó de ellos. `true` si estaban registrados.
+fn remove_toasts(setup: &Setup, ui: &Path) -> Result<bool, ProbeReason> {
+    let (aumid, activator) = setup.toasts();
+    // Que no se puedan borrar no impide quitar el registro.
+    let cleared = clear_toasts(aumid);
+    let removed = unregister_toasts(aumid, activator, ui)?;
+    forget_toast_settings(aumid)?;
+    // Sin nada registrado no hay nada que haya podido enseñar.
+    if removed {
+        cleared?;
+    }
+    Ok(removed)
+}
+
+/// El CLSID de una instalación que no es la de verdad (FNV-1a de su nombre).
+fn activator_of(name: &str) -> Guid {
+    let hash = name.bytes().fold(
+        0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128,
+        |hash, byte| {
+            (hash ^ u128::from(byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
+        },
+    );
+    Guid::from_u128(hash)
 }
 
 /// ¿Ejecuta `command` el programa `ours` (entre comillas), con argumentos o sin ellos?
@@ -451,6 +530,18 @@ mod tests {
         );
         assert_eq!(name(r"C:\Program Files\ReWALL-otro\rewall.exe"), None);
         assert_eq!(name(r"C:\ReWALL\target\debug\rewall.exe"), None);
+    }
+
+    #[test]
+    fn una_instalacion_de_prueba_no_usa_el_registro_de_la_de_verdad() {
+        let test = Setup::new("ReWALL-test-1", Path::new(r"C:\x"), Path::new(r"C:\y"));
+        let other = Setup::new("ReWALL-test-2", Path::new(r"C:\x"), Path::new(r"C:\y"));
+        let (aumid, activator) = test.toasts();
+        assert_eq!(aumid, "ReWALL-test-1");
+        assert_ne!(activator, TOAST_ACTIVATOR);
+        assert_ne!(activator, other.toasts().1);
+        let real = Setup::new(NAME, Path::new(r"C:\x"), Path::new(r"C:\y"));
+        assert_eq!(real.toasts(), (TOAST_AUMID, TOAST_ACTIVATOR));
     }
 
     #[test]
