@@ -469,7 +469,7 @@ fn el_resumen_es_uno_solo_y_sin_botones() {
         es.lines,
         [
             "Varios programas sin internet",
-            "a.exe, b.exe, c.exe y 6 más."
+            "Programas: a.exe, b.exe, c.exe y 6 más."
         ]
     );
     let en = summary(blocks(), 5, Lang::En);
@@ -477,12 +477,12 @@ fn el_resumen_es_uno_solo_y_sin_botones() {
         en.lines,
         [
             "Several programs have no internet",
-            "a.exe, b.exe, c.exe and 6 more."
+            "Programs: a.exe, b.exe, c.exe and 6 more."
         ]
     );
     assert_eq!(
         summary(vec![brief(1, "a.exe"), brief(2, "b.exe")], 0, Lang::Es).lines[1],
-        "a.exe y b.exe."
+        "Programas: a.exe y b.exe."
     );
     assert_eq!(
         summary(Vec::new(), 4, Lang::Es).lines[1],
@@ -515,4 +515,32 @@ fn los_argumentos_de_un_clic_se_leen_estrictos() {
     ] {
         assert_eq!(activation(bad), None, "{bad:?}");
     }
+}
+
+#[test]
+fn en_el_resumen_tampoco_empieza_una_linea_con_un_nombre_de_fuera() {
+    let mut block = brief(1, "x");
+    block.program.exe_name = None;
+    block.program.name = Some("ms-resource:Titulo".to_owned());
+    for lang in [Lang::Es, Lang::En] {
+        for line in summary(vec![block.clone()], 0, lang).lines {
+            assert!(!line.starts_with("ms-resource:"), "{line}");
+        }
+    }
+}
+
+/// Cualquier programa del usuario puede llamar al activador sin parar: lo que espera tiene tope.
+#[test]
+fn los_clics_que_esperan_tienen_tope() {
+    let (click, clicks) = click_queue();
+    for id in 0..10_000 {
+        click(&format!("mute={id}"));
+    }
+    click("basura");
+    let waiting: Vec<Activation> = clicks.try_iter().collect();
+    assert_eq!(waiting.len(), MAX_CLICKS);
+    assert_eq!(waiting[0], Activation::Mute(BlockId(0)));
+    // Al atenderlos, vuelve a haber sitio.
+    click("open=1");
+    assert_eq!(clicks.try_recv(), Ok(Activation::Open(BlockId(1))));
 }

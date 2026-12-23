@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -145,18 +145,13 @@ fn act(clicks: Receiver<Activation>, toasts: Toasts, lang: Lang) {
 /// Desde ahora llegan los clics de los avisos: también el que ha hecho que Windows arranque la interfaz.
 /// Si no se puede, los avisos se ven igual y sus botones no hacen nada.
 fn listen_to_clicks(lang: Lang) -> Option<ToastActivator> {
-    let (send, clicks) = mpsc::channel();
+    let (click, clicks) = toast::click_queue();
     let toasts = Toasts::new(TOAST_AUMID);
     thread::Builder::new()
         .name("toasts".to_owned())
         .spawn(move || act(clicks, toasts, lang))
         .ok()?;
-    ToastActivator::register(TOAST_ACTIVATOR, move |arguments| {
-        if let Some(activation) = toast::activation(arguments) {
-            let _ = send.send(activation);
-        }
-    })
-    .ok()
+    ToastActivator::register(TOAST_ACTIVATOR, click).ok()
 }
 
 fn check(shared: &Shared) {

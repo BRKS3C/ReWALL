@@ -5,6 +5,8 @@
 //! palabras de ReWALL, así que un nombre no puede pasar por una orden de Windows (`ms-resource:`…).
 //! Ninguna ruta de fuera acaba en imagen ni en enlace: lo que se pulsa solo lleva un número de bloqueo.
 
+use std::sync::mpsc::{Receiver, sync_channel};
+
 use rewall_diag::{
     Case, Diagnosis, IdentityStatus, InstallState, Note, OwnerCategory, OwnerStatus, Program,
     app_id_key, display_text,
@@ -58,6 +60,21 @@ pub fn activation(arguments: &str) -> Option<Activation> {
         "open" => Some(Activation::Open(id)),
         _ => None,
     }
+}
+
+/// Los clics que esperan a que se atiendan: una persona no pulsa tantos a la vez.
+const MAX_CLICKS: usize = 16;
+
+/// Por dónde llegan los clics: lo que dice el activador entra por la función, sin esperar, y sale leído.
+/// Con la cola llena, o si no es de ReWALL, se descarta.
+pub fn click_queue() -> (impl Fn(&str) + Send + Sync, Receiver<Activation>) {
+    let (send, clicks) = sync_channel(MAX_CLICKS);
+    let click = move |arguments: &str| {
+        if let Some(activation) = activation(arguments) {
+            let _ = send.try_send(activation);
+        }
+    };
+    (click, clicks)
 }
 
 /// El aviso de un bloqueo, de varios o de más veces lo mismo.
@@ -334,16 +351,22 @@ fn summary<'a>(programs: impl Iterator<Item = &'a Program>, more: u64, lang: Lan
     let unnamed = names.len().saturating_sub(SUMMARY_NAMES);
     names.truncate(SUMMARY_NAMES);
     let rest = more.saturating_add(u64::try_from(unnamed).unwrap_or(u64::MAX));
+    // La línea empieza con una palabra de ReWALL, no con el primer nombre (I86).
     let list = if names.is_empty() {
         match rest {
             1 => lang.pick("1 bloqueo nuevo.", "1 new block.").to_owned(),
             _ => tr!(lang, "{rest} bloqueos nuevos.", "{rest} new blocks."),
         }
     } else if rest == 0 {
-        format!("{}.", lang.join(&names))
+        let names = lang.join(&names);
+        tr!(lang, "Programas: {names}.", "Programs: {names}.")
     } else {
         let names = names.join(", ");
-        tr!(lang, "{names} y {rest} más.", "{names} and {rest} more.")
+        tr!(
+            lang,
+            "Programas: {names} y {rest} más.",
+            "Programs: {names} and {rest} more."
+        )
     };
     let title = lang.pick(
         "Varios programas sin internet",
