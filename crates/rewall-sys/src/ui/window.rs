@@ -5,6 +5,9 @@
 //! servicio decide si este usuario puede verlo.
 
 use std::cell::RefCell;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt as _;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, RECT, SYSTEMTIME, WPARAM};
@@ -12,17 +15,21 @@ use windows::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
 };
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+    DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
     GetMonitorInfoW, GetSysColor, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     SYS_COLOR_INDEX,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
     GetWindowRect, GetWindowThreadProcessId, IsIconic, PostMessageW, RegisterClassExW, SW_MAXIMIZE,
@@ -252,6 +259,43 @@ pub fn style_title_bar(hwnd: isize, dark: bool, colors: Option<[Rgb; 3]>) {
     }
 }
 
+/// El material Mica de Windows 11 detrás de toda la ventana, o quitarlo. `false` si no se puede (Windows 10, o
+/// Windows 11 anterior a 22H2): entonces la ventana pinta un fondo liso.
+pub fn set_mica(hwnd: isize, on: bool) -> bool {
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let backdrop = if on { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+    let edge = if on { -1 } else { 0 };
+    let margins = MARGINS {
+        cxLeftWidth: edge,
+        cxRightWidth: edge,
+        cyTopHeight: edge,
+        cyBottomHeight: edge,
+    };
+    // SAFETY: `backdrop` es un `DWM_SYSTEMBACKDROP_TYPE` de 4 bytes, el tamaño que se declara, y `margins`
+    // vive durante la llamada; DWM copia los dos. Con un `HWND` que no existe o sin el atributo, fallan.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&raw const backdrop).cast(),
+            size_of_val(&backdrop) as u32,
+        )
+        .is_ok()
+            && DwmExtendFrameIntoClientArea(hwnd, &raw const margins).is_ok()
+    }
+}
+
+/// `%LOCALAPPDATA%` del usuario, preguntado a Windows y no a las variables de entorno.
+pub fn local_app_data() -> Option<PathBuf> {
+    // SAFETY: sin punteros de entrada; si va bien, devuelve un texto terminado en cero que se libera aquí.
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
+        let folder = PathBuf::from(OsString::from_wide(path.as_wide()));
+        CoTaskMemFree(Some(path.0.cast_const().cast()));
+        Some(folder)
+    }
+}
+
 /// Una hora de Windows (centenas de nanosegundos desde 1601, UTC) como la escribe el usuario, sin segundos:
 /// la hora sola si es de hoy y, si no, con la fecha corta delante. `None` si no es una hora.
 pub fn local_time(ticks: u64) -> Option<String> {
@@ -344,6 +388,21 @@ mod tests {
         );
         drop(host);
         assert!(!ask_window(&class, None));
+    }
+
+    #[test]
+    fn la_carpeta_local_del_usuario_es_la_de_la_variable() {
+        let folder = local_app_data().expect("Windows la sabe");
+        let variable = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        assert!(
+            folder.as_os_str().eq_ignore_ascii_case(&variable),
+            "{folder:?}"
+        );
+    }
+
+    #[test]
+    fn sin_ventana_no_hay_mica() {
+        assert!(!set_mica(0, true));
     }
 
     #[test]

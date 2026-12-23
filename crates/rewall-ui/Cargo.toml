@@ -34,6 +34,7 @@ slint = { version = "1.19.1", default-features = false, features = [
     "backend-winit",
     "renderer-femtovg",
     "renderer-software",
+    "software-renderer-path",
     "accessibility",
     "raw-window-handle-06",
 ] }

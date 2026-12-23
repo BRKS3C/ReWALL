@@ -328,10 +328,7 @@ fn radar(scene: &mut Scene) {
     let reach = 1.2 * width.max(height);
     let step = PI / 24.0;
     for i in 0..12u8 {
-        let (start, end) = (
-            angle - f32::from(i + 1) * step,
-            angle - f32::from(i) * step,
-        );
+        let (start, end) = (angle - f32::from(i + 1) * step, angle - f32::from(i) * step);
         let at = |a: f32| (cx + reach * a.cos(), cy + reach * a.sin());
         let ((x1, y1), (x2, y2)) = (at(start), at(end));
         let mut commands = String::new();
@@ -398,14 +395,12 @@ fn grid(scene: &mut Scene) {
     let side = shield_side();
     let stripe = |s: &mut String, a: f32, b: f32| {
         let mut ys = vec![a];
-        ys.extend(
-            side.iter()
-                .map(|&(_, y)| y * k)
-                .filter(|&y| y > a && y < b),
-        );
+        ys.extend(side.iter().map(|&(_, y)| y * k).filter(|&y| y > a && y < b));
         ys.push(b);
         ys.sort_by(f32::total_cmp);
-        let right = ys.iter().map(|&y| (cx + half_width(&side, y / k) * k, center + y));
+        let right = ys
+            .iter()
+            .map(|&y| (cx + half_width(&side, y / k) * k, center + y));
         let left = ys
             .iter()
             .rev()
@@ -595,7 +590,10 @@ fn rain(scene: &mut Scene) {
         let tail = 12.0 + 16.0 * random(column, 92);
         // La cabeza, en filas, y todo lo demás en fracciones del alto.
         let total = rows as f32;
-        let head = (INSTANT * speed + phase).rem_euclid(total + tail + 6.0).floor() / total;
+        let head = (INSTANT * speed + phase)
+            .rem_euclid(total + tail + 6.0)
+            .floor()
+            / total;
         let tail = tail / total;
         let row = 1.0 / total;
         let fading = ((1.0 - (head - tail)) / tail).clamp(0.0, 1.0);
@@ -657,7 +655,10 @@ mod tests {
                 // Lo de una ventana de 8192 de lado, que no existe.
                 assert!(size < 8_000_000, "{background:?} {width}x{height}: {size}");
                 for text in commands(&scene) {
-                    assert!(!text.contains("NaN") && !text.contains("inf"), "{background:?}");
+                    assert!(
+                        !text.contains("NaN") && !text.contains("inf"),
+                        "{background:?}"
+                    );
                 }
                 for drop in &scene.drops {
                     for v in [drop.from, drop.body, drop.to, drop.cover, drop.head_cover] {
@@ -683,7 +684,8 @@ mod tests {
     fn los_dibujados_tienen_algo_y_los_lisos_nada() {
         for background in DRAWN {
             let scene = scene(background, 1040.0, 760.0);
-            let something = commands(&scene).iter().any(|c| !c.is_empty()) || !scene.drops.is_empty();
+            let something =
+                commands(&scene).iter().any(|c| !c.is_empty()) || !scene.drops.is_empty();
             assert!(something, "{background:?}");
         }
         for background in [Background::Terminal, Background::System] {
@@ -704,7 +706,10 @@ mod tests {
         let side = shield_side();
         let widest = side.iter().map(|p| p.0).fold(0.0, f32::max);
         let low = side.iter().map(|p| p.1).fold(0.0, f32::max);
-        assert!((widest - 94.0).abs() < 0.1 && (low - 114.0).abs() < 0.1, "{widest} {low}");
+        assert!(
+            (widest - 94.0).abs() < 0.1 && (low - 114.0).abs() < 0.1,
+            "{widest} {low}"
+        );
         assert!((half_width(&side, 0.0) - 94.0).abs() < 0.1);
         assert!(half_width(&side, 113.9) < 1.0);
     }

@@ -217,11 +217,17 @@ impl Trial {
         );
         let data = std::fs::symlink_metadata(&self.data);
         assert!(data.is_err(), "queda su historial");
+        assert!(!self.settings().exists(), "quedan los ajustes del usuario");
         let mine = |line: &str| line.contains(self.name.as_str());
         assert!(!process_paths().lines().any(mine), "queda su proceso");
         for key in self.toast_keys() {
             assert_ne!(status("reg", &["query", &key]), 0, "queda {key}");
         }
+    }
+
+    /// La carpeta de ajustes de la interfaz de este usuario, con el nombre de la instalación.
+    fn settings(&self) -> PathBuf {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA")).join(&self.name)
     }
 
     /// Las claves con las que se registran los avisos de este test.
@@ -243,6 +249,7 @@ impl Drop for Trial {
             thread::sleep(Duration::from_millis(200));
         }
         status("reg", &["delete", RUN_KEY, "/v", &self.name, "/f"]);
+        let _ = std::fs::remove_dir_all(self.settings());
         for key in self.toast_keys() {
             status("reg", &["delete", &key, "/f"]);
         }
@@ -486,6 +493,9 @@ fn la_interfaz_arranca_con_la_sesion_y_al_quitar_se_cierra_y_no_queda_nada() {
     thread::sleep(Duration::from_secs(2));
     assert!(running.try_wait().expect("se consulta").is_none(), "sigue");
     let mine = IconEntry::add(&format!("{}-a", trial.name), &ui);
+    // Los ajustes que habría guardado la ventana.
+    std::fs::create_dir(trial.settings()).expect("se crea la carpeta de ajustes");
+    std::fs::write(trial.settings().join("settings.json"), b"{}").expect("se escribe");
     let other = Path::new(r"C:\ReWALL-test-otro\rewall-ui.exe");
     let theirs = IconEntry::add(&format!("{}-b", trial.name), other);
 

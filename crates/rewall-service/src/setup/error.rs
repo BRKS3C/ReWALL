@@ -63,6 +63,8 @@ pub enum SetupError {
     Autostart(ProbeReason),
     /// No se pudieron registrar los avisos, o quitarlos.
     Toasts(ProbeReason),
+    /// No se pudieron buscar los ajustes de los usuarios para quitarlos.
+    Settings(ProbeReason),
 }
 
 impl SetupError {
@@ -155,6 +157,14 @@ impl SetupError {
                     lang,
                     "no se pudieron registrar o quitar los avisos de ReWALL: {reason}",
                     "could not register or remove the ReWALL notifications: {reason}"
+                )
+            }
+            Self::Settings(reason) => {
+                let reason = reason.text(lang);
+                tr!(
+                    lang,
+                    "no se pudieron quitar los ajustes de ReWALL de los usuarios: {reason}",
+                    "could not remove the ReWALL settings of the users: {reason}"
                 )
             }
             Self::Collection(reason) => {

@@ -1,6 +1,8 @@
-// La ventana de solo lectura (D18): la lista de bloqueos y, del elegido, la explicacion. Los textos y los
-// colores los pone Rust (R42, D25).
+// La ventana de solo lectura (D18): la lista de bloqueos y, del elegido, la explicacion; la apariencia (R44) y
+// "Acerca de". Los textos y los colores los pone Rust (R42, D25).
 import { ScrollView, ListView, AboutSlint, Palette } from "std-widgets.slint";
+import { Backdrop, Colors, Picture, Cell, Blip, Column, Wedge } from "backgrounds.slint";
+export { Colors, Picture, Cell, Blip, Column, Wedge }
 
 export global Theme {
     in property <bool> dark;
@@ -25,7 +27,13 @@ export global Theme {
     in property <string> mono;
     in property <string> sans;
     in property <string> icons;
-    out property <length> radius: 4px;
+    // El tema propio (letras de maquina, esquinas y rotulos) o el aspecto de Windows.
+    in property <bool> own: true;
+    // Todo en letra de maquina (tema `hacker`).
+    in property <bool> terminal;
+    // Windows pone Mica detras de la ventana: no se pinta fondo.
+    in property <bool> mica;
+    out property <length> radius: !own ? 8px : terminal ? 2px : 4px;
 }
 
 export global Strings {
@@ -37,6 +45,11 @@ export global Strings {
     in property <string> back;
     in property <string> version;
     in property <string> detail;
+    in property <string> appearance;
+    in property <string> background-heading;
+    in property <string> theme-heading;
+    in property <string> not-saved;
+    in property <string> no-background;
 }
 
 export struct RowData {
@@ -50,6 +63,10 @@ export struct RowData {
 }
 
 export struct Section { label: string, lines: [string] }
+
+export struct Thumbnail { label: string, picture: Picture, colors: Colors, selected: bool }
+
+export struct Choice { label: string, selected: bool }
 
 component Body inherits Text {
     color: Theme.text;
@@ -88,11 +105,14 @@ component Button inherits Rectangle {
     in property <string> accessible: label;
     callback pressed;
     callback got-focus;
+    // Para devolverle el foco al cerrar lo que abrio.
+    public function take-focus() { focus.focus(); }
     accessible-role: button;
     accessible-label: accessible;
     accessible-action-default => { pressed(); }
     height: 30px;
     min-width: 116px;
+    horizontal-stretch: 1;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.button-border;
@@ -111,7 +131,7 @@ component Button inherits Rectangle {
         Text {
             text: root.label;
             color: Theme.text;
-            font-family: Theme.mono;
+            font-family: Theme.own ? Theme.mono : Theme.sans;
             font-size: 13px;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -137,8 +157,8 @@ component Heading inherits HorizontalLayout {
             padding-left: 10px;
             padding-right: 10px;
             Text {
-                text: "> " + root.text;
-                font-family: Theme.mono;
+                text: (Theme.own ? "> " : "") + root.text;
+                font-family: Theme.own ? Theme.mono : Theme.sans;
                 font-size: 13px;
                 font-weight: 600;
                 color: Theme.accent-text;
@@ -155,8 +175,95 @@ component Card inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     // Esquina iluminada, como el marco de una mira.
-    Rectangle { x: 0px; y: 0px; width: 22px; height: 1px; background: Theme.accent; }
-    Rectangle { x: 0px; y: 0px; width: 1px; height: 14px; background: Theme.accent; }
+    if Theme.own: Rectangle { x: 0px; y: 0px; width: 22px; height: 1px; background: Theme.accent; }
+    if Theme.own: Rectangle { x: 0px; y: 0px; width: 1px; height: 14px; background: Theme.accent; }
+}
+
+// Una miniatura de un fondo, como una opcion de un grupo.
+component Preview inherits Rectangle {
+    in property <Thumbnail> data;
+    callback pressed;
+    callback got-focus;
+    accessible-role: list-item;
+    accessible-label: data.label;
+    accessible-item-selectable: true;
+    accessible-item-selected: data.selected;
+    accessible-action-default => { pressed(); }
+    width: 156px;
+    height: 144px;
+    border-radius: Theme.radius;
+    border-width: data.selected ? 2px : 1px;
+    border-color: data.selected ? Theme.accent : Theme.border;
+    background: data.selected ? Theme.selected : Theme.card;
+    focus := FocusScope {
+        changed has-focus => { if (self.has-focus) { root.got-focus(); } }
+        key-pressed(e) => {
+            if (e.text == Key.Space || e.text == Key.Return) { root.pressed(); return accept; }
+            reject
+        }
+    }
+    TouchArea { clicked => { root.pressed(); } }
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: 148px;
+        height: 108px;
+        clip: true;
+        border-radius: Theme.radius;
+        Backdrop { width: 100%; height: 100%; picture: root.data.picture; colors: root.data.colors; }
+    }
+    Text {
+        x: 4px;
+        y: 116px;
+        width: 148px;
+        height: 24px;
+        text: root.data.label;
+        color: root.data.selected ? Theme.selected-text : Theme.text;
+        font-family: Theme.own ? Theme.mono : Theme.sans;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+        accessible-label: "";
+    }
+    if focus.has-focus: FocusRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; }
+}
+
+// Una opcion de un grupo, como el tema.
+component Option inherits Rectangle {
+    in property <Choice> data;
+    callback pressed;
+    callback got-focus;
+    accessible-role: list-item;
+    accessible-label: data.label;
+    accessible-item-selectable: true;
+    accessible-item-selected: data.selected;
+    accessible-action-default => { pressed(); }
+    height: 34px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius;
+    border-width: data.selected ? 2px : 1px;
+    border-color: data.selected ? Theme.accent : Theme.button-border;
+    background: data.selected ? Theme.selected : touch.has-hover ? Theme.hover : Theme.card;
+    focus := FocusScope {
+        changed has-focus => { if (self.has-focus) { root.got-focus(); } }
+        key-pressed(e) => {
+            if (e.text == Key.Space || e.text == Key.Return) { root.pressed(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.pressed(); } }
+    Text {
+        text: root.data.label;
+        color: root.data.selected ? Theme.selected-text : Theme.text;
+        font-family: Theme.own ? Theme.mono : Theme.sans;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+        accessible-label: "";
+    }
+    if focus.has-focus: FocusRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; }
 }
 
 component Row inherits Rectangle {
@@ -230,6 +337,14 @@ export component AppWindow inherits Window {
     in property <[string]> notes;
     in property <string> details;
     in property <bool> about;
+    in property <bool> appearance;
+    in property <Picture> picture;
+    in property <Colors> colors;
+    in property <[Thumbnail]> thumbnails;
+    in property <[Choice]> themes;
+    in property <bool> not-saved;
+    // Contraste alto: no se dibuja fondo.
+    in property <bool> no-background;
     in-out property <string> search;
 
     callback searched(string);
@@ -238,10 +353,23 @@ export component AppWindow inherits Window {
     callback mute;
     callback toggle-details;
     callback show-about(bool);
+    callback show-appearance(bool);
+    callback choose-background(int);
+    callback choose-theme(int);
+    callback resized;
+
+    function close-appearance() {
+        root.show-appearance(false);
+        main.focus-appearance();
+    }
+    function close-about() {
+        root.show-about(false);
+        main.focus-about();
+    }
 
     /// Deja a la vista la fila elegida y sube la explicacion al principio.
     public function reveal() {
-        if (root.about) { return; }
+        if (root.about || root.appearance) { return; }
         main.reveal();
     }
 
@@ -253,40 +381,127 @@ export component AppWindow inherits Window {
     min-height: 460px;
     default-font-family: Theme.sans;
     default-font-size: 14px;
-    background: Theme.background-1;
+    background: Theme.mica ? transparent : Theme.background-1;
+    changed width => { root.resized(); }
+    changed height => { root.resized(); }
     // Sin ratón: las flechas valen nada más abrir.
     forward-focus: blocks;
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     property <bool> dark: Theme.dark;
     changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
 
-    Rectangle {
-        background: @linear-gradient(170deg, Theme.background-0 0%, Theme.background-1 45%, Theme.background-2 100%);
+    // Quieto y en su propia capa: se dibuja otra vez solo si cambia. Lo que no se pueda dibujar deja el liso,
+    // y la explicacion va siempre encima.
+    if !Theme.mica: Rectangle {
+        cache-rendering-hint: true;
+        Backdrop { width: 100%; height: 100%; picture: root.picture; colors: root.colors; }
+    }
+
+    if root.appearance: FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { root.close-appearance(); return accept; }
+            reject
+        }
+        init => { self.focus(); }
+        page := ScrollView {
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            content-width: self.visible-width;
+            // Lo que coge el foco con el teclado, que se vea.
+            public function show(top: length, size: length) {
+                if (top < 8px) {
+                    self.content-y = min(0px, self.content-y - top + 8px);
+                } else if (top + size > self.visible-height - 8px) {
+                    self.content-y = max(min(0px, self.visible-height - self.content-height), self.content-y - (top + size - self.visible-height + 8px));
+                }
+            }
+            VerticalLayout {
+                width: parent.visible-width;
+                alignment: start;
+                padding: 20px;
+                HorizontalLayout {
+                    alignment: center;
+                    Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+                            Heading { text: Strings.appearance; }
+                            Body { text: Strings.background-heading; }
+                            if root.no-background: Note { text: Strings.no-background; font-size: 13px; }
+                            Rectangle {
+                                width: 4 * 164px - 8px;
+                                height: Math.ceil(root.thumbnails.length / 4) * 152px - 8px;
+                                accessible-role: list;
+                                accessible-label: Strings.background-heading;
+                                for thumbnail[i] in root.thumbnails: preview := Preview {
+                                    x: Math.mod(i, 4) * 164px;
+                                    y: Math.floor(i / 4) * 152px;
+                                    data: thumbnail;
+                                    pressed => { root.choose-background(i); }
+                                    got-focus => { page.show(preview.absolute-position.y - page.absolute-position.y, preview.height); }
+                                }
+                            }
+                            Body { text: Strings.theme-heading; }
+                            Rectangle {
+                                height: 34px;
+                                accessible-role: list;
+                                accessible-label: Strings.theme-heading;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    for theme[i] in root.themes: option := Option {
+                                        data: theme;
+                                        pressed => { root.choose-theme(i); }
+                                        got-focus => { page.show(option.absolute-position.y - page.absolute-position.y, option.height); }
+                                    }
+                                }
+                            }
+                            if root.not-saved: Note { text: Strings.not-saved; color: Theme.warning; font-size: 13px; }
+                            HorizontalLayout {
+                                alignment: start;
+                                back := Button {
+                                    label: Strings.back;
+                                    pressed => { root.close-appearance(); }
+                                    got-focus => { page.show(back.absolute-position.y - page.absolute-position.y, back.height); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if root.about: FocusScope {
         key-pressed(e) => {
-            if (e.text == Key.Escape) { root.show-about(false); return accept; }
+            if (e.text == Key.Escape) { root.close-about(); return accept; }
             reject
         }
         init => { self.focus(); }
         VerticalLayout {
-            padding: 24px;
-            spacing: 12px;
             alignment: center;
-            Text { text: "ReWALL"; font-family: Theme.mono; font-size: 24px; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
-            Data { text: Strings.version; horizontal-alignment: center; }
-            HorizontalLayout { alignment: center; AboutSlint { } }
-            HorizontalLayout { alignment: center; Button { label: Strings.back; pressed => { root.show-about(false); } } }
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 12px;
+                        Text { text: "ReWALL"; font-family: Theme.mono; font-size: 24px; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
+                        Data { text: Strings.version; horizontal-alignment: center; }
+                        HorizontalLayout { alignment: center; AboutSlint { } }
+                        HorizontalLayout { alignment: center; Button { label: Strings.back; pressed => { root.close-about(); } } }
+                    }
+                }
+            }
         }
     }
 
     main := HorizontalLayout {
-        visible: !root.about;
+        visible: !root.about && !root.appearance;
         public function reveal() {
             blocks.reveal();
             scroll.content-y = 0px;
         }
+        public function focus-appearance() { appearance-button.take-focus(); }
+        public function focus-about() { about-button.take-focus(); }
         // La columna de la lista.
         VerticalLayout {
             width: 332px;
@@ -379,10 +594,18 @@ export component AppWindow inherits Window {
                 }
                 if blocks.has-focus: Rectangle { border-width: 1px; border-color: Theme.text; border-radius: Theme.radius; }
             }
-            Button {
-                label: Strings.about;
-                accessible: Strings.menu + ": " + Strings.about;
-                pressed => { root.show-about(true); }
+            HorizontalLayout {
+                spacing: 6px;
+                appearance-button := Button {
+                    label: Strings.appearance;
+                    accessible: Strings.menu + ": " + Strings.appearance;
+                    pressed => { root.show-appearance(true); }
+                }
+                about-button := Button {
+                    label: Strings.about;
+                    accessible: Strings.menu + ": " + Strings.about;
+                    pressed => { root.show-about(true); }
+                }
             }
         }
         // La explicacion del elegido.
@@ -427,11 +650,13 @@ export component AppWindow inherits Window {
                             Body { text: root.notice; horizontal-stretch: 1; }
                         }
                     }
-                    if !root.has-detail: VerticalLayout {
-                        spacing: 8px;
-                        padding-top: 40px;
-                        Body { text: root.placeholder-title; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
-                        Note { text: root.placeholder-text; font-size: 14px; horizontal-alignment: center; }
+                    if !root.has-detail: Card {
+                        VerticalLayout {
+                            spacing: 8px;
+                            padding: 32px;
+                            Body { text: root.placeholder-title; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+                            Note { text: root.placeholder-text; font-size: 14px; horizontal-alignment: center; }
+                        }
                     }
                     if root.has-detail: Rectangle {
                         background: Theme.critical-card;

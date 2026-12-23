@@ -2,6 +2,7 @@
 
 use rewall_model::{Lang, tr};
 
+use crate::settings::{Background, Theme};
 use crate::state::Down;
 
 pub fn blocked_programs(lang: Lang, n: usize) -> String {
@@ -190,4 +191,51 @@ pub fn back(lang: Lang) -> &'static str {
 
 pub fn version(lang: Lang, version: &str) -> String {
     tr!(lang, "Versión {version}", "Version {version}")
+}
+
+pub fn appearance(lang: Lang) -> &'static str {
+    lang.pick("Apariencia", "Appearance")
+}
+
+pub fn background_heading(lang: Lang) -> &'static str {
+    lang.pick("Fondo", "Background")
+}
+
+pub fn theme_heading(lang: Lang) -> &'static str {
+    lang.pick("Tema", "Theme")
+}
+
+pub fn background(lang: Lang, background: Background) -> &'static str {
+    match background {
+        Background::Wall => lang.pick("Muro", "Wall"),
+        Background::Radar => lang.pick("Radar de puertos", "Port radar"),
+        Background::Grid => lang.pick("Rejilla", "Grid"),
+        Background::Circuit => lang.pick("Circuito", "Circuit"),
+        Background::Rain => lang.pick("Lluvia", "Code rain"),
+        Background::Terminal => lang.pick("Liso", "Plain"),
+        Background::System => lang.pick("El de Windows", "Windows default"),
+    }
+}
+
+pub fn theme(lang: Lang, theme: Theme) -> &'static str {
+    match theme {
+        Theme::System => lang.pick("Como Windows", "Match Windows"),
+        Theme::Light => lang.pick("Claro", "Light"),
+        Theme::Dark => lang.pick("Oscuro", "Dark"),
+        Theme::Hacker => lang.pick("Modo hacker", "Hacker mode"),
+    }
+}
+
+pub fn no_background(lang: Lang) -> &'static str {
+    lang.pick(
+        "Con un tema de contraste no se dibuja ningún fondo.",
+        "With a contrast theme no background is drawn.",
+    )
+}
+
+pub fn not_saved(lang: Lang) -> &'static str {
+    lang.pick(
+        "No se han podido guardar los ajustes: al cerrar la ventana se perderán.",
+        "The settings could not be saved: they will be lost when the window closes.",
+    )
 }

@@ -385,10 +385,19 @@ mod tests {
         let default = of(Background::Wall, Theme::System, true);
         assert_eq!(default.palette, Palette::DARK);
         assert!(default.own && !default.terminal_font);
-        assert_eq!(of(Background::Wall, Theme::System, false).palette, Palette::LIGHT);
+        assert_eq!(
+            of(Background::Wall, Theme::System, false).palette,
+            Palette::LIGHT
+        );
         for windows_dark in [true, false] {
-            assert_eq!(of(Background::Radar, Theme::Light, windows_dark).palette, Palette::LIGHT);
-            assert_eq!(of(Background::Radar, Theme::Dark, windows_dark).palette, Palette::DARK);
+            assert_eq!(
+                of(Background::Radar, Theme::Light, windows_dark).palette,
+                Palette::LIGHT
+            );
+            assert_eq!(
+                of(Background::Radar, Theme::Dark, windows_dark).palette,
+                Palette::DARK
+            );
             for background in Background::ALL {
                 let hacker = of(background, Theme::Hacker, windows_dark);
                 assert_eq!(hacker.palette, Palette::HACKER);
@@ -398,7 +407,10 @@ mod tests {
         let windows = of(Background::System, Theme::System, false);
         assert_eq!(windows.palette, Palette::WINDOWS_LIGHT);
         assert!(!windows.own);
-        assert_eq!(of(Background::System, Theme::Dark, false).palette, Palette::WINDOWS_DARK);
+        assert_eq!(
+            of(Background::System, Theme::Dark, false).palette,
+            Palette::WINDOWS_DARK
+        );
     }
 
     #[test]
