@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-22
 - **Rama**: `feat/servicio-historial`
-- **Commit probado**: `4252777`
+- **Commit probado**: `7aded4d`
 - **Qué cambia**: el servicio guarda los bloqueos explicados en `%ProgramData%\ReWALL`, para que sobrevivan a un
   reinicio. Cada usuario puede ver solo lo suyo y lo del sistema. Todavía no hay forma de consultarlo desde fuera:
   el named pipe es de los prompts 28 y 29.
