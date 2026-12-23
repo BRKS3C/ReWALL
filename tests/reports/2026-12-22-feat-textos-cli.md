@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-22
 - **Rama**: `feat/textos-cli`
-- **Commit probado**: `d83e5f6`
+- **Commit probado**: `1461c4a`
 - **Qué cambia**: `status`, la ayuda, los errores de uso y los de lectura (WFP y copia de netsh) salen
   en español o en inglés, según Windows (R42, D9). Con esto, todo lo que imprime `rewall` está en los
   dos idiomas.
