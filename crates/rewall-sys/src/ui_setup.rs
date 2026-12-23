@@ -129,6 +129,9 @@ fn is_program(stored: &str, program: &Path, program_files: Option<&Path>) -> boo
 
 /// Borra lo que Windows apunta de los iconos de bandeja de `program`, en los usuarios con la sesión cargada.
 /// Windows no lo quita nunca solo.
+///
+/// Es la colmena de cada usuario, y en ella manda él: lo que no se deje mirar o borrar se queda, sin que
+/// eso haga fallar la desinstalación ni impida limpiar lo de los demás.
 pub fn forget_tray_icon(program: &Path) -> Result<(), ProbeReason> {
     let program_files = registry::program_files(KnownFolder::ProgramFiles)
         .ok()
@@ -136,27 +139,25 @@ pub fn forget_tray_icon(program: &Path) -> Result<(), ProbeReason> {
     let users = RegKey::open(HKEY_USERS, "", KEY_READ)
         .map_err(failed)?
         .ok_or_else(|| failed(ERROR_FILE_NOT_FOUND))?;
-    let mut first_error = Ok(());
     for user in users.subkeys(MAX_ENTRIES).map_err(failed)? {
         let path = format!(r"{user}\{NOTIFY_ICONS}");
-        // El de un usuario que no se puede abrir (o sin iconos) se deja.
         let Ok(Some(icons)) = RegKey::open(HKEY_USERS, &path, KEY_READ) else {
             continue;
         };
-        for entry in icons.subkeys(MAX_ENTRIES).map_err(failed)? {
-            // La colmena es de su usuario, que puede poner un enlace hacia cualquier clave: no se sigue, y
-            // se borra la misma clave que se ha mirado, sin nada de dentro.
+        for entry in icons.subkeys(MAX_ENTRIES).unwrap_or_default() {
+            // Un usuario puede poner un enlace hacia cualquier clave: no se sigue, y se borra la misma
+            // clave que se ha mirado, sin nada de dentro.
             let access = KEY_QUERY_VALUE | KEY_DELETE;
             let Ok(Some(icon)) = RegKey::open_without_following(icons.raw(), &entry, access) else {
                 continue;
             };
             let stored = icon.string("ExecutablePath").ok().flatten();
             if stored.is_some_and(|stored| is_program(&stored, program, program_files.as_deref())) {
-                first_error = first_error.and(icon.delete().map_err(failed));
+                let _ = icon.delete();
             }
         }
     }
-    first_error
+    Ok(())
 }
 
 /// El ejecutable de un proceso, si se puede saber.
@@ -293,8 +294,10 @@ pub fn close_running(program: &Path, limit: Duration) -> Result<usize, ProbeReas
         // SAFETY: el proceso está abierto con `PROCESS_SYNCHRONIZE` y `PROCESS_TERMINATE`.
         unsafe {
             if WaitForSingleObject(raw(process), millis) != WAIT_OBJECT_0 {
-                // Con 1: se distingue del que se ha cerrado solo.
-                TerminateProcess(raw(process), 1).map_err(windows_failed)?;
+                // Con 1: se distingue del que se ha cerrado solo. Si falla (acaba de terminar, por
+                // ejemplo), no hay nada más que hacer: lo que quede en marcha lo dirá el borrado de la
+                // carpeta.
+                let _ = TerminateProcess(raw(process), 1);
                 WaitForSingleObject(raw(process), 5000);
             }
         }
@@ -464,6 +467,29 @@ mod tests {
         assert_eq!(forgotten, Ok(()));
         assert!(!left.0, "no borra la entrada del programa");
         assert!(left.1, "ha seguido el enlace y ha borrado lo de otro sitio");
+    }
+
+    /// Un usuario puede poner su entrada de forma que no se deje borrar (aquí, con una clave dentro): eso no
+    /// puede hacer que la desinstalación falle, ni dejar las demás.
+    #[test]
+    fn una_entrada_que_no_se_deja_borrar_no_hace_fallar_la_desinstalacion() {
+        let id = std::process::id();
+        let program = PathBuf::from(format!(r"C:\ReWALL-test-terco-{id}\rewall-ui.exe"));
+        let stubborn = format!(r"{NOTIFY_ICONS}\ReWALL-test-terco-{id}");
+        let inside = format!(r"{stubborn}\dentro");
+        let plain = format!(r"{NOTIFY_ICONS}\ReWALL-test-suelto-{id}");
+        keys::with_program(&stubborn, &program.to_string_lossy());
+        keys::with_program(&inside, "nada");
+        keys::with_program(&plain, &program.to_string_lossy());
+
+        let forgotten = forget_tray_icon(&program);
+        let left = (keys::exists(&stubborn), keys::exists(&plain));
+        for key in [&inside, &stubborn, &plain] {
+            keys::remove(key);
+        }
+        assert_eq!(forgotten, Ok(()), "un usuario impide desinstalar");
+        assert!(left.0, "tiene algo dentro: no se borra");
+        assert!(!left.1, "la otra sí");
     }
 
     #[test]
