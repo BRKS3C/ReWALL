@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-22
 - **Rama**: `feat/diag-avisos`
-- **Commit probado**: `2c12c1c`
+- **Commit probado**: `fc75ae9`
 - **Qué cambia**: el diagnóstico dice si hay una regla que permite el programa y que Windows no aplica
   solo por las mayúsculas de su ruta (D14), y los descartes del mismo programa y destino por filtros que
   ya no existen (caso G) salen en un solo bloque, que dice cuántos filtros eran.
@@ -14,7 +14,7 @@
 | `cargo fmt --all -- --check` | ✅ | |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ✅ | También con `admin-tests` |
 | `cargo test --workspace` | ✅ | 509 pasan, 0 fallan (483 antes) |
-| Tests de administrador (`admin/`) | ✅ | 25 pasan, 0 fallan, con la tarea `\Claude\AdminRunner`. En `dc7b853`: después solo han cambiado tests y documentos |
+| Tests de administrador (`admin/`) | ✅ | 25 pasan, 0 fallan, con la tarea `\Claude\AdminRunner`. En `16d7563`: después solo han cambiado tests y documentos |
 | Dependencias (`security-audit`, `scan-deps.cjs --advisories`) | no aplica | No cambia ningún `Cargo.lock` |
 | Revisión de seguridad del cambio (`security-audit`, *diff review*) | ✅ | `gate` 0, sin hallazgos. Tocaba: datos de fuera (rutas y nombres de las reglas, eventos) y los topes de la tabla de descartes (I33, I34, I40) |
 | Sin restos de los tests en WFP | ✅ | 0 coincidencias del proveedor y la subcapa de los tests; 0 certificados de prueba |

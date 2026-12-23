@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-23
 - **Rama**: `feat/toast`
-- **Commit probado**: `ddd3f50`
+- **Commit probado**: `e27decc`
 - **Qué cambia**: los avisos *toast* de `rewall-ui.exe` con la explicación y «Silenciar este programa», su
   activador COM, y el registro del AUMID en `rewall service install` y `uninstall`.
 
