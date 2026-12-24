@@ -1626,7 +1626,8 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
     OpenGL (dibujo por CPU) no se pone: se ve con `set_rendering_notifier`, que ahí falla.
   - El dibujo por CPU pinta `Path`, degradados lineales y radiales con la *feature* `software-renderer-path`.
   - Para verla sin instalar nada: escribir `settings.json` en `%LOCALAPPDATA%\ReWALL` (borrarlo al acabar) y
-    lanzar `rewall-ui.exe --window`. Capturar con `PrintWindow`; con Mica hay que copiar la pantalla con la
+    lanzar `rewall-ui.exe --window`. Desde la bandeja de `target\` no se abre la ventana sin ReWALL
+    instalado: cargo deja el `.exe` con dos enlaces duros y no se lanza (I96). Capturar con `PrintWindow`; con Mica hay que copiar la pantalla con la
     ventana activa (antes, pulsar Alt).
 - **Ojo**:
   - Rehacer un modelo de Slint crea los elementos otra vez y el teclado pierde el foco: cambiar las filas en

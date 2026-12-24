@@ -619,9 +619,10 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I95 (assumed) A la ventana solo se le puede pedir un bloqueo por su número, validado: ni por la línea de
     órdenes ni por su ventana oculta. Enforced: `crates/rewall-ui/src/args.rs` `block_id`,
     `crates/rewall-sys/src/ui/window.rs` `proc`.
-  - I96 (assumed) La bandeja lanza el archivo que se está ejecutando, no el camino por el que se lanzó ella:
-    un enlace que se cambie después no ejecuta otro programa. Enforced: `crates/rewall-sys/src/ui/process.rs`
-    `own_image`, `crates/rewall-ui/src/app.rs` `open_window`.
+  - I96 (assumed) La bandeja lanza la interfaz instalada en `%ProgramFiles%\ReWALL`; sin instalación, el
+    archivo que se está ejecutando, y solo si no tiene más nombres (enlaces duros). Un enlace que se cambie
+    después no ejecuta otro programa. Enforced: `crates/rewall-sys/src/ui/process.rs` `window_program`,
+    `crates/rewall-ui/src/app.rs` `open_window`.
   - I97 (assumed) Lo de fuera llega a la ventana sin caracteres de control ni de dirección. Enforced:
     `crates/rewall-diag/src/render.rs` `explanation`, `crates/rewall-ui/src/browse.rs` `line`.
   - I98 (assumed) Entre dos lecturas del historial pasa un rato, y un servicio ocupado no es uno caído.

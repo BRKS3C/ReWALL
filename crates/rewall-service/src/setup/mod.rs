@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rewall_model::identity::{SETTINGS_FILE, SETTINGS_NEW_FILE, TOAST_ACTIVATOR, TOAST_AUMID};
+use rewall_model::identity::{
+    INSTALL_FOLDER, SETTINGS_FILE, SETTINGS_NEW_FILE, TOAST_ACTIVATOR, TOAST_AUMID,
+};
 use rewall_model::{
     Guid, KnownFolder, Lang, ProbeError, ProbeReason, ProbeSubject, SystemProbe as _, WfpReason,
 };
@@ -98,7 +100,7 @@ impl Setup {
             reason: ProbeReason::windows_message(error.to_string()),
         })?;
         let from = own.parent().unwrap_or(&own);
-        Ok(Self::new(NAME, &programs.join(NAME), from))
+        Ok(Self::new(NAME, &programs.join(INSTALL_FOLDER), from))
     }
 
     /// Con otro nombre y otra carpeta, para los tests: nunca tocan una instalación real.
