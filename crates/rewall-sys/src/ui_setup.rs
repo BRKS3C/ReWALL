@@ -584,11 +584,12 @@ mod tests {
 
     /// Claves de registro de prueba en la colmena de este usuario, volátiles.
     mod keys {
-        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Wdk::System::Registry::NtDeleteKey;
+        use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
         use windows::Win32::System::Registry::{
             HKEY, HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_LINK, REG_OPEN_CREATE_OPTIONS,
             REG_OPTION_CREATE_LINK, REG_OPTION_OPEN_LINK, REG_OPTION_VOLATILE, REG_SZ, RegCloseKey,
-            RegCreateKeyExW, RegDeleteKeyW, RegOpenKeyExW, RegSetValueExW,
+            RegCreateKeyExW, RegOpenKeyExW, RegSetValueExW,
         };
         use windows::core::{PCWSTR, w};
 
@@ -675,12 +676,13 @@ mod tests {
                 .is_some()
         }
 
-        /// Borra la clave o el propio enlace, sin seguirlo.
+        /// Borra la clave o el propio enlace, sin seguirlo (con `RegDeleteKeyW` y un nombre
+        /// vacío se borraría su destino y el enlace quedaría).
         pub fn remove(path: &str) {
             if let Some(key) = open(path) {
-                // SAFETY: la clave está abierta; con un nombre vacío se borra ella.
+                // SAFETY: la clave está abierta con todos los permisos.
                 unsafe {
-                    let _ = RegDeleteKeyW(key, w!(""));
+                    let _ = NtDeleteKey(HANDLE(key.0));
                     let _ = RegCloseKey(key);
                 }
             }
@@ -711,6 +713,30 @@ mod tests {
         assert_eq!(forgotten, Ok(()));
         assert!(!left.0, "no borra la entrada del programa");
         assert!(left.1, "ha seguido el enlace y ha borrado lo de otro sitio");
+    }
+
+    /// Hallazgo `F-629ec65f87`: donde ReWALL espera los ajustes de sus avisos, el usuario pone un
+    /// enlace hacia una clave que no es suya. Se borra, si acaso, el enlace: nunca su destino.
+    #[test]
+    fn al_olvidar_los_avisos_se_borra_el_enlace_y_no_su_destino() {
+        let id = std::process::id();
+        let aumid = format!("ReWALL-test-avisos-enlace-{id}");
+        let target = format!(r"Software\ReWALL-test-avisos-destino-{id}");
+        let link = format!(r"{}\{aumid}", TOAST_SETTINGS[0]);
+        let user = crate::token::Token::of_this_process()
+            .and_then(|token| token.user())
+            .unwrap();
+        keys::with_program(&target, "de otro");
+        keys::link(&link, &format!(r"\Registry\User\{user}\{target}"));
+
+        let forgotten = forget_toast_settings(&aumid);
+        let left = (keys::exists(&link), keys::exists(&target));
+        for key in [&link, &target] {
+            keys::remove(key);
+        }
+        assert_eq!(forgotten, Ok(()));
+        assert!(left.1, "ha seguido el enlace y ha borrado lo de otro sitio");
+        assert!(!left.0, "el enlace sigue");
     }
 
     /// Un usuario puede poner su entrada de forma que no se deje borrar (aquí, con una clave dentro): eso no

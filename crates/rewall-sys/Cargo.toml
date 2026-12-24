@@ -47,6 +47,7 @@ windows = { workspace = true, features = [
     "UI_Notifications",
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
+    "Wdk_System_Registry",
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_Globalization",

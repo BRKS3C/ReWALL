@@ -14,14 +14,15 @@ use std::path::PathBuf;
 use rewall_model::{
     KnownFolder, ProbeError, ProbeReason, ProbeSubject, RegistryView, UninstallEntry,
 };
+use windows::Wdk::System::Registry::NtDeleteKey;
 use windows::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
-    ERROR_UNSUPPORTED_TYPE, WIN32_ERROR,
+    ERROR_UNSUPPORTED_TYPE, HANDLE, RtlNtStatusToDosError, WIN32_ERROR,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_WOW64_32KEY,
     KEY_WOW64_64KEY, REG_OPTION_OPEN_LINK, REG_SAM_FLAGS, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
-    RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -100,13 +101,20 @@ impl RegKey {
         Self::open_with(parent, path, Some(REG_OPTION_OPEN_LINK.0), access)
     }
 
-    /// Borra **esta** clave, la del handle y no otra que ahora tenga su nombre. Falla si tiene subclaves.
+    /// Borra **esta** clave, la del handle y no otra que ahora tenga su nombre; si es un enlace
+    /// del registro, el enlace y no su destino. Falla si tiene subclaves.
+    ///
+    /// Con `NtDeleteKey`: `RegDeleteKeyW` con un nombre vacío sigue el enlace y borra aquello a
+    /// lo que apunta (`F-629ec65f87`).
     pub(crate) fn delete(&self) -> Result<(), WIN32_ERROR> {
-        // SAFETY: la clave está abierta con `DELETE`; con un nombre vacío se borra ella.
-        match unsafe { RegDeleteKeyW(self.0, PCWSTR([0].as_ptr())) } {
-            ERROR_SUCCESS => Ok(()),
-            other => Err(other),
+        // SAFETY: un `HKEY` de una clave abierta (no una predefinida, ver `Drop`) es el handle de
+        // la clave en el núcleo; vive mientras viva `self` y está abierto con `DELETE`.
+        let status = unsafe { NtDeleteKey(HANDLE(self.0.0)) };
+        if status.is_ok() {
+            return Ok(());
         }
+        // SAFETY: sin punteros; convierte un número en otro.
+        Err(WIN32_ERROR(unsafe { RtlNtStatusToDosError(status) }))
     }
 
     /// Nombres de sus subclaves, como mucho `max`.
