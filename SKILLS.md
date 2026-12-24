@@ -1165,6 +1165,13 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Abrir una carpeta solo para leer sus atributos no impide que otro la borre: hay que pedir también
     `FILE_LIST_DIRECTORY`.
   - Dos procesos con el mismo historial abierto se estropearían los archivos: con el servicio en marcha, solo él.
+  - Borrar en una carpeta donde manda otro: abrirla una vez (`rewall_sys::HeldFolder`) y enumerar y borrar por
+    ese handle. Tenerla abierta sin `FILE_SHARE_DELETE` impide cambiarle el nombre, pero **no** vaciarla y ponerle
+    un punto de montaje (solo pide `FILE_WRITE_ATTRIBUTES`, que no cuenta para compartir). Desde el handle ya
+    abierto Windows no lo sigue (`STATUS_REPARSE_POINT_NOT_RESOLVED`; comprobado en 26300); `fs::read_dir` por la
+    ruta, sí.
+  - Antes de abrir con acceso a datos algo que puede ser de otro, mirar el dueño pidiendo solo atributos: si lo
+    tiene abierto sin compartir, la otra apertura falla.
   - Un usuario sin administrador, en un test: `Unelevated` con `powershell -Command`. `cmd /c` no entiende las
     órdenes entre comillas que le llegan así. Y la misma lista de intentos, antes, en una carpeta suya: si allí
     no funcionan todos, no prueban nada.
@@ -1865,6 +1872,12 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   instalación se describe en el `SKILLS.md` de ProDOCS, en "Rust".
 - **Ojo**: con la edición 2024, exportar una función C se escribe `#[unsafe(no_mangle)]`.
 - **Comprobado**: 2026-12-18.
+
+### `bool::then_some` construye el valor aunque sea `false`
+- **Cuándo**: devolver un guardián (algo con `Drop`) solo si se cumple una condición.
+- **Cómo**: `cond.then(|| Guardian(..))`. Con `then_some(Guardian(..))` se crea y se suelta enseguida: en
+  `server::limits::Slot` su `Drop` volvía a tomar el mismo `Mutex` y los tests se colgaban.
+- **Comprobado**: 2026-12-24 (prompt 34f).
 
 ### Pasar las comprobaciones de la regla de oro
 - **Cuándo**: antes de fusionar una rama con `main` (y cuando se quiera, mientras se trabaja).
