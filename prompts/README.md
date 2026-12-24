@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`34i-arreglos-cli-consola.md`](34i-arreglos-cli-consola.md).
+**Siguiente**: [`34j-arreglos-ventana-dueno.md`](34j-arreglos-ventana-dueno.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 34i | [Arreglos: `rewall` y lo que escribe en la consola](34i-arreglos-cli-consola.md) | pendiente |
 | 34j | [Arreglos: la ventana y el dueño de un filtro](34j-arreglos-ventana-dueno.md) | pendiente |
 | 34k | [Arreglos: límites de memoria, tiempo y pila al leer y explicar](34k-arreglos-limites.md) | pendiente |
 | 35 | [Cierre de la fase 2](35-cierre-fase2.md) | pendiente |
