@@ -59,9 +59,10 @@ use windows::Wdk::Storage::FileSystem::{
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
     ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE,
-    RtlNtStatusToDosError, STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY,
+    OBJ_DONT_REPARSE, RtlNtStatusToDosError, STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY,
     STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND,
-    STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
+    STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_REPARSE_POINT_ENCOUNTERED,
+    STATUS_REPARSE_POINT_NOT_RESOLVED, STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
@@ -456,7 +457,10 @@ fn child(
         Length: u32::try_from(std::mem::size_of::<OBJECT_ATTRIBUTES>()).unwrap_or(u32::MAX),
         RootDirectory: parent.raw(),
         ObjectName: &object_name,
-        Attributes: OBJ_CASE_INSENSITIVE,
+        // `OBJ_DONT_REPARSE`: ningún punto de reanálisis por el camino, tampoco uno puesto en
+        // `parent` después de comprobarlo (`F-cb38444509`). El propio elemento, si es uno, se abre
+        // igual por `FILE_OPEN_REPARSE_POINT`.
+        Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
         SecurityDescriptor: security.map_or(std::ptr::null(), SecurityDescriptor::as_ptr),
         ..OBJECT_ATTRIBUTES::default()
     };
@@ -502,6 +506,9 @@ fn open_status(status: NTSTATUS) -> OpenError {
         STATUS_FILE_IS_A_DIRECTORY => OpenError::IsDirectory,
         STATUS_SHARING_VIOLATION => OpenError::InUse,
         STATUS_OBJECT_NAME_COLLISION => OpenError::Exists,
+        // La carpeta comprobada se ha convertido en enlace. Sin `OBJ_DONT_REPARSE`, Windows 11
+        // tampoco lo seguía (`STATUS_REPARSE_POINT_NOT_RESOLVED`), pero no se cuenta con ello.
+        STATUS_REPARSE_POINT_ENCOUNTERED | STATUS_REPARSE_POINT_NOT_RESOLVED => OpenError::Link,
         // SAFETY: sin punteros; convierte un número en otro.
         other => OpenError::Win32(WIN32_ERROR(unsafe { RtlNtStatusToDosError(other) })),
     }
@@ -1124,6 +1131,23 @@ pub(crate) mod tests {
         junction(&folder.join("a.json"), &elsewhere);
         assert_eq!(remove_from_folder(&folder, &["a.json"]), Ok(true));
         assert!(precious.exists() && !folder.exists());
+    }
+
+    /// Hallazgo `F-cb38444509`: la carpeta se comprueba y después se convierte en enlace; lo de
+    /// dentro, que se abre relativo a su handle, no puede seguirlo. Aquí, un punto de montaje; el
+    /// enlace simbólico, que pide administrador, en `tests/admin/enlace_a_la_red.rs`.
+    #[test]
+    fn una_carpeta_convertida_en_enlace_tras_comprobarla_no_se_sigue() {
+        use crate::test_support::{Link, open_after_linking};
+
+        let tree = TempTree::new("enlace-tardio");
+        let target = tree.root.join("de-otro");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("a.json"), b"x").unwrap();
+        let folder = tree.root.join("Vacia");
+        std::fs::create_dir(&folder).unwrap();
+        let result = open_after_linking(&folder, "a.json", Link::Junction(&target));
+        assert_eq!(result, Err(ProbeReason::Link));
     }
 
     #[test]
