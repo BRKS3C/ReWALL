@@ -10,6 +10,8 @@ El 2026-12-23 (prompt 29b) aprobó lo que añade el servicio: System, P2, A9, A1
 S11 (I59–I77), los cambios de I9, I10, I28, I47, G1 y S7, y la ampliación de N2.
 Lo del prompt 30 (S12, I78–I84 y los añadidos de S9 y G1) y lo del 31 (S13, I85–I94, el nuevo I79, los
 añadidos de S9 y la ampliación de N2) llevan `(assumed)`: falta que lo revise.
+El 2026-12-24 (prompt 34) aprobó tres correcciones: las rutas de S14, el arranque del servicio en S11
+(`(assumed)`) y los textos de «System» y P4, que aún daban la interfaz por no escrita.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -17,17 +19,20 @@ de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de c
 ReWALL es un cortafuegos de aplicaciones para Windows 10 22H2 y 11, en Rust, sobre la Windows
 Filtering Platform (WFP). Explica por qué un programa no tiene red aunque lo bloquee otro
 producto y ofrece el arreglo. Se publicará como `.exe` para cualquier PC y usuario (R41 en
-`PLANS.md`). Hoy está en la fase 1, de solo lectura: la CLI `rewall` (en una consola de
+`PLANS.md`). Hoy tiene las fases 1 y 2, sin reglas propias todavía: la CLI `rewall` (en una consola de
 administrador, o sin ella con `--state <copia de netsh>`), el lector de `netsh wfp show state`,
 el motor de diagnóstico (Rust puro) y `rewall-sys`, el único crate con `unsafe`, que consulta
 Windows: rutas, archivos, servicios, registro e identidad del programa (versión y firma).
 De la fase 2 ya está el servicio `ReWALL` (LocalSystem, un solo privilegio): recibe los descartes,
 explica cada bloqueo, guarda el historial y atiende el named pipe `\\.\pipe\ReWALL` (`rewall-ipc`, S6;
 `rewall_sys::pipe`, S7). Le preguntan `rewall status`, `why` y `log`, sin administrador.
+`rewall-ui.exe`, por usuario, pone el icono de bandeja (S12), enseña los avisos de Windows (S13) y abre la
+ventana «Por qué», con sus ajustes de apariencia (S14). Desde los avisos y la ventana solo se silencia y se
+deja de silenciar.
 
-Piezas previstas, todavía sin código (no son superficies): la bandeja y la ventana por usuario; las
-reglas propias (fase 3), y borrar o desactivar filtros ajenos con confirmación y copia previa (fase 4,
-D11).
+Piezas previstas, todavía sin código (no son superficies): las reglas propias (fase 3), borrar o
+desactivar filtros ajenos con confirmación y copia previa (fase 4, D11) y el botón de actualizar (fase 5,
+D22).
 
 No se publica: `tests/` (crate `rewall-tests`, fixtures y golden), `scripts/`, `prompts/` y
 `crates/*/examples/`. `scripts/claude-admin/` no es parte de ReWALL:
@@ -54,9 +59,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   `netsh wfp show state`. Crear objetos persistentes exige administrador, pero sus datos no son
   de ReWALL y se tratan como no confiables. Trusted for: nada; sus objetos no se tocan sin
   confirmación del usuario y copia previa.
-- P4 El usuario de la interfaz (fase 2, aún sin código): la sesión interactiva activa. Controls:
-  las órdenes de la ventana y de los avisos. Trusted for: permitir tráfico a un programa y
-  confirmar cambios sobre filtros ajenos, siempre con copia previa (D11).
+- P4 El usuario de la interfaz: la sesión interactiva activa. Controls: las órdenes de la bandeja, la
+  ventana y los avisos. Trusted for: silenciar, y en las fases 3 y 4 (aún sin código) permitir tráfico a
+  un programa y confirmar cambios sobre filtros ajenos, siempre con copia previa (D11).
 - P5 El administrador. Controls: todo el equipo; en la fase 1 ejecuta la CLI; en el PC de
   desarrollo instala y lanza el ejecutor de administrador. Trusted for: todo.
 
@@ -532,7 +537,12 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 
 ### S11 Vigilancia y avisos (prompts 25 y 27)
 - paths: `crates/rewall-service/src/watch/**`, `crates/rewall-service/src/alerts/**`,
-  `crates/rewall-service/src/desk/**`, `crates/rewall-service/src/collection.rs`
+  `crates/rewall-service/src/desk/**`, `crates/rewall-service/src/collection.rs`,
+  `crates/rewall-service/src/protected.rs`, `crates/rewall-service/src/lib.rs`,
+  `crates/rewall-service/src/main.rs`
+- additions (prompt 34) (assumed): `lib.rs` y `main.rs` arrancan el servicio y unen la vigilancia, el
+  historial, los avisos y el pipe; `protected.rs` dice qué carpetas no puede escribir un usuario sin
+  administrador, para que sus programas pasen primero al explicar y al avisar.
 - reached by: P1, P3
 - input: los descartes en vivo, sin tope de ritmo, y las rutas de programa que llevan.
 - invariants:
@@ -629,8 +639,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 
 ### S14 Los ajustes de apariencia de cada usuario (prompt 32b) (assumed)
 - paths: `crates/rewall-ui/src/settings.rs`, `crates/rewall-ui/src/window/dressing.rs`,
-  `crates/rewall-sys/src/ui_setup.rs` `forget_user_settings`, `crates/rewall-sys/src/files.rs`
-  `remove_from_folder`
+  `crates/rewall-sys/src/ui_setup.rs`, `crates/rewall-sys/src/files.rs`
 - reached by: P2 (escribe en `%LOCALAPPDATA%\ReWALL` de su cuenta), P1 (crea enlaces o rutas en su perfil
   antes de que un administrador desinstale), P5
 - input: el archivo `settings.json`, sus nombres de fondo y de tema, y lo que haya en el camino hasta él.
