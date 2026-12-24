@@ -4,7 +4,7 @@
 use rewall_diag::NoiseReason;
 use rewall_model::{Lang, UtcTime, tr};
 
-use crate::resolve::Origin;
+use crate::resolve::{NotFoundReason, Origin};
 
 // --- El programa --------------------------------------------------------------------------------
 
@@ -96,6 +96,25 @@ pub(crate) fn missing_path(lang: Lang, path: &str) -> String {
     )
 }
 
+/// `name`: con `U+FFFD` donde no era Unicode, solo para enseñarlo.
+pub(crate) fn not_unicode(lang: Lang, name: &str) -> String {
+    tr!(
+        lang,
+        "«{name}» no es texto Unicode válido y no se puede buscar sin confundirlo con otro \
+         archivo: pasa su ruta corta (8.3) o cambia su nombre",
+        "“{name}” is not valid Unicode text and cannot be looked up without mistaking it for \
+         another file: give its short (8.3) path or rename it"
+    )
+}
+
+/// Por qué `--last`, `--watch` y `log` no pueden buscar ese programa.
+pub(crate) fn no_filter(lang: Lang, arg: &str, reason: NotFoundReason) -> String {
+    match reason {
+        NotFoundReason::NotUnicode => not_unicode(lang, arg),
+        NotFoundReason::Nowhere | NotFoundReason::MissingPath => missing_path_for_drops(lang, arg),
+    }
+}
+
 /// Lo mismo, con `--last` y `--watch`.
 pub(crate) fn missing_path_for_drops(lang: Lang, path: &str) -> String {
     tr!(
@@ -140,6 +159,21 @@ pub(crate) fn chosen_by_name_note(lang: Lang, origins: &[Origin]) -> String {
     )
 }
 
+/// `listed`: las entradas que no se pudieron comprobar. `more`: cuántas hay además.
+pub(crate) fn unchecked_note(lang: Lang, exe: &str, listed: &[&str], more: usize) -> String {
+    let mut listed = listed.join("; ");
+    if more > 0 {
+        listed.push_str(&tr!(lang, " y {more} más", " and {more} more"));
+    }
+    tr!(
+        lang,
+        "No se ha podido comprobar si existe {listed}. Windows lo busca ahí, así que puede \
+         ejecutar ese {exe} y no el que se explica aquí. Para explicarlo, pasa su ruta.",
+        "Could not check whether {listed} exists. Windows looks there, so it may run that {exe} \
+         and not the one explained here. To explain it, give its path."
+    )
+}
+
 /// `listed`: los otros que se citan. `more`: cuántos hay además.
 pub(crate) fn same_name_note(
     lang: Lang,
@@ -160,6 +194,21 @@ pub(crate) fn same_name_note(
         "This is the {exe} {from}. There are others with the same name: {listed}. To explain one of \
          them, give its path: rewall why \"<path>\"."
     )
+}
+
+/// En lugar de una orden para copiar, cuando la ruta lleva algo que la consola evaluaría.
+pub(crate) fn not_copyable(lang: Lang) -> &'static str {
+    lang.pick(
+        "No se ofrece la orden para copiar: alguna ruta o nombre tiene caracteres que la consola \
+         interpretaría. No la pegues tal cual en una orden.",
+        "No command to copy is offered: a path or name has characters that the console would \
+         interpret. Do not paste it as is into a command.",
+    )
+}
+
+/// El hueco de una orden sugerida en el que no se puede poner el programa.
+pub(crate) fn program_placeholder(lang: Lang) -> &'static str {
+    lang.pick("<programa>", "<program>")
 }
 
 /// `program`: como lo escribió el usuario.
@@ -448,6 +497,69 @@ pub(crate) fn watching(lang: Lang, program: Option<&str>, ctrl_c: bool) -> Strin
         "Vigilando los descartes{who}. {exit}",
         "Watching for drops{who}. {exit}"
     )
+}
+
+/// Un programa que ya ha tenido sus explicaciones en este minuto. `count`: los que van sin
+/// explicar de él.
+pub(crate) fn not_explained(
+    lang: Lang,
+    time: UtcTime,
+    exe: &str,
+    count: u64,
+    per_minute: u32,
+) -> String {
+    match count {
+        1 => tr!(
+            lang,
+            "{time}: {exe} tiene bloqueos a otros destinos; 1 va sin explicar (como mucho \
+             {per_minute} explicaciones por programa y minuto).",
+            "{time}: {exe} has blocks to other destinations; 1 is left unexplained (at most \
+             {per_minute} explanations per program and minute)."
+        ),
+        _ => tr!(
+            lang,
+            "{time}: {exe} tiene bloqueos a otros destinos; {count} van sin explicar (como mucho \
+             {per_minute} explicaciones por programa y minuto).",
+            "{time}: {exe} has blocks to other destinations; {count} are left unexplained (at most \
+             {per_minute} explanations per program and minute)."
+        ),
+    }
+}
+
+/// Descartes de un filtro que no estaba en la foto y que no se han podido mirar a tiempo: no se ha
+/// podido releer, o había demasiados esperando.
+pub(crate) fn unknown_filter_summary(lang: Lang, count: u64) -> String {
+    match count {
+        1 => tr!(
+            lang,
+            "1 descarte sin explicar: su filtro no estaba en lo leído de WFP y no se ha podido \
+             mirar a tiempo. rewall why --last lo explica.",
+            "1 drop left unexplained: its filter was not in what was read from WFP and it could not \
+             be looked up in time. rewall why --last explains it."
+        ),
+        _ => tr!(
+            lang,
+            "{count} descartes sin explicar: su filtro no estaba en lo leído de WFP y no se ha \
+             podido mirar a tiempo. rewall why --last los explica.",
+            "{count} drops left unexplained: their filter was not in what was read from WFP and it \
+             could not be looked up in time. rewall why --last explains them."
+        ),
+    }
+}
+
+pub(crate) fn unexplained_summary(lang: Lang, count: u64) -> String {
+    match count {
+        1 => tr!(
+            lang,
+            "1 bloqueo a otro destino sin explicar: rewall why --last lo explica.",
+            "1 block to another destination left unexplained: rewall why --last explains it."
+        ),
+        _ => tr!(
+            lang,
+            "{count} bloqueos a otros destinos sin explicar: rewall why --last los explica.",
+            "{count} blocks to other destinations left unexplained: rewall why --last explains them."
+        ),
+    }
 }
 
 pub(crate) fn subscription_closed(lang: Lang) -> &'static str {

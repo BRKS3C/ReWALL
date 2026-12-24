@@ -52,8 +52,14 @@ pub fn render_text(diagnosis: &Diagnosis, lang: Lang) -> String {
 pub fn render_text_with(diagnosis: &Diagnosis, lang: Lang, options: &TextOptions) -> String {
     let explanation = explanation(diagnosis, lang, options);
     let mut out = String::new();
-    out.push_str(&explanation.headline);
-    out.push('\n');
+    // El titular lleva el nombre que dice tener el programa: se parte como lo demás.
+    for (i, line) in wrap(&explanation.headline, TEXT_WIDTH - INDENT.len())
+        .into_iter()
+        .enumerate()
+    {
+        let indent = if i == 0 { "" } else { INDENT };
+        let _ = writeln!(out, "{indent}{line}");
+    }
     if let Some(actions) = &explanation.actions {
         out.push('\n');
         for (label, values) in &explanation.rows {
@@ -361,7 +367,8 @@ fn list_item(out: &mut String, marker: &str, text: &str) {
 }
 
 /// Parte un texto en líneas de como mucho `width` caracteres, por los espacios. Una palabra
-/// más larga (una ruta) va sola en su línea. Antes lo limpia ([`display_text`]): todo lo que
+/// más larga se corta, para que la consola no la parta por su cuenta y la siga en la primera
+/// columna; una ruta (lleva `\`) va entera y sola en su línea, para poder copiarla. Antes lo limpia ([`display_text`]): todo lo que
 /// se escribe en filas y listas pasa por aquí.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let text = display_text(text);
@@ -377,6 +384,19 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         if len > 0 {
             line.push(' ');
             len += 1;
+        }
+        if word_len > width && width > 0 && !word.contains('\\') {
+            let chars: Vec<char> = word.chars().collect();
+            let mut chunks = chars.chunks(width).peekable();
+            while let Some(chunk) = chunks.next() {
+                line.extend(chunk);
+                len += chunk.len();
+                if chunks.peek().is_some() {
+                    lines.push(std::mem::take(&mut line));
+                    len = 0;
+                }
+            }
+            continue;
         }
         line.push_str(word);
         len += word_len;

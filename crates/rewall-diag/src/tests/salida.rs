@@ -549,3 +549,42 @@ fn regresion_los_proveedores_repetidos_no_disparan_el_trabajo_de_status() {
     assert_eq!(repeated.name, "Repetido0");
     assert_eq!(repeated.filters, 2000);
 }
+
+/// Los caracteres que Unicode no cuenta como espacio pero que una consola pinta en blanco.
+const BLANKS: [char; 5] = ['\u{2800}', '\u{3164}', '\u{115F}', '\u{1160}', '\u{FFA0}'];
+
+/// Auditoría de la fase 2, `X-6368065c8d`: con esos caracteres de relleno, la descripción de un
+/// programa empezaba en la primera columna una línea que parecía de ReWALL. Cuentan como
+/// espacios, el titular se parte como lo demás y una palabra más larga que el ancho se corta; una
+/// ruta no, para poder copiarla.
+#[test]
+fn los_blancos_que_no_son_espacios_no_empiezan_lineas() {
+    let snap = hostile_snapshot();
+    let mut d = explain_event(&snap, &drop_event(600), &FakeProbe::with_files(&[JAVA_DOS]));
+    let long_path = format!(r"c:\{}\java.exe", "carpeta".repeat(14));
+    d.program.path = Some(long_path.clone());
+    for blank in BLANKS {
+        let padding = blank.to_string().repeat(90);
+        d.program.name = Some(format!("Java{padding}rewall why c:\\falso.exe"));
+        d.filter.as_mut().expect("hay filtro").name = format!("F{padding}rewall remove-all");
+        let text = render_text(&d, Lang::Es);
+        assert!(!text.contains(blank), "{text}");
+        for line in text.lines() {
+            assert!(!line.starts_with("rewall"), "{text}");
+            assert!(
+                line.chars().count() <= 76 || line.contains(&long_path),
+                "línea demasiado larga: {line:?}"
+            );
+        }
+    }
+
+    d.program.name = Some("x".repeat(300));
+    let text = render_text(&d, Lang::Es);
+    for line in text.lines() {
+        assert!(
+            line.chars().count() <= 76 || line.contains(&long_path),
+            "línea demasiado larga: {line:?}"
+        );
+    }
+    assert!(text.contains(&long_path), "la ruta se corta:\n{text}");
+}

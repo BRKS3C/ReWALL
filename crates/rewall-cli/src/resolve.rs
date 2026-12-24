@@ -79,6 +79,9 @@ pub(crate) enum Resolution {
         others: Vec<Candidate>,
         /// Otros con el mismo nombre que no se recogieron ([`MAX_CANDIDATES`]).
         more: usize,
+        /// Entradas del `PATH` (de antes de la elegida) y de "App Paths" de las que no se sabe si
+        /// tienen el programa: Windows puede ejecutar ese.
+        unchecked: Vec<String>,
     },
     /// Varios programas con ese nombre: hay que elegir con la ruta. `more`: los que no se
     /// recogieron ([`MAX_CANDIDATES`]).
@@ -100,6 +103,8 @@ pub(crate) enum NotFoundReason {
     Nowhere,
     /// La ruta indicada no existe en este PC (o no se puede traducir a una ruta NT).
     MissingPath,
+    /// Lo escrito no es Unicode: convertido sería el nombre de otro archivo.
+    NotUnicode,
 }
 
 /// `\device\…`: una ruta NT como las de WFP.
@@ -141,6 +146,13 @@ fn rule_programs(snapshot: &WfpSnapshot) -> BTreeSet<String> {
         .collect()
 }
 
+fn add_unchecked(list: &mut Vec<String>, file: &Path) {
+    let file = file.display().to_string();
+    if !list.contains(&file) {
+        list.push(file);
+    }
+}
+
 /// Añade un candidato o, si ya está (la misma ruta NT, con [`app_id_key`]), su origen.
 fn add(list: &mut Vec<Candidate>, candidate: Candidate) {
     let key = app_id_key(&candidate.nt_path);
@@ -180,7 +192,13 @@ pub(crate) fn resolve_with_history(
     history: &[String],
     copy: bool,
 ) -> Resolution {
-    let text = arg.to_string_lossy().trim().to_owned();
+    let Some(text) = arg.to_str() else {
+        return Resolution::NotFound {
+            name: arg.to_string_lossy().into_owned(),
+            reason: NotFoundReason::NotUnicode,
+        };
+    };
+    let text = text.trim().to_owned();
     let probe = sys.probe();
     let rules = rule_programs(snapshot);
 
@@ -196,6 +214,7 @@ pub(crate) fn resolve_with_history(
             },
             others: Vec::new(),
             more: 0,
+            unchecked: Vec::new(),
         };
     }
 
@@ -225,6 +244,7 @@ pub(crate) fn resolve_with_history(
             chosen: in_copy(chosen, &rules, copy),
             others: Vec::new(),
             more: 0,
+            unchecked: Vec::new(),
         };
     }
 
@@ -240,27 +260,47 @@ pub(crate) fn resolve_with_history(
     // 1. Lo que ejecutaría Windows: el PATH (el primero que exista) y "App Paths".
     let mut windows: Vec<Candidate> = Vec::new();
     let mut from_path = None;
+    // No poder comprobarlo no es que no esté (auditoría de la fase 2, F-91dd023c64). Tampoco si la
+    // unidad no existe: una consola sin elevar puede tener una (`subst`, red) que aquí no se ve.
+    let mut unchecked: Vec<String> = Vec::new();
+    let mut exists = |file: &Path| match probe.file_exists(file) {
+        Ok(found) => found,
+        Err(_) => {
+            add_unchecked(&mut unchecked, file);
+            false
+        }
+    };
+    let mut not_unicode: Vec<PathBuf> = Vec::new();
     if let Some(path_var) = sys.env_var("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let dir = PathBuf::from(dir.to_string_lossy().trim().trim_matches('"'));
+            // Convertida con pérdida sería otra carpeta.
+            let Some(text) = dir.to_str() else {
+                not_unicode.push(dir.join(&name));
+                continue;
+            };
+            let dir = PathBuf::from(text.trim().trim_matches('"'));
             if dir.as_os_str().is_empty() {
                 continue;
             }
             let file = dir.join(&name);
-            if probe.file_exists(&file).unwrap_or(false) {
+            if exists(&file) {
                 from_path = Some(file);
                 break;
             }
         }
     }
-    let app_paths = sys
+    let app_paths: Vec<PathBuf> = sys
         .app_paths(&name)
         .into_iter()
-        .filter(|p| probe.file_exists(p).unwrap_or(false));
+        .filter(|p| exists(p))
+        .collect();
+    for file in &not_unicode {
+        add_unchecked(&mut unchecked, file);
+    }
     let found = from_path
         .into_iter()
         .map(|p| (p, Origin::Path))
-        .chain(app_paths.map(|p| (p, Origin::AppPaths)));
+        .chain(app_paths.into_iter().map(|p| (p, Origin::AppPaths)));
     for (file, origin) in found {
         let Some(nt_path) = sys.dos_to_nt_path(&file) else {
             continue;
@@ -353,6 +393,7 @@ pub(crate) fn resolve_with_history(
                 chosen,
                 others: all,
                 more,
+                unchecked,
             }
         }
         _ => {
@@ -397,11 +438,16 @@ pub(crate) enum ProgramFilter {
 }
 
 impl ProgramFilter {
-    /// `None` si es una ruta que no existe en este PC.
-    pub(crate) fn new(arg: &OsStr, sys: &dyn System) -> Option<Self> {
-        let text = arg.to_string_lossy().trim().to_owned();
+    /// Falla si es una ruta que no existe en este PC o si no es Unicode.
+    pub(crate) fn new(arg: &OsStr, sys: &dyn System) -> Result<Self, NotFoundReason> {
+        // Convertido con pérdida sería otro programa (auditoría de la fase 2, X-8b19fbe52f).
+        let text = arg
+            .to_str()
+            .ok_or(NotFoundReason::NotUnicode)?
+            .trim()
+            .to_owned();
         if is_nt_path(&text) {
-            return Some(Self::NtPath(text.to_ascii_lowercase()));
+            return Ok(Self::NtPath(text.to_ascii_lowercase()));
         }
         if is_path(&text) {
             let given = PathBuf::from(text.replace('/', "\\"));
@@ -411,9 +457,10 @@ impl ProgramFilter {
             };
             return sys
                 .dos_to_nt_path(&absolute)
-                .map(|nt| Self::NtPath(nt.to_ascii_lowercase()));
+                .map(|nt| Self::NtPath(nt.to_ascii_lowercase()))
+                .ok_or(NotFoundReason::MissingPath);
         }
-        Some(Self::Name(if Path::new(&text).extension().is_some() {
+        Ok(Self::Name(if Path::new(&text).extension().is_some() {
             text
         } else {
             format!("{text}.exe")

@@ -13,6 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -21,8 +22,9 @@ use rewall_cli::{EventSource, Next, ServiceError, System, SystemError, exit, run
 use rewall_diag::{Case, StatusReport, Verdict};
 use rewall_ipc::{BlockEntry, HistoryPage, QueryRequest, Refusal, Response};
 use rewall_model::{
-    Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProgramIdentity,
-    ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
+    Direction, EventCollectionStatus, FileStamp, KnownFolder, Lang, NetEvent, ProbeError,
+    ProbeReason, ProbeSubject, ProgramIdentity, ServiceState, SnapshotParts, SystemProbe,
+    UninstallEntry, UtcTime, WfpSnapshot, wellknown,
 };
 use rewall_service::setup::{Failure, SetupError};
 
@@ -64,6 +66,14 @@ pub(crate) struct FakeSystem {
     pub(crate) service_fails: RefCell<Option<SetupError>>,
     /// El servicio en marcha; sin él, no lo está.
     pub(crate) served: Option<Served>,
+    /// El `PATH`; sin él, el de siempre.
+    pub(crate) path_var: Option<OsString>,
+    /// Las rutas de "App Paths".
+    pub(crate) app_paths: Vec<PathBuf>,
+    /// Toda ruta de `C:` existe: hay un señuelo donde se mire.
+    pub(crate) every_file_exists: bool,
+    /// Las primeras fotos de WFP que se leen, en orden; después, la del fixture.
+    pub(crate) first_snapshots: RefCell<Vec<WfpSnapshot>>,
 }
 
 /// Un servicio falso: contesta con esto.
@@ -140,16 +150,32 @@ impl FakeSystem {
 #[derive(Default)]
 pub(crate) struct CountingProbe {
     uninstall_reads: Cell<usize>,
+    /// Archivos de los que no se sabe si existen: tras un enlace.
+    unknowable: Vec<PathBuf>,
+    /// Cuándo se creó o cambió lo que hay ahora en cada ruta; sin ella, no se sabe de ningún
+    /// cambio.
+    changed: Option<UtcTime>,
 }
 
 impl SystemProbe for CountingProbe {
-    fn file_stamp(
-        &self,
-        _: &std::path::Path,
-    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
-        Ok(None)
+    fn file_stamp(&self, _: &std::path::Path) -> Result<Option<FileStamp>, ProbeError> {
+        Ok(self.changed.map(|time| FileStamp {
+            volume: 1,
+            id: 1,
+            size: 1,
+            created: time,
+            changed: time,
+        }))
     }
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
+        if self.unknowable.iter().any(|p| p == path) {
+            return Err(ProbeError {
+                what: ProbeSubject::Exists {
+                    path: path.display().to_string(),
+                },
+                reason: ProbeReason::Link,
+            });
+        }
         AfterUninstall.file_exists(path)
     }
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
@@ -221,7 +247,9 @@ impl System for FakeSystem {
 
     fn env_var(&self, name: &str) -> Option<OsString> {
         (name == "PATH").then(|| {
-            OsString::from(r"C:\Windows\System32;C:\Windows;C:\Program Files\Java\jdk-21\bin")
+            self.path_var.clone().unwrap_or_else(|| {
+                OsString::from(r"C:\Windows\System32;C:\Windows;C:\Program Files\Java\jdk-21\bin")
+            })
         })
     }
 
@@ -230,12 +258,12 @@ impl System for FakeSystem {
     }
 
     fn app_paths(&self, _exe_name: &str) -> Vec<PathBuf> {
-        Vec::new()
+        self.app_paths.clone()
     }
 
     /// `C:` es `\device\harddiskvolume2`, como en el fixture; solo si el archivo existe.
     fn dos_to_nt_path(&self, path: &Path) -> Option<String> {
-        if !AfterUninstall.file_exists(path).ok()? {
+        if !self.every_file_exists && !AfterUninstall.file_exists(path).ok()? {
             return None;
         }
         let text = path.to_string_lossy().to_lowercase();
@@ -248,7 +276,12 @@ impl System for FakeSystem {
         if let Some(error) = &self.wfp_fails {
             Err(error.clone())
         } else if self.elevated {
-            Ok(SNAP.clone())
+            let mut first = self.first_snapshots.borrow_mut();
+            if first.is_empty() {
+                Ok(SNAP.clone())
+            } else {
+                Ok(first.remove(0))
+            }
         } else {
             Err(SystemError::AccessDenied)
         }
@@ -1073,4 +1106,288 @@ fn service_dice_por_que_ha_fallado() {
         assert!(r.err.starts_with(starts), "{}", r.err);
         assert!(r.err.contains("de otra carpeta"), "{}", r.err);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Auditoría de la fase 2 (prompt 34i): la consola.
+// ---------------------------------------------------------------------------------------------
+
+/// `F-89d34fceaa`: la carpeta de un programa la nombra cualquiera. Lo que se ofrece copiar no
+/// puede llevar nada que la consola evalúe (`$(…)`, acento grave, `%`, comillas), y todo lo
+/// demás que no sea claramente inocuo va entre comillas (I34).
+#[test]
+fn una_orden_para_copiar_no_lleva_lo_que_la_consola_evaluaria() {
+    for hostile in [
+        r"\device\harddiskvolume2\$(calc)\java.exe",
+        "\\device\\harddiskvolume2\\a`calc\\java.exe",
+        r"\device\harddiskvolume2\%temp%\java.exe",
+        "\\device\\harddiskvolume2\\a\u{201D};calc\\java.exe",
+    ] {
+        let r = rewall(&FakeSystem::default(), &["why", hostile, "--state", STATE]);
+        assert_eq!(r.code, exit::OK, "{}", r.err);
+        let text = flat(&r.out);
+        assert!(!text.contains("rewall why \\device"), "{}", r.out);
+        assert!(!text.contains("rewall why \"\\device"), "{}", r.out);
+        assert!(
+            text.contains("No se ofrece la orden para copiar"),
+            "{}",
+            r.out
+        );
+    }
+
+    let r = rewall(
+        &FakeSystem::default(),
+        &[
+            "why",
+            r"\device\harddiskvolume2\a&calc;x\java.exe",
+            "--state",
+            STATE,
+        ],
+    );
+    assert!(
+        flat(&r.out).contains(r#"rewall why "\device\harddiskvolume2\a&calc;x\java.exe""#),
+        "{}",
+        r.out
+    );
+}
+
+/// `F-91dd023c64`: de una entrada del `PATH` (o de "App Paths") que no se puede comprobar no se
+/// sabe si tiene el programa. No es lo mismo que no tenerlo: Windows puede ejecutar ese y no el
+/// que se explica, y hay que decirlo (G2).
+#[test]
+fn una_entrada_que_no_se_puede_comprobar_se_avisa() {
+    const UNKNOWN: &str = r"C:\Enlazada\java.exe";
+    const JAVA_DIR: &str = r"C:\Program Files\Java\jdk-21\bin";
+    let sys = |path_var: &str, app_paths: &[&str]| FakeSystem {
+        path_var: Some(OsString::from(path_var)),
+        app_paths: app_paths.iter().map(PathBuf::from).collect(),
+        probe: CountingProbe {
+            unknowable: vec![PathBuf::from(UNKNOWN)],
+            ..CountingProbe::default()
+        },
+        ..FakeSystem::default()
+    };
+    let why = |sys: &FakeSystem| {
+        let r = rewall(sys, &["why", "java", "--state", STATE]);
+        assert_eq!(r.code, exit::OK, "{}", r.err);
+        flat(&r.out)
+    };
+    let warned = |text: &str| text.contains("No se ha podido comprobar") && text.contains(UNKNOWN);
+
+    let before = why(&sys(&format!(r"C:\Enlazada;{JAVA_DIR}"), &[]));
+    assert!(warned(&before), "{before}");
+    let registered = why(&sys(JAVA_DIR, &[UNKNOWN]));
+    assert!(warned(&registered), "{registered}");
+    // Detrás de la elegida, Windows no llega a mirarla.
+    let after = why(&sys(&format!(r"{JAVA_DIR};C:\Enlazada"), &[]));
+    assert!(!after.contains("No se ha podido comprobar"), "{after}");
+    assert!(!after.contains(UNKNOWN), "{after}");
+
+    // Una carpeta que no es Unicode no se puede convertir en otra con otro nombre.
+    let mut dir: Vec<u16> = r"C:\x".encode_utf16().collect();
+    dir.push(0xD800);
+    dir.extend(format!(";{JAVA_DIR}").encode_utf16());
+    let text = why(&FakeSystem {
+        path_var: Some(OsString::from_wide(&dir)),
+        ..FakeSystem::default()
+    });
+    assert!(text.contains("No se ha podido comprobar"), "{text}");
+}
+
+/// `X-8b19fbe52f`: un nombre de archivo que no es Unicode (un sustituto UTF-16 suelto) no se
+/// convierte en otro: con `U+FFFD` en su sitio se abría y se explicaba el señuelo de al lado.
+#[test]
+fn una_ruta_que_no_es_unicode_no_se_cambia_por_otra() {
+    let mut units: Vec<u16> = r"C:\Temp\a".encode_utf16().collect();
+    units.push(0xD800);
+    units.extend(".exe".encode_utf16());
+    let hostile = OsString::from_wide(&units);
+    let sys = FakeSystem {
+        every_file_exists: true,
+        served: Some(Served::default()),
+        ..FakeSystem::admin()
+    };
+    for command in [
+        &["why"][..],
+        &["why", "--last"],
+        &["why", "--watch"],
+        &["log"],
+    ] {
+        let args = command.iter().map(OsString::from).chain([hostile.clone()]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(args, &mut out, &mut err, &sys);
+        let out = String::from_utf8(out).expect("la salida es UTF-8");
+        let err = String::from_utf8(err).expect("los errores son UTF-8");
+        assert_eq!(code, exit::NOT_FOUND, "{command:?}: {out}{err}");
+        assert!(out.is_empty(), "{command:?}: {out}");
+        assert!(flat(&err).contains("Unicode"), "{command:?}: {err}");
+    }
+}
+
+/// `F-bd244436f8`: un programa que prueba con muchos destinos o puertos no llena la consola con
+/// una explicación entera por cada uno: pasado un tope, el resto va en una línea que dice cuántos.
+#[test]
+fn why_watch_no_explica_cada_destino_de_un_programa() {
+    let drops = || {
+        (1..=20)
+            .map(|port| {
+                let mut e = java_drop();
+                e.remote_port = Some(port);
+                e
+            })
+            .collect::<Vec<_>>()
+    };
+    // Y si reintenta cada destino, tampoco una línea de repetidos por cada uno.
+    let sys = FakeSystem::admin();
+    sys.watch
+        .replace(drops().into_iter().flat_map(|e| [e.clone(), e]).collect());
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert!(r.out.matches("otra vez").count() <= 3, "{}", r.out);
+
+    let sys = FakeSystem::admin();
+    sys.watch.replace(drops());
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let explained = r.out.matches("no tiene internet").count();
+    assert!((1..=3).contains(&explained), "{explained}\n{}", r.out);
+    let text = flat(&r.out);
+    assert!(text.contains("java.exe"), "{}", r.out);
+    assert!(text.contains("sin explicar"), "{}", r.out);
+    let all = format!("{} {}", text, flat(&r.err));
+    let rest = 20 - explained;
+    assert!(
+        all.contains(&format!("{rest} bloqueos a otros destinos sin explicar")),
+        "{all}"
+    );
+
+    // En JSON, igual: unas pocas líneas con diagnóstico y el resto, una corta cada una.
+    let sys = FakeSystem::admin();
+    sys.watch.replace(drops());
+    let r = rewall(&sys, &["why", "--watch", "--json"]);
+    let lines: Vec<serde_json::Value> = r
+        .out
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("JSON"))
+        .collect();
+    let diagnoses = lines
+        .iter()
+        .filter(|l| l.get("diagnosis").is_some())
+        .count();
+    assert!((1..=3).contains(&diagnoses), "{}", r.out);
+    let unexplained = lines
+        .iter()
+        .filter(|l| l.get("unexplained").is_some())
+        .count();
+    assert_eq!(diagnoses + unexplained, 20, "{}", r.out);
+}
+
+/// `F-e550f28d6f`: un filtro que no está en la foto, con un descarte posterior a ella, puede ser
+/// nuevo: se relee WFP antes de explicarlo, y no se dice que ya no existe.
+#[test]
+fn why_watch_no_da_por_desaparecido_un_filtro_nuevo() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("reloj")
+        .as_secs();
+    let mut new_filter = java_drop();
+    new_filter.time = UtcTime::from_unix_seconds(i64::try_from(now + 60).expect("cabe"));
+    let sys = FakeSystem::admin();
+    // La foto con la que se empieza no lo tiene todavía.
+    sys.first_snapshots
+        .replace(vec![WfpSnapshot::new(SnapshotParts::default())]);
+    sys.watch.replace(vec![new_filter]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let text = flat(&r.out);
+    assert!(text.contains("«amwall default-catch-all»"), "{}", r.out);
+    assert!(!text.contains("El filtro 90255 ya no existe"), "{}", r.out);
+    assert_eq!(text.matches("no tiene internet").count(), 1, "{}", r.out);
+    assert!(
+        flat(&r.err).contains("1 descartes que importan")
+            || flat(&r.err).contains("1 descarte que importa"),
+        "{}",
+        r.err
+    );
+}
+
+/// `X-76bb47abdd`: sin el servicio, `why --last` explica un descarte antiguo. Si el archivo de
+/// esa ruta se ha cambiado después, su firma y su editor no son los de quien se bloqueó.
+#[test]
+fn why_last_no_atribuye_un_descarte_al_archivo_que_hay_ahora() {
+    let sys = |changed: Option<i64>| FakeSystem {
+        events: vec![java_drop()],
+        probe: CountingProbe {
+            changed: changed.map(UtcTime::from_unix_seconds),
+            ..CountingProbe::default()
+        },
+        ..FakeSystem::admin()
+    };
+    let dropped = java_drop().time.unix_seconds();
+    let before = rewall(&sys(Some(dropped - 60)), &["why", "--last"]);
+    assert!(
+        flat(&before.out).contains("Oracle America, Inc."),
+        "{}",
+        before.out
+    );
+    let after = rewall(&sys(Some(dropped + 60)), &["why", "--last"]);
+    assert_eq!(after.code, exit::OK, "{}", after.err);
+    let text = flat(&after.out);
+    assert!(!text.contains("Oracle"), "{}", after.out);
+    assert!(text.contains("cambi"), "{}", after.out);
+}
+
+/// Revisión del prompt 34i (`F-bd244436f8`, "ni por intervalo"): el mismo programa copiado en
+/// muchas carpetas tampoco llena la consola de explicaciones.
+#[test]
+fn why_watch_tiene_un_tope_de_explicaciones_entre_todos_los_programas() {
+    let sys = FakeSystem::admin();
+    sys.watch.replace(
+        (0..100)
+            .map(|i| {
+                let mut e = java_drop();
+                e.app_id = Some(format!(r"\device\harddiskvolume2\copia{i}\java.exe"));
+                e
+            })
+            .collect(),
+    );
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let explained = r.out.matches("no tiene internet").count();
+    assert!((1..=30).contains(&explained), "{explained}");
+    let rest = 100 - explained;
+    assert!(
+        flat(&r.err).contains(&format!("{rest} bloqueos a otros destinos sin explicar")),
+        "{}",
+        r.err
+    );
+}
+
+/// Revisión del prompt 34i: un programa con muchos descartes a la espera de releer WFP no ocupa
+/// el sitio de los de otro.
+#[test]
+fn why_watch_un_programa_no_llena_la_espera_de_los_demas() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("reloj")
+        .as_secs();
+    let later = UtcTime::from_unix_seconds(i64::try_from(now + 60).expect("cabe"));
+    let mut drops: Vec<NetEvent> = (1..=300)
+        .map(|port| {
+            let mut e = java_drop();
+            e.time = later;
+            e.remote_port = Some(port);
+            e
+        })
+        .collect();
+    let mut other = java_drop();
+    other.time = later;
+    other.app_id = Some(r"\device\harddiskvolume2\windows\system32\curl.exe".into());
+    drops.push(other);
+    let sys = FakeSystem::admin();
+    sys.first_snapshots
+        .replace(vec![WfpSnapshot::new(SnapshotParts::default())]);
+    sys.watch.replace(drops);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert!(r.out.contains(r"C:\Windows\System32\curl.exe"), "{}", r.out);
 }

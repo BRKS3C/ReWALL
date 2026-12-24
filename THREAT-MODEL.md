@@ -15,6 +15,7 @@ El 2026-12-24 (prompt 34) aprobó tres correcciones: las rutas de S14, el arranq
 Lo del prompt 34f (I107 y los cambios de I63 e I90) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34g (los cambios de I23 e I42 e I108) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34h (los cambios de I56 e I96) lleva `(assumed)`: falta que lo revise.
+Lo del prompt 34i (los añadidos de I34, I35 e I37) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -353,10 +354,15 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     titular; `status.rs` `cell`, `paragraph`; `crates/rewall-cli/src/lib.rs` `Io::fail`;
     `crates/rewall-cli/src/why.rs` `paragraph`, `ambiguous_text` (limpia cada ruta antes de la
     plantilla).
+    Una orden sugerida solo se ofrece para copiar si no lleva nada que la consola interprete
+    ni que `display_text` cambie en una ruta (assumed). Enforced: `crates/rewall-cli/src/why.rs` `quote`.
   - I35 Las rutas del `PATH`, de "App Paths", de la copia o de los eventos solo se comprueban
     con `LiveProbe::file_exists`, `dos_to_nt_path` y `nt_to_dos_path` (solo unidades locales,
     I6, I24): ninguna ruta de red se abre. Enforced: `crates/rewall-cli/src/resolve.rs`
     `resolve`, `ProgramFilter::new`.
+    Una entrada del `PATH` o de "App Paths" que no se puede comprobar no se toma por
+    inexistente: se avisa (assumed). Enforced: `crates/rewall-cli/src/resolve.rs`
+    `resolve_with_history`.
   - I36 Encontrar un programa por su nombre recoge como mucho `MAX_CANDIDATES` (32) de las
     reglas y los descartes, y uno elegido solo de ahí (datos de P1 o P3) lleva un aviso para
     que el usuario compruebe la ruta. Enforced: `crates/rewall-cli/src/resolve.rs` `resolve`;
@@ -366,6 +372,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `MAX_CACHED_BYTES` (16 MiB); lo que no cabe se pregunta sin guardarlo, se cuenta y se dice.
     Enforced: `crates/rewall-cli/src/why.rs` `watch`, `last`; `crates/rewall-diag/src/cache.rs`
     `CachedProbe`.
+    `--watch` explica como mucho 3 bloqueos por programa y 30 en total (en texto) por minuto, y
+    antes de explicar uno de un filtro posterior a la foto la relee; esperan como mucho 256, 16 por
+    programa (assumed). Enforced: `crates/rewall-cli/src/why.rs` `ExplainLimit`, `watch`.
   - I41 La copia de `--state` solo se lee con `rewall_sys::read_local_file` (I6, I23), nunca con
     `File::open` ni con `read_state_file`, que queda para rutas de confianza. Enforced:
     `crates/rewall-cli/src/lib.rs` `read_copy`.

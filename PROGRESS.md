@@ -111,12 +111,21 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
 - **Arreglos**: repartidos en prompts (34c). Hechos el 34d (scripts de administrador y carga de DLL, con el
   alto), el 34e (identidad del programa bloqueado y vigilancia), el 34f (servicio y clientes del pipe), el 34g
-  (archivos, firma y registro) y el 34h (WFP, named pipe y procesos); quedan `prompts/34i` a `34k`.
+  (archivos, firma y registro), el 34h (WFP, named pipe y procesos) y el 34i (`rewall` y lo que escribe en la
+  consola); quedan `prompts/34j` y `34k`.
   **Para el usuario**: el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I108
   (y los cambios de I23, I42, I56, I63, I90 e I96) de `THREAT-MODEL.md` por revisar.
-- **Siguiente paso**: `prompts/34i-arreglos-cli-consola.md`.
+- **Siguiente paso**: `prompts/34j-arreglos-ventana-dueno.md`.
 
 ## Historial
+
+### 2026-12-25 — Prompt 34i: `rewall` y lo que escribe en la consola
+
+- Arreglados `F-89d34fceaa`, `X-6368065c8d`, `F-91dd023c64`, `X-8b19fbe52f`, `F-bd244436f8` y `F-e550f28d6f`;
+  `X-76bb47abdd` ya lo arreglaba el 34e y solo se añadió su test. Rama `fix/auditoria-cli-consola`, fusionada.
+- La revisión del cambio halló cuatro fallos bajos en los propios arreglos, ya arreglados.
+- `check.ps1` (947 tests) en verde. Informe `tests/reports/2026-12-25-fix-auditoria-cli-consola.md`.
+- Siguiente: `prompts/34j-arreglos-ventana-dueno.md`.
 
 ### 2026-12-24 — Prompt 34h: WFP, named pipe y procesos
 
