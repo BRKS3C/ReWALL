@@ -60,6 +60,8 @@ se borra.
   (2026-12-19)
 - **No probar más en Windows 10: las pruebas, solo en Windows 11.** Se borraron VirtualBox, la
   máquina virtual y la ISO. Regla en `CLAUDE.md`, "Regla de oro". (2026-12-24)
+- Con el límite de uso hacia el 75 %, lo que gaste mucho se deja en un prompt para otra sesión; lo que
+  gaste poco se termina. (2026-12-24)
 
 ## Origen y decisiones
 
