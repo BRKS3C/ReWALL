@@ -37,8 +37,8 @@ pub use storage::Storage;
 use storage::disk_reason;
 pub(crate) use storage::{folder_of, of_service, remove};
 
-/// Los números que se reservan por cada segundo del reloj. Muchos más que bloqueos se pueden explicar en él.
-const IDS_PER_SECOND: u64 = 1 << 16;
+/// Lo más que se salta, al azar, entre dos números si el reloj no ha pasado del último.
+const MAX_JUMP: u64 = 1 << 16;
 
 /// Lo que ocupan todos los archivos juntos, como mucho (D21).
 const MAX_BYTES: usize = 10_000_000;
@@ -93,7 +93,7 @@ pub struct History {
     disk: Option<Arc<dyn Storage>>,
     clock: Clock,
     problem: Option<HistoryProblem>,
-    /// Por su número, que crece siempre.
+    /// Por su número, que crece siempre ([`History::new_id`]).
     blocks: BTreeMap<u64, Block>,
     /// El número del bloqueo de cada [`Cause`], por un resumen de ella: la ruta de un programa puede ser larguísima.
     by_cause: HashMap<u64, u64>,
@@ -242,16 +242,11 @@ impl History {
                 }
             }
         }
-        // Un número no se reutiliza aunque se haya borrado todo, o no se haya llegado a guardar: un aviso de antes
-        // llevaría a otro bloqueo. Desde la hora por [`IDS_PER_SECOND`], lo de un arranque no alcanza al siguiente.
         let last = history.blocks.last_key_value().map_or(0, |(id, _)| *id);
-        let from_clock = u64::try_from(now.unix_seconds())
-            .unwrap_or(0)
-            .saturating_mul(IDS_PER_SECOND);
-        history.next_id = last.saturating_add(1).max(from_clock);
+        history.next_id = last.saturating_add(1);
         if history.files.values().any(|file| file.unread) {
             // No se sabe qué números lleva: se deja sitio de sobra.
-            history.next_id = history.next_id.saturating_add(1 << 32);
+            history.next_id = history.next_id.max(now.0).saturating_add(1 << 32);
         }
         history
     }
@@ -289,7 +284,7 @@ impl History {
         if let Some(block) = known.and_then(|id| self.blocks.get(&id)) {
             times = block.times.plus(times, now);
         }
-        let id = known.unwrap_or(self.next_id);
+        let id = known.unwrap_or_else(|| self.new_id(now));
         let line = Line::Block(Box::new(BlockLine {
             id,
             user: user.map(Cow::Borrowed),
@@ -315,6 +310,17 @@ impl History {
         self.trim_memory();
         let kept = self.blocks.contains_key(&id);
         kept.then_some((BlockId(id), known.is_none()))
+    }
+
+    /// El número de un bloqueo nuevo: la hora, en unidades de 100 ns. Así entre dos de un usuario solo se ve el
+    /// tiempo que ha pasado, y no cuántos de otros ha habido en medio. Si el reloj no ha pasado del último (ha ido
+    /// hacia atrás, o son del mismo instante), un salto al azar.
+    ///
+    /// No se reutiliza aunque se haya borrado todo o no se haya llegado a guardar, porque el reloj ya es otro: un
+    /// aviso de antes llevaría a otro bloqueo.
+    fn new_id(&self, now: UtcTime) -> u64 {
+        let jump = self.hasher.hash_one(self.next_id) % MAX_JUMP;
+        now.0.max(self.next_id.saturating_add(jump))
     }
 
     /// Un bloqueo se ha repetido. `false` si ya no está.

@@ -968,3 +968,29 @@ fn otro_archivo_en_la_misma_ruta_es_otra_entrada() {
     assert_eq!(entry(unsigned).diagnosis.program.identity, signed(None));
     assert_eq!(entry(trusted).count, 1);
 }
+
+/// F-03678ca73a: los números de lo propio no dicen cuántos bloqueos de otros usuarios ha habido en medio.
+#[test]
+fn los_numeros_no_cuentan_los_bloqueos_de_otros() {
+    let gap = |others: usize| {
+        let pc = Pc::new();
+        let mut history = pc.start();
+        let first = pc.block(&mut history, Some(ME), JAVA, "uno");
+        for number in 0..others {
+            pc.block(&mut history, Some(OTHER), &app(number), "uno");
+        }
+        pc.wait(MINUTE);
+        let second = pc.block(&mut history, Some(ME), CURL, "uno");
+        second.0 - first.0
+    };
+    assert_eq!(gap(0), gap(20));
+
+    // Tampoco si el reloj no avanza entre ellos.
+    let pc = Pc::new();
+    let mut history = pc.start();
+    let ids: Vec<BlockId> = (0..10)
+        .map(|i| pc.block(&mut history, Some(ME), &app(i), "uno"))
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[1] > pair[0]));
+    assert!(ids.windows(2).any(|pair| pair[1].0 - pair[0].0 > 1));
+}
