@@ -50,6 +50,9 @@ const POLL: Duration = Duration::from_millis(500);
 /// Los descartes que se reciben seguidos antes de explicar uno: casi siempre, todos los que esperan.
 const IN_A_ROW: u32 = 1024;
 
+/// Cada cuánto, como mucho, se vuelve a mirar el archivo de un grupo que se repite.
+const RECHECK: Duration = Duration::from_secs(1);
+
 /// Cada cuánto se comprueba que WFP responde y que la recogida de eventos sigue encendida.
 const CHECK_EVERY: Duration = Duration::from_secs(30);
 
@@ -173,7 +176,13 @@ struct Session<'w> {
     /// Con qué número se guardó cada grupo ya explicado.
     saved: HashMap<u64, BlockId>,
     /// Con qué archivo estaba la ruta de cada grupo al recibir su primer descarte.
-    files: HashMap<u64, Option<FileStamp>>,
+    files: HashMap<u64, Looked>,
+}
+
+/// El archivo de un grupo, y cuándo se miró por última vez.
+struct Looked {
+    stamp: Option<FileStamp>,
+    at: Instant,
 }
 
 impl Watcher<'_> {
@@ -272,15 +281,25 @@ impl Watcher<'_> {
                 .inspect_err(|_| self.unexplained(1))?;
         }
         let time = event.time;
+        // Por si hay que explicarlo otra vez.
+        let again = event.clone();
         match session.groups.add_classified(event, class, gone) {
             Grouped::Repeated(i) => {
                 // Si aún no se ha explicado, irá con las veces que lleve entonces.
                 if let Some(number) = session.groups.number(i)
-                    && let Some(id) = session.saved.get(&number)
-                    && !self.listener.repeated(*id, time)
+                    && let Some(id) = session.saved.get(&number).copied()
                 {
-                    session.saved.remove(&number);
-                    session.groups.forget(number);
+                    if self.is_other_file(session, number, again.app_id.as_deref()) {
+                        // Lo de ahora no es de lo que ya se explicó: es un grupo nuevo (X-ab048f6883).
+                        session.saved.remove(&number);
+                        session.files.remove(&number);
+                        session.groups.forget(number);
+                        return self.receive(session, again);
+                    }
+                    if !self.listener.repeated(id, time) {
+                        session.saved.remove(&number);
+                        session.groups.forget(number);
+                    }
                 }
             }
             Grouped::Dropped => self.unexplained(1),
@@ -294,7 +313,8 @@ impl Watcher<'_> {
                         let groups = &session.groups;
                         session.files.retain(|n, _| groups.by_number(*n).is_some());
                     }
-                    session.files.insert(number, stamp);
+                    let at = self.system.now();
+                    session.files.insert(number, Looked { stamp, at });
                     for out in session.waiting.push(number, group) {
                         // Olvidado, si se repite tiene otra oportunidad.
                         session.groups.forget(out);
@@ -305,6 +325,20 @@ impl Watcher<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Si la ruta del grupo ya no tiene el archivo de su primer descarte.
+    fn is_other_file(&mut self, session: &mut Session, number: u64, app: Option<&str>) -> bool {
+        let now = self.system.now();
+        let Some(looked) = session.files.get_mut(&number) else {
+            return false;
+        };
+        if now.saturating_duration_since(looked.at) < RECHECK {
+            return false;
+        }
+        looked.at = now;
+        let before = looked.stamp;
+        self.stamp_of(app) != before
     }
 
     /// Con qué archivo está la ruta NT `app` en este momento. `None` si no se puede saber.
@@ -353,7 +387,7 @@ impl Watcher<'_> {
                 let request = Request {
                     nt_path: app.clone(),
                     since: group.first_seen,
-                    seen: session.files.get(&number).copied().flatten(),
+                    seen: session.files.get(&number).and_then(|looked| looked.stamp),
                 };
                 let done = identify(probe, &request);
                 let prepared = Prepared {

@@ -1215,3 +1215,17 @@ fn un_archivo_cambiado_mientras_espera_no_le_da_su_identidad() {
     pc.swaps = vec![swap(JAVA, secs(6), UtcTime(1))];
     assert_eq!(pc.run().signers(), [None]);
 }
+
+/// X-ab048f6883: lo que se repite desde otro archivo no se suma al anterior: se explica aparte.
+#[test]
+fn lo_que_se_repite_desde_otro_archivo_se_vuelve_a_explicar() {
+    let mut pc = Pc::new(secs(90)).with_drops([
+        (secs(5), event_at(secs(5), OLD_FILTER, JAVA, 443)),
+        (secs(20), event_at(secs(20), OLD_FILTER, JAVA, 443)),
+        (secs(70), event_at(secs(70), OLD_FILTER, JAVA, 443)),
+    ]);
+    pc.swaps = vec![swap(JAVA, secs(60), clock_at(secs(60)))];
+    let seen = pc.run();
+    assert_eq!(seen.signers(), [Some("v0"), Some("v1")]);
+    assert_eq!(seen.repeats, [(1, clock_at(secs(20)))]);
+}
