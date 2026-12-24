@@ -41,6 +41,9 @@ const POLL: Duration = Duration::from_millis(250);
 const EXPLAIN_PER_PROGRAM: u32 = 3;
 const EXPLAIN_WINDOW: Duration = Duration::from_secs(60);
 
+/// Como mucho esperan a releer WFP estos descartes: los provoca cualquiera.
+const MAX_WAITING: usize = 256;
+
 /// `--watch` vuelve a leer el estado de WFP, si llega un descarte de un filtro que no conoce,
 /// como mucho una vez en este tiempo: los eventos los provoca cualquiera y leer WFP cuesta.
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
@@ -832,130 +835,100 @@ struct Unexplained<'a> {
     destinations: u64,
 }
 
-fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
-    let filter = program_filter(args, io, sys)?;
-    // La hora de antes de leer la foto: lo que pasó hasta entonces es anterior a ella.
-    let now = || UtcTime::from_system_time(SystemTime::now());
-    let mut snapshot_time = now();
-    let mut snapshot = read_live(sys, io)?;
-    if let Ok(status) = sys.event_collection()
-        && status.is_collecting() == Some(false)
-    {
-        io.err(&paragraph("", texts::not_recording(io.lang)));
-    }
-    let mut subscription = sys
-        .subscribe()
-        .map_err(|e| system_error(&e, WfpPart::Events, io))?;
-    let ctrl_c = sys.watch_interrupt();
-    let program = args.program.as_ref().map(|p| p.to_string_lossy());
-    io.err(&paragraph(
-        "",
-        &texts::watching(io.lang, program.as_deref(), ctrl_c),
-    ));
+/// Lo que `--watch` lleva de un descarte a otro.
+struct Watched<'a> {
+    groups: DropGroups,
+    probe: RenewedProbe<'a>,
+    limit: ExplainLimit,
+    relevant: u64,
+    noise: u64,
+}
 
-    let mut groups = DropGroups::new();
-    let mut last_refresh = Instant::now();
-    let mut probe = RenewedProbe::new(sys.probe(), Instant::now());
-    let (mut relevant, mut noise) = (0u64, 0u64);
-    let mut limit = ExplainLimit::new(Instant::now());
-    let options = TextOptions {
-        details: args.details,
-        ..TextOptions::default()
-    };
-    loop {
-        if sys.interrupted() {
-            break;
-        }
-        let event = match subscription.next(POLL) {
-            Next::Timeout => continue,
-            Next::Closed => {
-                io.err(&format!("{}\n", texts::subscription_closed(io.lang)));
-                break;
-            }
-            Next::Event(event) => *event,
+impl Watched<'_> {
+    /// Agrupa un descarte y escribe lo que toque. `false`: la salida se ha cerrado.
+    fn event(
+        &mut self,
+        args: &WhyArgs,
+        io: &mut Io<'_>,
+        event: &NetEvent,
+        snapshot: &WfpSnapshot,
+        snapshot_time: UtcTime,
+    ) -> bool {
+        let options = TextOptions {
+            details: args.details,
+            ..TextOptions::default()
         };
-        if !filter.as_ref().is_none_or(|f| f.matches(&event)) {
-            continue;
-        }
-        if let Some(id) = event.filter_id()
-            && snapshot.filter_by_id(id).is_none()
-            && last_refresh.elapsed() >= REFRESH_EVERY
-        {
-            let before = now();
-            if let Ok(fresh) = sys.snapshot() {
-                snapshot = fresh;
-                snapshot_time = before;
-            }
-            last_refresh = Instant::now();
-        }
-        let class = classify_event(&event, &snapshot);
+        let class = classify_event(event, snapshot);
         // Con una foto anterior al descarte no se sabe: el filtro puede ser nuevo.
-        let gone = event.time <= snapshot_time && filter_is_gone(&event, &snapshot);
-        let grouped = groups.add_classified(event.clone(), class, gone);
+        let gone = event.time <= snapshot_time && filter_is_gone(event, snapshot);
+        let grouped = self.groups.add_classified(event.clone(), class, gone);
         let group = match grouped {
-            Grouped::New(i) | Grouped::Repeated(i) => groups.groups().get(i),
+            Grouped::New(i) | Grouped::Repeated(i) => self.groups.groups().get(i),
             Grouped::Dropped => None,
         };
-        let written = if class.is_relevant() {
-            relevant += 1;
+        if class.is_relevant() {
+            self.relevant += 1;
             match (grouped, group) {
-                (Grouped::New(_), group) => match limit.allow(&limit_key(&event), Instant::now()) {
-                    Err(skipped) => {
-                        let app = event.app_id.as_deref();
-                        if args.json {
-                            let line = UnexplainedJson {
-                                unexplained: Unexplained {
-                                    app_id: app,
-                                    destinations: skipped,
-                                },
-                            };
-                            match serde_json::to_string(&line) {
-                                Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
-                                Err(_) => true,
+                (Grouped::New(_), group) => {
+                    match self.limit.allow(&limit_key(event), Instant::now()) {
+                        Err(skipped) => {
+                            let app = event.app_id.as_deref();
+                            if args.json {
+                                let line = UnexplainedJson {
+                                    unexplained: Unexplained {
+                                        app_id: app,
+                                        destinations: skipped,
+                                    },
+                                };
+                                match serde_json::to_string(&line) {
+                                    Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
+                                    Err(_) => true,
+                                }
+                            } else if !skipped.is_power_of_two() {
+                                true
+                            } else {
+                                io.out(&paragraph(
+                                    "",
+                                    &texts::not_explained(
+                                        io.lang,
+                                        event.time,
+                                        app.map_or("?", exe_of),
+                                        skipped,
+                                        EXPLAIN_PER_PROGRAM,
+                                    ),
+                                ))
                             }
-                        } else if !skipped.is_power_of_two() {
-                            true
-                        } else {
-                            io.out(&paragraph(
-                                "",
-                                &texts::not_explained(
-                                    io.lang,
+                        }
+                        Ok(()) => {
+                            let diagnosis =
+                                explain_event(snapshot, event, self.probe.at(Instant::now()));
+                            if args.json {
+                                let line = RelevantJson {
+                                    count: 1,
+                                    first_seen: event.time,
+                                    last_seen: event.time,
+                                    gone_filters: group.and_then(gone_count),
+                                    diagnosis: DiagnosisJson::new(&diagnosis, io.lang),
+                                };
+                                match serde_json::to_string(&line) {
+                                    Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
+                                    Err(_) => true,
+                                }
+                            } else {
+                                io.out(&format!(
+                                    "\n── {} ──\n\n{}",
                                     event.time,
-                                    app.map_or("?", exe_of),
-                                    skipped,
-                                    EXPLAIN_PER_PROGRAM,
-                                ),
-                            ))
-                        }
-                    }
-                    Ok(()) => {
-                        let diagnosis = explain_event(&snapshot, &event, probe.at(Instant::now()));
-                        if args.json {
-                            let line = RelevantJson {
-                                count: 1,
-                                first_seen: event.time,
-                                last_seen: event.time,
-                                gone_filters: group.and_then(gone_count),
-                                diagnosis: DiagnosisJson::new(&diagnosis, io.lang),
-                            };
-                            match serde_json::to_string(&line) {
-                                Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
-                                Err(_) => true,
+                                    render_text_with(&diagnosis, io.lang, &options)
+                                ))
                             }
-                        } else {
-                            io.out(&format!(
-                                "\n── {} ──\n\n{}",
-                                event.time,
-                                render_text_with(&diagnosis, io.lang, &options)
-                            ))
                         }
                     }
-                },
+                }
                 // Los repetidos, en 2, 4, 8… veces: un programa que reintenta sin parar no
                 // inunda la consola.
                 (Grouped::Repeated(_), Some(g))
                     if g.count.is_power_of_two()
-                        && !limit.is_over(&limit_key(&event), Instant::now()) =>
+                        && !self.limit.is_over(&limit_key(event), Instant::now()) =>
                 {
                     if args.json {
                         match serde_json::to_string(&noise_json(g)) {
@@ -980,7 +953,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                 _ => true,
             }
         } else {
-            noise += 1;
+            self.noise += 1;
             match (grouped, group) {
                 (Grouped::New(_), Some(g)) if args.details => {
                     if args.json {
@@ -991,29 +964,127 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                     } else {
                         io.out(&paragraph(
                             texts::noise_lead(io.lang),
-                            &noise_line(io.lang, g, &snapshot),
+                            &noise_line(io.lang, g, snapshot),
                         ))
                     }
                 }
                 _ => true,
             }
+        }
+    }
+}
+
+fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
+    let filter = program_filter(args, io, sys)?;
+    // La hora de antes de leer la foto: lo que pasó hasta entonces es anterior a ella.
+    let now = || UtcTime::from_system_time(SystemTime::now());
+    let mut snapshot_time = now();
+    let mut snapshot = read_live(sys, io)?;
+    if let Ok(status) = sys.event_collection()
+        && status.is_collecting() == Some(false)
+    {
+        io.err(&paragraph("", texts::not_recording(io.lang)));
+    }
+    let mut subscription = sys
+        .subscribe()
+        .map_err(|e| system_error(&e, WfpPart::Events, io))?;
+    let ctrl_c = sys.watch_interrupt();
+    let program = args.program.as_ref().map(|p| p.to_string_lossy());
+    io.err(&paragraph(
+        "",
+        &texts::watching(io.lang, program.as_deref(), ctrl_c),
+    ));
+
+    let mut last_refresh = Instant::now();
+    let mut seen = Watched {
+        groups: DropGroups::new(),
+        probe: RenewedProbe::new(sys.probe(), Instant::now()),
+        limit: ExplainLimit::new(Instant::now()),
+        relevant: 0,
+        noise: 0,
+    };
+    // Descartes posteriores a la foto de un filtro que no está en ella: esperan a releerla.
+    let mut waiting: Vec<NetEvent> = Vec::new();
+    let mut unknown = 0u64;
+    // Lee la foto otra vez; `true` si lo consigue.
+    let reread = |snapshot: &mut WfpSnapshot, snapshot_time: &mut UtcTime| {
+        let before = now();
+        sys.snapshot().is_ok_and(|fresh| {
+            *snapshot = fresh;
+            *snapshot_time = before;
+            true
+        })
+    };
+    let mut open = true;
+    while open && !sys.interrupted() {
+        let event = match subscription.next(POLL) {
+            Next::Timeout => None,
+            Next::Closed => {
+                io.err(&format!("{}\n", texts::subscription_closed(io.lang)));
+                break;
+            }
+            Next::Event(event) => Some(*event),
         };
-        if !written {
-            break;
+        let mut ready = Vec::new();
+        if let Some(event) = event.filter(|e| filter.as_ref().is_none_or(|f| f.matches(e))) {
+            // Con una foto anterior al descarte no se sabe: el filtro puede ser nuevo
+            // (auditoría de la fase 2, F-e550f28d6f).
+            let new_filter = event
+                .filter_id()
+                .is_some_and(|id| snapshot.filter_by_id(id).is_none())
+                && event.time > snapshot_time;
+            if !new_filter {
+                ready.push(event);
+            } else if waiting.len() < MAX_WAITING {
+                waiting.push(event);
+            } else {
+                unknown += 1;
+            }
+        }
+        if !waiting.is_empty() && last_refresh.elapsed() >= REFRESH_EVERY {
+            if reread(&mut snapshot, &mut snapshot_time) {
+                ready.append(&mut waiting);
+            }
+            last_refresh = Instant::now();
+        }
+        for event in ready {
+            open = open && seen.event(args, io, &event, &snapshot, snapshot_time);
+        }
+    }
+    // Lo que quedaba esperando.
+    if !waiting.is_empty() {
+        if reread(&mut snapshot, &mut snapshot_time) {
+            for event in waiting {
+                open = open && seen.event(args, io, &event, &snapshot, snapshot_time);
+            }
+        } else {
+            unknown += waiting.len() as u64;
         }
     }
     let lost = subscription.lost();
     // Soltar la suscripción la cancela (`FwpmNetEventUnsubscribe0`).
     drop(subscription);
-    if limit.skipped > 0 {
+    if seen.limit.skipped > 0 {
         io.err(&paragraph(
             "",
-            &texts::unexplained_summary(io.lang, limit.skipped),
+            &texts::unexplained_summary(io.lang, seen.limit.skipped),
+        ));
+    }
+    if unknown > 0 {
+        io.err(&paragraph(
+            "",
+            &texts::unknown_filter_summary(io.lang, unknown),
         ));
     }
     io.err(&paragraph(
         "",
-        &texts::watch_summary(io.lang, relevant, noise, lost, probe.not_stored()),
+        &texts::watch_summary(
+            io.lang,
+            seen.relevant,
+            seen.noise,
+            lost,
+            seen.probe.not_stored(),
+        ),
     ));
     Ok(exit::OK)
 }

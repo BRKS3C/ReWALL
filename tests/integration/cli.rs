@@ -23,8 +23,8 @@ use rewall_diag::{Case, StatusReport, Verdict};
 use rewall_ipc::{BlockEntry, HistoryPage, QueryRequest, Refusal, Response};
 use rewall_model::{
     Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProbeReason,
-    ProbeSubject, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry, WfpSnapshot,
-    wellknown,
+    ProbeSubject, ProgramIdentity, ServiceState, SnapshotParts, SystemProbe, UninstallEntry,
+    UtcTime, WfpSnapshot, wellknown,
 };
 use rewall_service::setup::{Failure, SetupError};
 
@@ -72,6 +72,8 @@ pub(crate) struct FakeSystem {
     pub(crate) app_paths: Vec<PathBuf>,
     /// Toda ruta de `C:` existe: hay un señuelo donde se mire.
     pub(crate) every_file_exists: bool,
+    /// Las primeras fotos de WFP que se leen, en orden; después, la del fixture.
+    pub(crate) first_snapshots: RefCell<Vec<WfpSnapshot>>,
 }
 
 /// Un servicio falso: contesta con esto.
@@ -268,7 +270,12 @@ impl System for FakeSystem {
         if let Some(error) = &self.wfp_fails {
             Err(error.clone())
         } else if self.elevated {
-            Ok(SNAP.clone())
+            let mut first = self.first_snapshots.borrow_mut();
+            if first.is_empty() {
+                Ok(SNAP.clone())
+            } else {
+                Ok(first.remove(0))
+            }
         } else {
             Err(SystemError::AccessDenied)
         }
@@ -1266,4 +1273,33 @@ fn why_watch_no_explica_cada_destino_de_un_programa() {
         .filter(|l| l.get("unexplained").is_some())
         .count();
     assert_eq!(diagnoses + unexplained, 20, "{}", r.out);
+}
+
+/// `F-e550f28d6f`: un filtro que no está en la foto, con un descarte posterior a ella, puede ser
+/// nuevo: se relee WFP antes de explicarlo, y no se dice que ya no existe.
+#[test]
+fn why_watch_no_da_por_desaparecido_un_filtro_nuevo() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("reloj")
+        .as_secs();
+    let mut new_filter = java_drop();
+    new_filter.time = UtcTime::from_unix_seconds(i64::try_from(now + 60).expect("cabe"));
+    let sys = FakeSystem::admin();
+    // La foto con la que se empieza no lo tiene todavía.
+    sys.first_snapshots
+        .replace(vec![WfpSnapshot::new(SnapshotParts::default())]);
+    sys.watch.replace(vec![new_filter]);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let text = flat(&r.out);
+    assert!(text.contains("«amwall default-catch-all»"), "{}", r.out);
+    assert!(!text.contains("El filtro 90255 ya no existe"), "{}", r.out);
+    assert_eq!(text.matches("no tiene internet").count(), 1, "{}", r.out);
+    assert!(
+        flat(&r.err).contains("1 descartes que importan")
+            || flat(&r.err).contains("1 descarte que importa"),
+        "{}",
+        r.err
+    );
 }
