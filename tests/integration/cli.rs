@@ -22,9 +22,9 @@ use rewall_cli::{EventSource, Next, ServiceError, System, SystemError, exit, run
 use rewall_diag::{Case, StatusReport, Verdict};
 use rewall_ipc::{BlockEntry, HistoryPage, QueryRequest, Refusal, Response};
 use rewall_model::{
-    Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProbeReason,
-    ProbeSubject, ProgramIdentity, ServiceState, SnapshotParts, SystemProbe, UninstallEntry,
-    UtcTime, WfpSnapshot, wellknown,
+    Direction, EventCollectionStatus, FileStamp, KnownFolder, Lang, NetEvent, ProbeError,
+    ProbeReason, ProbeSubject, ProgramIdentity, ServiceState, SnapshotParts, SystemProbe,
+    UninstallEntry, UtcTime, WfpSnapshot, wellknown,
 };
 use rewall_service::setup::{Failure, SetupError};
 
@@ -152,14 +152,20 @@ pub(crate) struct CountingProbe {
     uninstall_reads: Cell<usize>,
     /// Archivos de los que no se sabe si existen: tras un enlace.
     unknowable: Vec<PathBuf>,
+    /// Cuándo se creó o cambió lo que hay ahora en cada ruta; sin ella, no se sabe de ningún
+    /// cambio.
+    changed: Option<UtcTime>,
 }
 
 impl SystemProbe for CountingProbe {
-    fn file_stamp(
-        &self,
-        _: &std::path::Path,
-    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
-        Ok(None)
+    fn file_stamp(&self, _: &std::path::Path) -> Result<Option<FileStamp>, ProbeError> {
+        Ok(self.changed.map(|time| FileStamp {
+            volume: 1,
+            id: 1,
+            size: 1,
+            created: time,
+            changed: time,
+        }))
     }
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
         if self.unknowable.iter().any(|p| p == path) {
@@ -1302,4 +1308,30 @@ fn why_watch_no_da_por_desaparecido_un_filtro_nuevo() {
         "{}",
         r.err
     );
+}
+
+/// `X-76bb47abdd`: sin el servicio, `why --last` explica un descarte antiguo. Si el archivo de
+/// esa ruta se ha cambiado después, su firma y su editor no son los de quien se bloqueó.
+#[test]
+fn why_last_no_atribuye_un_descarte_al_archivo_que_hay_ahora() {
+    let sys = |changed: Option<i64>| FakeSystem {
+        events: vec![java_drop()],
+        probe: CountingProbe {
+            changed: changed.map(UtcTime::from_unix_seconds),
+            ..CountingProbe::default()
+        },
+        ..FakeSystem::admin()
+    };
+    let dropped = java_drop().time.unix_seconds();
+    let before = rewall(&sys(Some(dropped - 60)), &["why", "--last"]);
+    assert!(
+        flat(&before.out).contains("Oracle America, Inc."),
+        "{}",
+        before.out
+    );
+    let after = rewall(&sys(Some(dropped + 60)), &["why", "--last"]);
+    assert_eq!(after.code, exit::OK, "{}", after.err);
+    let text = flat(&after.out);
+    assert!(!text.contains("Oracle"), "{}", after.out);
+    assert!(text.contains("cambi"), "{}", after.out);
 }
