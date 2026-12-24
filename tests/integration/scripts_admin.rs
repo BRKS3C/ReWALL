@@ -353,3 +353,70 @@ fn regresion_sin_poder_anotarlo_el_ejecutor_no_ejecuta_nada() {
         "RECHAZADO"
     );
 }
+
+/// Lanza `install.ps1` sin tarea, en una carpeta de prueba, con `root` como repositorio. Devuelve
+/// su salida, el log y si ha llegado a crear la carpeta de instalación.
+fn install(folder: &Folder, root: &Path) -> (Output, String, bool) {
+    let source = repo().join(r"scripts\claude-admin");
+    let installed = folder.0.join("instalado");
+    let log = folder.0.join("install.log");
+    let output = powershell()
+        .arg("-File")
+        .arg(source.join("install.ps1"))
+        .arg("-SourceDir")
+        .arg(&source)
+        .arg("-RepoRoots")
+        .arg(root)
+        .arg("-LogFile")
+        .arg(&log)
+        .arg("-InstallDir")
+        .arg(&installed)
+        .arg("-NoTask")
+        .env("LOCALAPPDATA", folder.dir("local"))
+        .output()
+        .expect("powershell");
+    let log = String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).into_owned();
+    let created = installed.exists();
+    (output, log, created)
+}
+
+#[track_caller]
+fn assert_root_refused(folder: &Folder, root: &Path, about: &str) {
+    let (output, log, created) = install(folder, root);
+    let text = format!("{}\n{log}", text(&output));
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(text.contains("INSEGURO:"), "{text}");
+    assert!(text.contains(about), "no nombra {about}: {text}");
+    assert!(!created, "ha creado la carpeta de instalación: {text}");
+}
+
+/// F-f90ef1d926: no se autorizan scripts de una carpeta en la que puede escribir otra cuenta.
+#[test]
+fn regresion_no_se_autoriza_una_raiz_que_otra_cuenta_puede_escribir() {
+    let folder = Folder::new("raiz");
+    let tests_admin = folder.dir(r"repo\tests\admin");
+    grant(&tests_admin, USERS, "(OI)(CI)M");
+
+    assert_root_refused(&folder, &folder.0.join("repo"), r"tests\admin");
+}
+
+#[test]
+fn regresion_no_se_autoriza_una_raiz_cuya_carpeta_superior_puede_cambiar_otra_cuenta() {
+    let folder = Folder::new("superior");
+    let shared = folder.dir("compartida");
+    folder.dir(r"compartida\repo\tests\admin");
+    // Solo la de arriba, sin heredarlo: con eso puede borrar lo de dentro y poner lo suyo.
+    grant(&shared, USERS, "(DC)");
+
+    assert_root_refused(&folder, &shared.join("repo"), "compartida");
+}
+
+/// La raíz aún no existe y otra cuenta puede crearla: la tendría para ella.
+#[test]
+fn regresion_no_se_autoriza_una_raiz_que_otra_cuenta_puede_crear() {
+    let folder = Folder::new("sin-crear");
+    let shared = folder.dir("compartida");
+    grant(&shared, USERS, "(AD)");
+
+    assert_root_refused(&folder, &shared.join("repo"), "compartida");
+}

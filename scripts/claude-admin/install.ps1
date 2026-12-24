@@ -3,6 +3,8 @@
 # modificarlo) y la tarea \Claude\AdminRunner (privilegios maximos, solo bajo demanda).
 # Si C:\ProgramData\ClaudeAdmin ya existe, se niega: cualquier cuenta puede crear esa carpeta
 # antes y darse permisos en ella. Para reinstalar, desinstalar antes.
+# Tambien se niega si en una carpeta de -RepoRoots (o en una de arriba) puede escribir otra
+# cuenta: sus scripts se ejecutarian como administrador.
 # Desinstalar: Unregister-ScheduledTask -TaskPath '\Claude\' -TaskName 'AdminRunner' -Confirm:$false
 #              Remove-Item -Recurse -Force C:\ProgramData\ClaudeAdmin   (ambos como administrador)
 # Sale con 0 si instala (el log acaba en INSTALADO) y con 1 si falla (ERROR: ... en el log).
@@ -137,6 +139,50 @@ function Get-AclProblems([string]$path) {
     return , $problems
 }
 
+# Derechos con los que otra cuenta cambia lo de una carpeta de arriba: crear archivos, borrar (ella
+# o lo de dentro), cambiar permisos o dueno, GenericAll y GenericWrite. Crear subcarpetas, no (C:\
+# lo deja a cualquier cuenta); y crearlas: AppendData, GenericAll y GenericWrite.
+$FolderMask = 0x500D0042
+$CreateDirMask = 0x50000004
+
+# Por que otra cuenta podria poner un script en $root (una carpeta desde la que se aceptan), o
+# $null. De confianza: SYSTEM, Administradores, TrustedInstaller y el usuario que instala. Si la
+# raiz aun no existe, en la primera carpeta que si tampoco puede poder crearla otra cuenta.
+function Get-RootProblem([string]$root) {
+    $trusted = @($SidSystem, $SidAdmins,
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
+        [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    $dir = [System.IO.Path]::GetFullPath($root)
+    $mask = $WriteMask
+    while (-not (Test-Path -LiteralPath $dir)) {
+        $dir = [System.IO.Path]::GetDirectoryName($dir)
+        if (-not $dir) { return ($root + ': no existe la unidad') }
+        $mask = $FolderMask -bor $CreateDirMask
+    }
+    while ($dir) {
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+        if (@('Junction', 'SymbolicLink') -contains $item.LinkType) {
+            return ($dir + ': es un enlace; usa la ruta real')
+        }
+        $acl = Get-Acl -LiteralPath $dir -ErrorAction Stop
+        $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        if ($trusted -notcontains $owner) { return ($dir + ': su dueno es otra cuenta (' + $owner + ')') }
+        foreach ($r in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+            if ($r.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+            if ($r.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+            $sid = $r.IdentityReference.Value
+            # S-1-3-4, "derechos del propietario": el dueno ya se comprueba.
+            if ($trusted -contains $sid -or $sid -eq 'S-1-3-4') { continue }
+            if ([int64]$r.FileSystemRights -band $mask) {
+                return ($dir + ': puede escribir ' + $sid + ' (' + $r.FileSystemRights + ')')
+            }
+        }
+        $dir = [System.IO.Path]::GetDirectoryName($dir)
+        $mask = $FolderMask
+    }
+    return $null
+}
+
 $installed = $false
 Start-Transcript -LiteralPath $LogFile -Force | Out-Null
 try {
@@ -148,6 +194,17 @@ try {
     }
     $dir = [System.IO.Path]::GetFullPath($dir)
     Add-Type -TypeDefinition $AtomicDirSource -ErrorAction Stop
+
+    # Carpetas desde las que se aceptan scripts. Antes de crear nada: en ninguna puede escribir
+    # otra cuenta.
+    $roots = @(Join-Path $env:LOCALAPPDATA 'ClaudeAdmin\jobs')
+    foreach ($r in ($RepoRoots -split ';' | Where-Object { $_.Trim() -ne '' })) {
+        $roots += (Join-Path $r.Trim() 'tests\admin')
+    }
+    foreach ($r in $roots) {
+        $problem = Get-RootProblem $r
+        if ($problem) { throw ('INSEGURO: ' + $problem) }
+    }
 
     # 1. La carpeta tiene que ser nueva, y nace ya con sus permisos ($DirSddl), en una sola
     #    operacion atomica (CreateDirectoryW). Si ya hay algo con ese nombre (carpeta, archivo o
@@ -177,11 +234,6 @@ try {
         Copy-Item -LiteralPath (Join-Path $SourceDir $f) -Destination (Join-Path $dir $f) -ErrorAction Stop
     }
 
-    # Carpetas desde las que se aceptan scripts.
-    $roots = @(Join-Path $env:LOCALAPPDATA 'ClaudeAdmin\jobs')
-    foreach ($r in ($RepoRoots -split ';' | Where-Object { $_.Trim() -ne '' })) {
-        $roots += (Join-Path $r.Trim() 'tests\admin')
-    }
     Set-Content -LiteralPath (Join-Path $dir 'allowed-roots.txt') -Value $roots -Encoding UTF8 -ErrorAction Stop
     Set-Content -LiteralPath (Join-Path $dir 'audit.log') -Value '' -Encoding UTF8 -ErrorAction Stop
 
