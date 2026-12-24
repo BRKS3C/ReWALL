@@ -1079,3 +1079,42 @@ fn mil_intentos_son_una_entrada_del_historial() {
     assert_eq!(page.entries.len(), 1);
     assert_eq!(page.entries[0].count, 1000);
 }
+
+// --- Auditoría de la fase 2 ---
+
+/// Un descarte que es ruido: de entrada, en la capa de lo que Windows tira.
+fn noise() -> NetEvent {
+    let mut noise = event(OLD_FILTER, JAVA, 137);
+    noise.app_id = None;
+    noise.kind = NetEventKind::ClassifyDrop {
+        filter_id: OLD_FILTER,
+        layer_id: INBOUND_DISCARD,
+        direction: Direction::Inbound,
+        is_loopback: false,
+        reauth_reason: 0,
+        original_profile: 0,
+        current_profile: 0,
+    };
+    noise
+}
+
+/// X-4a3afc4cb4: con descartes sin pausa, los avisos y el historial no esperan a que pare.
+#[test]
+fn con_descartes_sin_parar_los_avisos_y_el_historial_no_esperan() {
+    let drops = (0..200u32).map(|i| (secs(1) + millis(100) * i, noise()));
+    let pc = Pc::new(secs(30)).with_drops(drops);
+    let seen = pc.run();
+    let during: Vec<_> = seen
+        .ticks
+        .iter()
+        .filter(|at| (secs(1)..secs(21)).contains(at))
+        .collect();
+    let mut last = secs(1);
+    for at in during.into_iter().chain([&secs(21)]) {
+        assert!(
+            *at - last <= secs(1),
+            "sin avisar desde {last:?} hasta {at:?}"
+        );
+        last = *at;
+    }
+}

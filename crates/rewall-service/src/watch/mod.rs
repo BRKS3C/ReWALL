@@ -214,6 +214,8 @@ impl Watcher<'_> {
     fn receive_all(&mut self, session: &mut Session, lost_before: u64) -> Result<(), Problem> {
         let mut check_at = self.system.now() + CHECK_EVERY;
         let mut in_a_row = 0;
+        // Cuándo se avisó y se escribió por última vez.
+        let mut ticked_at = self.system.now();
         while !self.system.wait_stop(Duration::ZERO) {
             let now = self.system.now();
             if now >= check_at {
@@ -229,7 +231,9 @@ impl Watcher<'_> {
                 Next::Event(event) => {
                     self.receive(session, *event)?;
                     in_a_row += 1;
-                    if in_a_row < IN_A_ROW {
+                    // Sin pausas no se deja para luego: lo que espera cada uno no depende de los demás.
+                    let late = self.system.now().saturating_duration_since(ticked_at) >= POLL;
+                    if in_a_row < IN_A_ROW && !late {
                         continue;
                     }
                 }
@@ -241,6 +245,7 @@ impl Watcher<'_> {
             self.health.lost = lost_before.saturating_add(session.events.lost());
             self.tell();
             self.tick();
+            ticked_at = self.system.now();
         }
         Ok(())
     }
