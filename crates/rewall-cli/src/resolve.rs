@@ -103,6 +103,8 @@ pub(crate) enum NotFoundReason {
     Nowhere,
     /// La ruta indicada no existe en este PC (o no se puede traducir a una ruta NT).
     MissingPath,
+    /// Lo escrito no es Unicode: convertido sería el nombre de otro archivo.
+    NotUnicode,
 }
 
 /// `\device\…`: una ruta NT como las de WFP.
@@ -190,7 +192,13 @@ pub(crate) fn resolve_with_history(
     history: &[String],
     copy: bool,
 ) -> Resolution {
-    let text = arg.to_string_lossy().trim().to_owned();
+    let Some(text) = arg.to_str() else {
+        return Resolution::NotFound {
+            name: arg.to_string_lossy().into_owned(),
+            reason: NotFoundReason::NotUnicode,
+        };
+    };
+    let text = text.trim().to_owned();
     let probe = sys.probe();
     let rules = rule_programs(snapshot);
 
@@ -431,11 +439,12 @@ pub(crate) enum ProgramFilter {
 }
 
 impl ProgramFilter {
-    /// `None` si es una ruta que no existe en este PC.
-    pub(crate) fn new(arg: &OsStr, sys: &dyn System) -> Option<Self> {
-        let text = arg.to_string_lossy().trim().to_owned();
+    /// Falla si es una ruta que no existe en este PC o si no es Unicode.
+    pub(crate) fn new(arg: &OsStr, sys: &dyn System) -> Result<Self, NotFoundReason> {
+        // Convertido con pérdida sería otro programa (auditoría de la fase 2, X-8b19fbe52f).
+        let text = arg.to_str().ok_or(NotFoundReason::NotUnicode)?.trim().to_owned();
         if is_nt_path(&text) {
-            return Some(Self::NtPath(text.to_ascii_lowercase()));
+            return Ok(Self::NtPath(text.to_ascii_lowercase()));
         }
         if is_path(&text) {
             let given = PathBuf::from(text.replace('/', "\\"));
@@ -445,9 +454,10 @@ impl ProgramFilter {
             };
             return sys
                 .dos_to_nt_path(&absolute)
-                .map(|nt| Self::NtPath(nt.to_ascii_lowercase()));
+                .map(|nt| Self::NtPath(nt.to_ascii_lowercase()))
+                .ok_or(NotFoundReason::MissingPath);
         }
-        Some(Self::Name(if Path::new(&text).extension().is_some() {
+        Ok(Self::Name(if Path::new(&text).extension().is_some() {
             text
         } else {
             format!("{text}.exe")

@@ -41,10 +41,10 @@ pub(crate) fn is_of(entry: &BlockEntry, filter: Option<&ProgramFilter>) -> bool 
 pub(crate) fn run(args: &LogArgs, io: &mut Io<'_>, sys: &dyn System) -> u8 {
     let filter = match &args.program {
         Some(arg) => match ProgramFilter::new(arg, sys) {
-            Some(filter) => Some(filter),
-            None => {
+            Ok(filter) => Some(filter),
+            Err(reason) => {
                 let arg = arg.to_string_lossy();
-                io.fail(&why_words::missing_path_for_drops(io.lang, &arg));
+                io.fail(&why_words::no_filter(io.lang, &arg, reason));
                 return exit::NOT_FOUND;
             }
         },

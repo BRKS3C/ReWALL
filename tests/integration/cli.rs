@@ -69,6 +69,8 @@ pub(crate) struct FakeSystem {
     pub(crate) path_var: Option<OsString>,
     /// Las rutas de "App Paths".
     pub(crate) app_paths: Vec<PathBuf>,
+    /// Toda ruta de `C:` existe: hay un señuelo donde se mire.
+    pub(crate) every_file_exists: bool,
 }
 
 /// Un servicio falso: contesta con esto.
@@ -254,7 +256,7 @@ impl System for FakeSystem {
 
     /// `C:` es `\device\harddiskvolume2`, como en el fixture; solo si el archivo existe.
     fn dos_to_nt_path(&self, path: &Path) -> Option<String> {
-        if !AfterUninstall.file_exists(path).ok()? {
+        if !self.every_file_exists && !AfterUninstall.file_exists(path).ok()? {
             return None;
         }
         let text = path.to_string_lossy().to_lowercase();
@@ -1180,4 +1182,32 @@ fn una_entrada_que_no_se_puede_comprobar_se_avisa() {
         ..FakeSystem::default()
     });
     assert!(text.contains("No se ha podido comprobar"), "{text}");
+}
+
+/// `X-8b19fbe52f`: un nombre de archivo que no es Unicode (un sustituto UTF-16 suelto) no se
+/// convierte en otro: con `U+FFFD` en su sitio se abría y se explicaba el señuelo de al lado.
+#[test]
+fn una_ruta_que_no_es_unicode_no_se_cambia_por_otra() {
+    let mut units: Vec<u16> = r"C:\Temp\a".encode_utf16().collect();
+    units.push(0xD800);
+    units.extend(".exe".encode_utf16());
+    let hostile = OsString::from_wide(&units);
+    let sys = FakeSystem {
+        every_file_exists: true,
+        served: Some(Served::default()),
+        ..FakeSystem::admin()
+    };
+    for command in [&["why"][..], &["why", "--last"], &["why", "--watch"], &["log"]] {
+        let args = command
+            .iter()
+            .map(OsString::from)
+            .chain([hostile.clone()]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(args, &mut out, &mut err, &sys);
+        let out = String::from_utf8(out).expect("la salida es UTF-8");
+        let err = String::from_utf8(err).expect("los errores son UTF-8");
+        assert_eq!(code, exit::NOT_FOUND, "{command:?}: {out}{err}");
+        assert!(out.is_empty(), "{command:?}: {out}");
+        assert!(flat(&err).contains("Unicode"), "{command:?}: {err}");
+    }
 }

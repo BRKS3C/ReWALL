@@ -4,7 +4,7 @@
 use rewall_diag::NoiseReason;
 use rewall_model::{Lang, UtcTime, tr};
 
-use crate::resolve::Origin;
+use crate::resolve::{NotFoundReason, Origin};
 
 // --- El programa --------------------------------------------------------------------------------
 
@@ -94,6 +94,25 @@ pub(crate) fn missing_path(lang: Lang, path: &str) -> String {
         "“{path}” does not exist on this PC (or it is a network path, which ReWALL does not look \
          up)"
     )
+}
+
+/// `name`: con `U+FFFD` donde no era Unicode, solo para enseñarlo.
+pub(crate) fn not_unicode(lang: Lang, name: &str) -> String {
+    tr!(
+        lang,
+        "«{name}» no es texto Unicode válido y no se puede buscar sin confundirlo con otro \
+         archivo: pasa su ruta corta (8.3) o cambia su nombre",
+        "“{name}” is not valid Unicode text and cannot be looked up without mistaking it for \
+         another file: give its short (8.3) path or rename it"
+    )
+}
+
+/// Por qué `--last`, `--watch` y `log` no pueden buscar ese programa.
+pub(crate) fn no_filter(lang: Lang, arg: &str, reason: NotFoundReason) -> String {
+    match reason {
+        NotFoundReason::NotUnicode => not_unicode(lang, arg),
+        NotFoundReason::Nowhere | NotFoundReason::MissingPath => missing_path_for_drops(lang, arg),
+    }
 }
 
 /// Lo mismo, con `--last` y `--watch`.

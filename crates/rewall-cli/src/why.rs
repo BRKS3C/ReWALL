@@ -138,6 +138,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
             let text = match reason {
                 NotFoundReason::Nowhere => texts::not_found(io.lang, &name),
                 NotFoundReason::MissingPath => texts::missing_path(io.lang, &name),
+                NotFoundReason::NotUnicode => texts::not_unicode(io.lang, &name),
             };
             io.fail(&text);
             if copy.is_some() {
@@ -320,6 +321,7 @@ fn program_from_service(
             io.fail(&match reason {
                 NotFoundReason::Nowhere => served::not_found(io.lang, &name),
                 NotFoundReason::MissingPath => texts::missing_path(io.lang, &name),
+                NotFoundReason::NotUnicode => texts::not_unicode(io.lang, &name),
             });
             return Some(Err(exit::NOT_FOUND));
         }
@@ -433,12 +435,9 @@ fn program_filter(
         return Ok(None);
     };
     match ProgramFilter::new(arg, sys) {
-        Some(filter) => Ok(Some(filter)),
-        None => {
-            io.fail(&texts::missing_path_for_drops(
-                io.lang,
-                &arg.to_string_lossy(),
-            ));
+        Ok(filter) => Ok(Some(filter)),
+        Err(reason) => {
+            io.fail(&texts::no_filter(io.lang, &arg.to_string_lossy(), reason));
             Err(exit::NOT_FOUND)
         }
     }
