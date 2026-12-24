@@ -106,13 +106,19 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   (`C:\VMs`, 20 GB) y `scripts/vm/`. Los tests que allí fallaban dejan de ser algo pendiente.
 - **Para que lo mire el usuario** (prompt 33): el visto bueno del aspecto, con las capturas en
   `Escritorio\ReWALL-capturas`.
-- **Auditoría completa de la fase 2, a medias** (prompt 34, cortada antes del límite de uso): las 33 unidades
-  revisadas y fusionadas, y OSV consultado (7 avisos, todos «sin mantenimiento»). Salen 42 hallazgos
-  **sin comprobar** (1 alto, 7 medios, 34 bajos): aún pueden caer o cambiar de gravedad. Salida en
-  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\`.
-- **Siguiente paso**: `prompts/34b-auditoria-continuar.md`. Ya está todo aprobado.
+- **Auditoría completa de la fase 2, hecha** (prompts 34 y 34b): 46 hallazgos (1 alto, 7 medios, 38 bajos)
+  y 1 primitiva, **sin arreglar**. Resumen en `tests/reports/2026-12-24-auditoria-fase2.md`; detalle en
+  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
+- **Siguiente paso**: `prompts/34c-planificar-arreglos.md`.
 
 ## Historial
+
+### 2026-12-24 — Prompt 34b: fin de la auditoría, y sin Windows 10
+
+- El usuario decidió no probar más en Windows 10 (D33): regla en `CLAUDE.md`; borrados VirtualBox, la
+  máquina virtual, la ISO y `scripts/vm/`.
+- Auditoría terminada: 46 hallazgos y 1 primitiva. Sin cambios en el programa; los tests no se han ejecutado.
+- Con la sesión al 75 % del límite, el reparto en prompts de arreglo pasa a `prompts/34c-planificar-arreglos.md`.
 
 ### 2026-12-24 — Prompt 34: auditoría completa de la fase 2, primera parte
 

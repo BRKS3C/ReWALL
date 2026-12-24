@@ -1288,8 +1288,8 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   4. Al informe de `tests/reports/`: el código del `gate` y cada hallazgo, bloquee o no.
   - Trabajo sin commit: `--head WORKTREE`.
   - Tras una auditoría completa, `build-packet.cjs` lleva además `--baseline
-    "$LOCALAPPDATA/security-audit/ReWALL/2026-12-21-fase1/report/baseline.json"` (la de la
-    fase 1; si hay otra más nueva, esa): el paquete trae los hallazgos ya conocidos de esos
+    "$LOCALAPPDATA/security-audit/ReWALL/2026-12-24-fase2/report/baseline.json"` (la de la
+    fase 2; si hay otra más nueva, esa): el paquete trae los hallazgos ya conocidos de esos
     archivos, y el revisor mira si alguno sigue abierto.
   - El paquete **no lleva los tests** (`tests/admin/**`, tampoco `run-admin-tests.ps1`): si cambian, se leen
     aparte, porque se ejecutan como administrador, y se dice en el informe.
