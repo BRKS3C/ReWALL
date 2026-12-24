@@ -13,6 +13,7 @@ añadidos de S9 y la ampliación de N2) llevan `(assumed)`: falta que lo revise.
 El 2026-12-24 (prompt 34) aprobó tres correcciones: las rutas de S14, el arranque del servicio en S11
 (`(assumed)`) y los textos de «System» y P4, que aún daban la interfaz por no escrita.
 Lo del prompt 34f (I107 y los cambios de I63 e I90) lleva `(assumed)`: falta que lo revise.
+Lo del prompt 34g (los cambios de I23 e I42 e I108) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -212,6 +213,9 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     contenido, se abre sin `FILE_SHARE_WRITE` (con un escritor, "no se sabe"). Enforced:
     `crates/rewall-sys/src/files.rs` `LocalPath::open_no_follow`, `open_in`, `reparse_policy`,
     `open_child`, `check_case_insensitive`, `share_for`.
+    Las aperturas relativas llevan además `OBJ_DONT_REPARSE`: una carpeta convertida en enlace
+    después de comprobarla da "es un enlace" (assumed). Enforced:
+    `crates/rewall-sys/src/files.rs` `child`, `open_status`.
   - I24 Nada vuelve a abrir una ruta por su nombre: existencia, mayúsculas reales, ruta NT,
     versión y firma se leen del handle. Como nadie puede escribir el archivo mientras se lee
     (I23), la firma y la versión salen del mismo contenido. La firma solo se verifica si el
@@ -260,6 +264,14 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I42 Una firma solo es válida si cada cadena del firmante acaba en un certificado de
     `LocalMachine\Root`; una raíz que solo admite el usuario no vale. Enforced:
     `crates/rewall-sys/src/signature.rs` `verify`, `Roots::contains_root_of`.
+    Lo mismo se exige a las cadenas de las contrafirmas; ninguna puede tener un certificado
+    fuera de plazo, digan lo que digan los ajustes de WinTrust del usuario; y el almacén de
+    raíces se vuelve a leer antes de decir que falta una (assumed). Enforced:
+    `crates/rewall-sys/src/signature.rs` `TrustState::chain_contexts`, `verify`.
+  - I108 En la colmena de un usuario, una clave se borra con `NtDeleteKey` sobre el handle
+    abierto sin seguir enlaces: nunca su destino (assumed). Enforced:
+    `crates/rewall-sys/src/registry.rs` `RegKey::delete`,
+    `crates/rewall-sys/src/ui_setup.rs` `open_without_links`.
 - sinks: toda apertura de un archivo (`CreateFileW`, `NtCreateFile`), la lectura de su versión
   y su firma (`ReadFile`, `WinVerifyTrust`), `QueryDosDeviceW`, `OpenServiceW` y `RegGetValueW`;
   la API de WFP, solo para leer (`Fwpm…Enum0`, `FwpmFilterGetById0`, `FwpmEngineGetOption0`,
