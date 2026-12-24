@@ -225,16 +225,21 @@ mod float {
     }
 }
 
-/// Bytes UTF-16LE (por ejemplo, el `appId` de un evento) a texto, sin el cero final.
+/// Bytes UTF-16LE (el `appId` de un evento o de un filtro) a texto, hasta el primer cero; un byte suelto
+/// al final no cuenta.
+///
+/// Un sustituto suelto se cambia por `?`, que Windows no admite en un nombre: NTFS sí admite el sustituto,
+/// y con `�` la ruta pasaba a ser la de otro archivo que puede existir, con su editor y su firma.
 pub fn utf16le_to_string(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes
+    let units = bytes
         .as_chunks::<2>()
         .0
         .iter()
         .map(|&c| u16::from_le_bytes(c))
-        .take_while(|&u| u != 0)
-        .collect();
-    String::from_utf16_lossy(&units)
+        .take_while(|&u| u != 0);
+    char::decode_utf16(units)
+        .map(|c| c.unwrap_or('?'))
+        .collect()
 }
 
 #[cfg(test)]

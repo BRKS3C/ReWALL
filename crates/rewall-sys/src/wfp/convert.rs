@@ -15,6 +15,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use rewall_model::{
     ActionType, Condition, ConditionValue, Direction, Filter, FilterAction, Flags, Guid, Key,
     LayerInfo, MatchType, NetEvent, NetEventKind, Provider, RequestedWeight, SubLayer, UtcTime,
+    utf16le_to_string,
 };
 use windows::Wdk::System::SystemServices::RtlValidRelativeSecurityDescriptor;
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
@@ -504,9 +505,8 @@ pub(super) unsafe fn filter(f: &FWPM_FILTER0, budget: &mut Budget) -> Converted<
     })
 }
 
-/// El texto UTF-16LE de un *blob* (el `appId` de un evento): hasta el primer cero, con los
-/// UTF-16 mal formados cambiados por `�`. `None` si no tiene datos o queda vacío. Si el blob
-/// tiene un número impar de bytes, el último no cuenta.
+/// El texto UTF-16LE de un *blob* (el `appId` de un evento), como lo lee el modelo en los filtros
+/// ([`utf16le_to_string`]). `None` si no tiene datos o queda vacío.
 ///
 /// # Safety
 /// Como en [`blob_bytes`].
@@ -515,15 +515,7 @@ unsafe fn blob_utf16(b: &FWP_BYTE_BLOB, budget: &mut Budget) -> Converted<Option
     let bytes = unsafe { blob_bytes(b) };
     // En UTF-8, cada unidad UTF-16 (2 bytes) ocupa como mucho 3 bytes.
     budget.take((bytes.len() / 2).saturating_mul(3))?;
-    // Se lee byte a byte: los datos del blob no tienen por qué estar alineados a 2.
-    let (pairs, _odd) = bytes.as_chunks::<2>();
-    let units = pairs
-        .iter()
-        .map(|&pair| u16::from_le_bytes(pair))
-        .take_while(|&unit| unit != 0);
-    let text: String = char::decode_utf16(units)
-        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect();
+    let text = utf16le_to_string(bytes);
     Ok((!text.is_empty()).then_some(text))
 }
 

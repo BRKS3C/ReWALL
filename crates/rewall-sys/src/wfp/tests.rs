@@ -1573,12 +1573,12 @@ fn un_app_id_raro_no_rompe_nada() {
     let mut after_zero = utf16le("abc");
     after_zero.extend(utf16le("def"));
     assert_eq!(app_id(&mut after_zero).as_deref(), Some("abc"));
-    // Un sustituto suelto (0xD800) se cambia por `�`.
+    // Un sustituto suelto (0xD800) se cambia por `?`.
     let mut lone: Vec<u8> = [0x61u16, 0xD800, 0x62, 0]
         .into_iter()
         .flat_map(u16::to_le_bytes)
         .collect();
-    assert_eq!(app_id(&mut lone).as_deref(), Some("a\u{FFFD}b"));
+    assert_eq!(app_id(&mut lone).as_deref(), Some("a?b"));
     // Vacío, solo un cero o sin datos: no hay programa.
     assert_eq!(app_id(&mut []), None);
     assert_eq!(app_id(&mut [0, 0]), None);
@@ -1589,6 +1589,28 @@ fn un_app_id_raro_no_rompe_nada() {
         data: null_mut(),
     };
     assert_eq!(convert_event(&e).app_id, None);
+}
+
+/// F-201e20371f: NTFS admite un sustituto suelto en un nombre. Cambiado por `�`, que también vale en un
+/// nombre, la ruta era la de **otro archivo** (puesto al lado), y el diagnóstico enseñaba su editor y su firma.
+/// Tiene que quedar una ruta que no pueda ser la de ninguno, y la misma que da el filtro de ese programa.
+#[test]
+fn un_app_id_mal_formado_no_nombra_otro_archivo() {
+    let mut blob: Vec<u8> = r"\device\harddiskvolume3\x\a"
+        .encode_utf16()
+        .chain([0xD800])
+        .chain(".exe\0".encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let filtro = ConditionValue::Blob(blob.clone()).blob_as_utf16();
+    let mut e = zeroed_event();
+    e.header.flags = api::FWPM_NET_EVENT_FLAG_APP_ID_SET;
+    e.header.appId = byte_blob(&mut blob);
+    let app_id = convert_event(&e).app_id.expect("hay programa");
+    assert!(!app_id.contains('\u{FFFD}'), "{app_id}");
+    // Windows no admite `?` en un nombre: no hay archivo que se pueda confundir con este.
+    assert!(app_id.ends_with(r"\a?.exe"), "{app_id}");
+    assert_eq!(filtro, Some(app_id));
 }
 
 /// Lo que se copia de un evento se cobra de su presupuesto antes de copiarlo.
