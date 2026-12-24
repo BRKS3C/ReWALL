@@ -177,3 +177,29 @@ fn la_copia_de_state_no_sigue_un_enlace_a_la_red() {
         );
     }
 }
+
+/// Hallazgo `F-cb38444509`: una carpeta ya comprobada se convierte en enlace simbólico antes de
+/// abrir lo de dentro, relativo a su handle. No se sigue, ni a otra carpeta del equipo ni a la red.
+#[test]
+fn una_carpeta_convertida_en_enlace_simbolico_tras_comprobarla_no_se_sigue() {
+    use rewall_sys::test_support::{Link, open_after_linking};
+
+    require_admin();
+    let dir = TempDir::new("enlace-tardio");
+    let target = dir.path().join("de-otro");
+    std::fs::create_dir(&target).expect("se crea el destino");
+    std::fs::write(target.join("x.exe"), b"MZ").expect("se crea el archivo");
+    let local = format!(r"\??\{}", target.display());
+    let network = r"\??\UNC\192.0.2.1\recurso".to_owned();
+    for (tag, substitute) in [("local", local), ("red", network)] {
+        let folder = dir.path().join(tag);
+        std::fs::create_dir(&folder).expect("se crea la carpeta");
+        let start = Instant::now();
+        let result = open_after_linking(&folder, "x.exe", Link::Symlink(&substitute));
+        let took = start.elapsed();
+        // Borra el enlace, sin seguirlo, antes de comprobar nada.
+        std::fs::remove_dir(&folder).expect("se quita el enlace");
+        assert_eq!(result, Err(rewall_model::ProbeReason::Link), "{tag}");
+        assert!(took < LIMIT, "{tag}: {took:?}: se siguió el enlace");
+    }
+}

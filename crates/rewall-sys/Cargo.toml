@@ -47,6 +47,7 @@ windows = { workspace = true, features = [
     "UI_Notifications",
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
+    "Wdk_System_Registry",
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_Globalization",
@@ -73,4 +74,8 @@ windows = { workspace = true, features = [
 
 # Los tests de este crate usan test_support, con las mismas features que `test-support`.
 [dev-dependencies]
-windows = { workspace = true, features = ["Win32_System_Ioctl", "Win32_System_SystemServices"] }
+windows = { workspace = true, features = [
+    "Win32_System_Ioctl",
+    "Win32_System_Memory",
+    "Win32_System_SystemServices",
+] }

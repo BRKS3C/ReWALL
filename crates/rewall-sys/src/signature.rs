@@ -17,7 +17,13 @@
 //!   de `CurrentUser\Root`, un almacén que cambia cualquier programa de la cuenta (hallazgo
 //!   F-49de038701). Si la verificación sale bien, cada cadena del firmante tiene que acabar en
 //!   un certificado del almacén `Root` de la máquina (`LocalMachine\Root`, que también trae las
-//!   raíces de terceros de `AuthRoot`); si no, la firma no es válida.
+//!   raíces de terceros de `AuthRoot`); si no, la firma no es válida. Lo mismo las de sus
+//!   **contrafirmas** (los sellos de tiempo), que deciden con qué fecha se mira la del firmante
+//!   (F-49de038701).
+//! - **La caducidad no la decide el usuario**: los ajustes de WinTrust de su `HKCU` pueden decir
+//!   que se ignore. Tras el éxito, ninguna de esas cadenas puede tener un certificado fuera de
+//!   plazo en la fecha con la que Windows la construyó (la del sello de tiempo, o ahora)
+//!   (X-b6b8fb1f95).
 //!
 //! - **Desde el handle**: el archivo ya está abierto sin seguir enlaces (`files.rs`), y
 //!   `WinVerifyTrust` y `CryptCATAdminCalcHashFromFileHandle2` lo leen de ese handle (`hFile`,
@@ -36,8 +42,8 @@ use std::fmt::Write as _;
 
 use rewall_model::{Signature, SignatureReason, SignatureSource, WindowsCode, WindowsError};
 use windows::Win32::Foundation::{
-    HANDLE, HWND, INVALID_HANDLE_VALUE, TRUST_E_NOSIGNATURE, TRUST_E_PROVIDER_UNKNOWN,
-    TRUST_E_SUBJECT_FORM_UNKNOWN,
+    CERT_E_EXPIRED, HANDLE, HWND, INVALID_HANDLE_VALUE, TRUST_E_NOSIGNATURE,
+    TRUST_E_PROVIDER_UNKNOWN, TRUST_E_SUBJECT_FORM_UNKNOWN,
 };
 use windows::Win32::Security::Cryptography::Catalog::{
     CATALOG_INFO, CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
@@ -45,12 +51,13 @@ use windows::Win32::Security::Cryptography::Catalog::{
     CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
 };
 use windows::Win32::Security::Cryptography::{
-    BCRYPT_SHA256_ALGORITHM, CERT_CONTEXT, CERT_FIND_EXISTING, CERT_INFO,
-    CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
+    BCRYPT_SHA256_ALGORITHM, CERT_CHAIN_CONTEXT, CERT_CONTEXT, CERT_CONTROL_STORE_FLAGS,
+    CERT_FIND_EXISTING, CERT_INFO, CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_OPEN_STORE_FLAGS,
+    CERT_QUERY_ENCODING_TYPE, CERT_SIMPLE_CHAIN, CERT_STORE_CTRL_RESYNC,
     CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
-    CERT_SYSTEM_STORE_LOCAL_MACHINE, CertCloseStore, CertFindCertificateInStore,
-    CertFreeCertificateContext, CertGetNameStringW, CertOpenStore, HCERTSTORE, PKCS_7_ASN_ENCODING,
-    X509_ASN_ENCODING,
+    CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_TRUST_IS_NOT_TIME_VALID, CertCloseStore,
+    CertControlStore, CertFindCertificateInStore, CertFreeCertificateContext, CertGetNameStringW,
+    CertOpenStore, HCERTSTORE, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
 };
 use windows::Win32::Security::WinTrust::{
     DRIVER_ACTION_VERIFY, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA,
@@ -133,10 +140,13 @@ struct TrustState<'a> {
 const MAX_CHAINS: usize = 16;
 const MAX_ELEMENTS: usize = 32;
 
+/// Lo más que se mira de contrafirmas del firmante (normalmente, una).
+const MAX_COUNTERSIGNERS: usize = 8;
+
 impl TrustState<'_> {
-    /// Las cadenas que construyó Windows para el primer firmante, cada una del certificado a
-    /// aquel en el que confía: la primera, del que firma a su raíz. Viven lo que el estado.
-    fn signer_chains(&self) -> Option<Vec<Vec<&CERT_CONTEXT>>> {
+    /// Los contextos de cadena que construyó Windows para el primer firmante (el primero) y para
+    /// cada una de sus contrafirmas. `None` si falta alguno. Viven lo que el estado.
+    fn chain_contexts(&self) -> Option<Vec<&CERT_CHAIN_CONTEXT>> {
         let state = self.data.hWVTStateData;
         if state.is_invalid() {
             return None;
@@ -153,16 +163,35 @@ impl TrustState<'_> {
             return None;
         }
         // SAFETY: `signer` no es nulo y pertenece al estado, que sigue abierto.
-        let context = unsafe { (*signer).pChainContext };
-        if context.is_null() {
-            return None;
+        let signer = unsafe { &*signer };
+        let count = usize::try_from(signer.csCounterSigners).ok()?;
+        let counters = match count {
+            0 => &[][..],
+            _ if signer.pasCounterSigners.is_null() || count > MAX_COUNTERSIGNERS => return None,
+            // SAFETY: `pasCounterSigners` tiene `csCounterSigners` estructuras del mismo estado.
+            _ => unsafe { std::slice::from_raw_parts(signer.pasCounterSigners, count) },
+        };
+        std::iter::once(signer)
+            .chain(counters)
+            // SAFETY: si no es nulo, es el contexto de cadena de ese firmante, que vive lo que
+            // el estado.
+            .map(|signer| unsafe { signer.pChainContext.as_ref() })
+            .collect()
+    }
+
+    /// Las cadenas de todos esos contextos, cada una del certificado a aquel en el que confía: la
+    /// primera, del que firma a su raíz.
+    fn chains<'a>(
+        &'a self,
+        contexts: &[&'a CERT_CHAIN_CONTEXT],
+    ) -> Option<Vec<Vec<&'a CERT_CONTEXT>>> {
+        let mut all: Vec<&CERT_SIMPLE_CHAIN> = Vec::new();
+        for context in contexts {
+            // SAFETY: `rgpChain` tiene `cChain` punteros a cadenas simples del mismo estado.
+            let chains = unsafe { pointers(context.rgpChain, context.cChain, MAX_CHAINS) }?;
+            all.extend(chains);
         }
-        // SAFETY: la cadena es del firmante, no es nula y vive lo que el estado.
-        let context = unsafe { &*context };
-        // SAFETY: `rgpChain` tiene `cChain` punteros a cadenas simples del mismo estado.
-        let chains = unsafe { pointers(context.rgpChain, context.cChain, MAX_CHAINS) }?;
-        chains
-            .into_iter()
+        all.into_iter()
             .map(|chain| {
                 // SAFETY: `rgpElement` tiene `cElement` punteros a elementos del mismo estado.
                 let elements = unsafe { pointers(chain.rgpElement, chain.cElement, MAX_ELEMENTS) }?;
@@ -246,19 +275,31 @@ fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0, roots: &
     match classify(status) {
         Ok(()) => {
             let signer = signer_name(state.data.hWVTStateData);
-            // Windows también acepta las raíces del usuario (F-49de038701): cada cadena tiene
-            // que acabar en una del equipo.
-            match state.signer_chains() {
+            // Windows también acepta las raíces del usuario (F-49de038701): cada cadena, también
+            // las de los sellos de tiempo, tiene que acabar en una del equipo.
+            let Some(contexts) = state.chain_contexts() else {
+                return Outcome::Error(SignatureReason::NoChain);
+            };
+            // Los ajustes del usuario pueden hacer que Windows ignore la caducidad
+            // (X-b6b8fb1f95): la cadena la apunta igual.
+            let expired = contexts
+                .iter()
+                .any(|chain| chain.TrustStatus.dwErrorStatus & CERT_TRUST_IS_NOT_TIME_VALID != 0);
+            match state.chains(&contexts) {
                 None => Outcome::Error(SignatureReason::NoChain),
-                Some(chains) if chains.iter().all(|chain| roots.contains_root_of(chain)) => {
+                Some(chains) if !chains.iter().all(|chain| roots.contains_root_of(chain)) => {
                     Outcome::Signed {
                         signer,
-                        result: Ok(SignerId::of(&chains)),
+                        result: Err(SignatureReason::UserRoot),
                     }
                 }
-                Some(_) => Outcome::Signed {
+                Some(_) if expired => Outcome::Signed {
                     signer,
-                    result: Err(SignatureReason::UserRoot),
+                    result: Err(SignatureReason::Windows(hresult_error(CERT_E_EXPIRED))),
+                },
+                Some(chains) => Outcome::Signed {
+                    signer,
+                    result: Ok(SignerId::of(&chains)),
                 },
             }
         }
@@ -349,12 +390,17 @@ impl Roots {
     /// (`LocalMachine\Root`). Trae también las de directiva de grupo, las de empresa y las de
     /// terceros (`AuthRoot`), que solo cambia un administrador; no las de `CurrentUser\Root`.
     fn machine() -> Result<Self, SignatureReason> {
-        let flags = CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_LOCAL_MACHINE)
+        Self::system(CERT_SYSTEM_STORE_LOCAL_MACHINE, w!("Root"))
+    }
+
+    /// El almacén de sistema `name` de `location` (la máquina o el usuario), para leer.
+    fn system(location: u32, name: PCWSTR) -> Result<Self, SignatureReason> {
+        let flags = CERT_OPEN_STORE_FLAGS(location)
             | CERT_STORE_READONLY_FLAG
             | CERT_STORE_OPEN_EXISTING_FLAG;
-        let name = w!("Root");
-        // SAFETY: proveedor de sistema con el nombre del almacén, una cadena constante terminada
-        // en cero; solo para leer. El almacén pasa enseguida a `Roots`, que lo cierra.
+        // SAFETY: proveedor de sistema con el nombre del almacén, una cadena terminada en cero
+        // que vive durante la llamada; solo para leer. El almacén pasa enseguida a `Roots`, que
+        // lo cierra.
         unsafe {
             CertOpenStore(
                 CERT_STORE_PROV_SYSTEM_W,
@@ -371,11 +417,31 @@ impl Roots {
     }
 
     /// `true` si el último certificado de la cadena (aquel en el que confía Windows) está en
-    /// este almacén.
+    /// este almacén. Si no está, se vuelve a leer antes de decir que no: Windows instala las
+    /// raíces de `AuthRoot` la primera vez que hacen falta, también durante la verificación, y
+    /// lo abierto antes no las ve.
     fn contains_root_of(&self, chain: &[&CERT_CONTEXT]) -> bool {
         let Some(root) = chain.last() else {
             return false;
         };
+        if self.contains(root) {
+            return true;
+        }
+        // SAFETY: el almacén es válido mientras viva `self`; `CERT_STORE_CTRL_RESYNC` no lleva
+        // parámetros. Si no se puede (un almacén en memoria), queda como estaba.
+        let _ = unsafe {
+            CertControlStore(
+                self.0,
+                CERT_CONTROL_STORE_FLAGS(0),
+                CERT_STORE_CTRL_RESYNC,
+                None,
+            )
+        };
+        self.contains(root)
+    }
+
+    /// `true` si hay en el almacén un certificado idéntico a `root`.
+    fn contains(&self, root: &CERT_CONTEXT) -> bool {
         // SAFETY: el almacén es válido mientras viva `self`; `root` es un certificado válido
         // (prestado). Se busca una copia idéntica, sin buscar después de otra.
         let found = unsafe {
@@ -394,6 +460,36 @@ impl Roots {
         // SAFETY: Windows dio este contexto para nosotros; se libera una vez.
         let _ = unsafe { CertFreeCertificateContext(Some(found)) };
         true
+    }
+
+    /// Un equipo que solo confía en la raíz del equipo cuyo nombre lleva `subject`.
+    #[cfg(test)]
+    fn only(subject: PCWSTR) -> Self {
+        use windows::Win32::Security::Cryptography::{
+            CERT_FIND_SUBJECT_STR_W, CERT_STORE_ADD_ALWAYS, CertAddCertificateContextToStore,
+        };
+        let machine = Self::machine().expect("el almacén del equipo");
+        let only = Self::empty();
+        // SAFETY: el almacén está abierto y `subject` termina en cero.
+        let found = unsafe {
+            CertFindCertificateInStore(
+                machine.0,
+                X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                0,
+                CERT_FIND_SUBJECT_STR_W,
+                Some(subject.0.cast()),
+                None,
+            )
+        };
+        assert!(!found.is_null(), "la raíz está en el equipo");
+        // SAFETY: el almacén en memoria y el certificado son válidos.
+        unsafe {
+            CertAddCertificateContextToStore(Some(only.0), found, CERT_STORE_ADD_ALWAYS, None)
+        }
+        .expect("se copia la raíz");
+        // SAFETY: Windows dio este contexto para nosotros; se libera una vez.
+        let _ = unsafe { CertFreeCertificateContext(Some(found)) };
+        only
     }
 
     /// Un almacén vacío, en memoria: un equipo que no confía en ninguna raíz.
@@ -1017,6 +1113,74 @@ mod tests {
         let name = missing_name();
         let signature = signature_with(PCWSTR(name.as_ptr()), file.file(), &Roots::empty());
         assert_root_not_trusted("cmd.exe", &signature, SignatureSource::Catalog);
+    }
+
+    /// Hallazgo `F-49de038701`: la fecha con la que se da por buena una firma sale de su sello de
+    /// tiempo (la contrafirma), así que la raíz de este también tiene que ser del equipo. La firma
+    /// de `curl.exe` acaba en la raíz de Microsoft de 2011, y su sello en la de 2010.
+    #[test]
+    fn un_sello_de_tiempo_cuya_raiz_no_es_del_equipo_no_vale() {
+        let file = open_windows_file(r"System32\curl.exe");
+        let name = missing_name();
+        let roots = Roots::only(w!("Microsoft Root Certificate Authority 2011"));
+        let signature = signature_with(PCWSTR(name.as_ptr()), file.file(), &roots);
+        assert_root_not_trusted("curl.exe", &signature, SignatureSource::Embedded);
+    }
+
+    /// El almacén se abre antes de verificar, y Windows puede instalar la raíz durante la
+    /// verificación (las de `AuthRoot` llegan la primera vez que hacen falta): se tiene que ver.
+    /// Aquí, un almacén de prueba del usuario al que se añade un certificado ya abierto.
+    #[test]
+    fn una_raiz_instalada_despues_de_abrir_el_almacen_se_ve() {
+        use windows::Win32::Security::Cryptography::{
+            CERT_STORE_ADD_ALWAYS, CERT_STORE_DELETE_FLAG, CERT_SYSTEM_STORE_CURRENT_USER,
+            CertAddCertificateContextToStore, CertEnumCertificatesInStore,
+            CertUnregisterSystemStore,
+        };
+
+        /// Borra el almacén de prueba al soltarlo.
+        struct TestStore(Vec<u16>);
+        impl Drop for TestStore {
+            fn drop(&mut self) {
+                let flags = CERT_SYSTEM_STORE_CURRENT_USER | CERT_STORE_DELETE_FLAG.0;
+                // SAFETY: el nombre termina en cero.
+                let _ = unsafe { CertUnregisterSystemStore(self.0.as_ptr().cast(), flags) };
+            }
+        }
+
+        let name = crate::wide(&format!("ReWALL-test-raices-{}", std::process::id())).unwrap();
+        let store = TestStore(name);
+        // SAFETY: almacén de sistema del usuario con un nombre terminado en cero; se crea si no
+        // está y pasa enseguida a `Roots`, que lo cierra.
+        let writer = unsafe {
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_W,
+                CERT_QUERY_ENCODING_TYPE(0),
+                None,
+                CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_CURRENT_USER),
+                Some(store.0.as_ptr().cast()),
+            )
+        }
+        .map(Roots)
+        .expect("se crea el almacén de prueba");
+        let roots = Roots::system(CERT_SYSTEM_STORE_CURRENT_USER, PCWSTR(store.0.as_ptr()))
+            .expect("se abre para leer");
+
+        let machine = Roots::machine().expect("el almacén del equipo");
+        // SAFETY: el almacén está abierto; el certificado lo libera la siguiente enumeración o
+        // `CertFreeCertificateContext`.
+        let cert = unsafe { CertEnumCertificatesInStore(machine.0, None) };
+        assert!(!cert.is_null(), "el equipo tiene alguna raíz");
+        // SAFETY: el almacén de escritura y el certificado son válidos.
+        unsafe {
+            CertAddCertificateContextToStore(Some(writer.0), cert, CERT_STORE_ADD_ALWAYS, None)
+        }
+        .expect("se añade el certificado");
+        // SAFETY: no nulo y vivo hasta que se libera, abajo.
+        let found = roots.contains_root_of(&[unsafe { &*cert }]);
+        // SAFETY: Windows dio este contexto para nosotros; se libera una vez.
+        let _ = unsafe { CertFreeCertificateContext(Some(cert)) };
+        assert!(found, "no ve lo que se instaló después de abrirlo");
     }
 
     #[test]

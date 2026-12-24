@@ -1463,6 +1463,30 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 
 ## Entorno Windows: trampas
 
+### Un punto de reanálisis puesto sobre una carpeta ya abierta no se sigue
+- **Qué pasa**: `NtCreateFile` relativo a un handle (`RootDirectory`) de una carpeta que después se ha
+  convertido en *junction* o en enlace simbólico falla con `STATUS_REPARSE_POINT_NOT_RESOLVED` (error 1921).
+  Con `OBJ_DONT_REPARSE` se exige además en el programa.
+- **Para probarlo**: `rewall_sys::test_support::open_after_linking`. Poner un enlace simbólico con
+  `FSCTL_SET_REPARSE_POINT` pide administrador, **encender** `SeCreateSymbolicLinkPrivilege` y un nombre
+  visible no vacío.
+- **Comprobado**: 2026-12-24 (Windows 11).
+
+### Borrar una clave del registro que puede ser un enlace
+- **Ojo**: `RegDeleteKeyW(handle, "")` sobre un enlace abierto con `REG_OPTION_OPEN_LINK` **borra el destino** y
+  deja el enlace. Para borrar la clave del handle: `NtDeleteKey`.
+- **Comprobado**: 2026-12-24.
+
+### `WinVerifyTrust`: raíces bajo demanda y ajustes del usuario
+- **Raíces**: las de `AuthRoot` se instalan en el equipo la primera vez que hacen falta, durante la verificación.
+  Un almacén abierto antes no las ve hasta `CertControlStore(…, CERT_STORE_CTRL_RESYNC)`.
+- **Ajustes**: `HKCU\…\WinTrust\Trust Providers\Software Publishing\State` con `0x100` hace que acepte
+  certificados caducados. `RegOverridePredefKey` **no** lo redirige: para probarlo hay que cambiar el valor de
+  verdad y restaurarlo (`tests/admin/firma.rs`).
+- **Para tener una firma caducada de verdad**: quitar el sello de tiempo (cambiar el OID de sus atributos sin
+  firmar) a una copia de un ejecutable de Windows con certificado ya caducado; la firma sigue siendo suya.
+- **Comprobado**: 2026-12-24.
+
 ### PowerShell 5.1 y los scripts que no son ASCII
 - **Ojo**: PowerShell 5.1 lee los `.ps1` sin BOM como ANSI. Un carácter como `▒` se
   convierte en una comilla y rompe el script. Los scripts se escriben **solo en ASCII**.

@@ -111,11 +111,21 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
 - **Arreglos**: repartidos en prompts (34c). Hechos el 34d (scripts de administrador y carga de DLL, con el
   alto), el 34e (identidad del programa bloqueado y vigilancia) y el 34f (servicio y clientes del pipe); quedan
-  `prompts/34g` a `34k`. **Para el usuario**: el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin
-  actualizar, e I103–I107 (y los cambios de I63 e I90) de `THREAT-MODEL.md` por revisar.
-- **Siguiente paso**: `prompts/34g-arreglos-sys-archivos.md`.
+  `prompts/34h` a `34k`. El 34g (archivos, firma y registro) también está hecho.
+  **Para el usuario**: el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I108
+  (y los cambios de I23, I42, I63 e I90) de `THREAT-MODEL.md` por revisar.
+- **Siguiente paso**: `prompts/34h-arreglos-sys-wfp-pipe.md`.
 
 ## Historial
+
+### 2026-12-24 — Prompt 34g: archivos, firma y registro
+
+- Arreglados `F-cb38444509`, `F-629ec65f87`, `F-bffb48fb80`, `F-49de038701` y `X-b6b8fb1f95`. `X-fef995a890` no
+  era un fallo (Windows ya se niega); queda su test. De paso, la primera verificación de un archivo cuya raíz
+  Windows aún no había instalado salía «no válida»: arreglado. Rama `fix/auditoria-sys-archivos`, fusionada.
+- `check.ps1` (925 tests) y los de administrador (83 y 122) en verde, sin restos. Informe
+  `tests/reports/2026-12-24-fix-auditoria-sys-archivos.md`.
+- Siguiente: `prompts/34h-arreglos-sys-wfp-pipe.md`.
 
 ### 2026-12-24 — Prompt 34f: el servicio y los clientes del pipe
 
