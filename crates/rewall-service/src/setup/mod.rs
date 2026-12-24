@@ -411,9 +411,9 @@ fn program_inside(folder: &Path, program: &Path) -> Option<String> {
     inside.then(|| name.into_owned())
 }
 
-/// ¿Está la carpeta de ReWALL? Es suya si la usa su servicio y, si no lo hay, si tiene alguno de sus programas
-/// o el logo de sus avisos, que puede ser lo único que no se dejó borrar (F-ad527ec911), o está vacía, que es lo que deja una instalación o una desinstalación cortada. Un enlace no lo es: lo de
-/// ReWALL es una carpeta.
+/// ¿Está la carpeta de ReWALL? Es suya si la usa su servicio y, si no lo hay, si tiene alguno de sus programas o
+/// el logo de sus avisos, que puede ser lo único que no se dejó borrar (F-ad527ec911), o está vacía, que es lo que
+/// deja una instalación o una desinstalación cortada. Un enlace no lo es: lo de ReWALL es una carpeta.
 fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> {
     let foreign = || SetupError::ForeignFolder(folder.to_owned());
     let kind = match fs::symlink_metadata(folder) {

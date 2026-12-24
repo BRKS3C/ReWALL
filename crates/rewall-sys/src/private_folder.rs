@@ -12,6 +12,7 @@
 //!   lleva siempre a ella, y lo de dentro, que solo pueden haber creado SYSTEM y los administradores, se
 //!   puede abrir por su nombre.
 
+use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::io::OwnedHandle;
@@ -245,6 +246,12 @@ impl HeldFolder {
         &self.path
     }
 
+    /// Los nombres de lo que hay en ella, por su handle y no por su ruta: si la convierten en un enlace, siguen
+    /// siendo los suyos.
+    pub fn for_each_name(&self, each: impl FnMut(&OsStr) -> io::Result<()>) -> io::Result<()> {
+        files::for_each_name(&self.folder, each)
+    }
+
     /// Borra el archivo `name` de la carpeta. `false` si no es un archivo, sino una carpeta o un enlace: no se toca.
     pub fn remove_file(&self, name: &str) -> io::Result<bool> {
         if name.contains(['\\', '/', ':']) {
@@ -454,6 +461,17 @@ mod tests {
         .expect("se pone el punto de montaje");
     }
 
+    fn names(held: &HeldFolder) -> Vec<String> {
+        let mut names = Vec::new();
+        held.for_each_name(|name| {
+            names.push(name.to_string_lossy().into_owned());
+            Ok(())
+        })
+        .expect("se enumera");
+        names.sort();
+        names
+    }
+
     #[test]
     fn retenida_no_se_cambia_y_no_sigue_un_enlace_puesto_despues() {
         let tree = TempTree::new("privada-retenida");
@@ -472,6 +490,11 @@ mod tests {
             path.join("history-1.jsonl").exists(),
             "la ruta ya lleva fuera"
         );
+        assert_eq!(
+            names(&held),
+            Vec::<String>::new(),
+            "los nombres son los suyos, no los de fuera"
+        );
         assert!(held.remove_file("history-1.jsonl").is_err());
         assert!(precious.exists());
         // Se quita el enlace, no aquello a lo que lleva.
@@ -489,6 +512,7 @@ mod tests {
         fs::create_dir(path.join("carpeta")).unwrap();
         junction(&path.join("enlace"), &tree.root);
         let held = HeldFolder::open(&path).expect("se abre").expect("existe");
+        assert_eq!(names(&held), ["carpeta", "enlace", "uno"]);
         assert!(held.remove_file("uno").expect("se borra"));
         assert!(!held.remove_file("carpeta").expect("no se toca"));
         assert!(!held.remove_file("enlace").expect("no se toca"));

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rewall_model::{FolderProblem, ProbeReason, WindowsCode, WindowsError};
-use rewall_sys::{FolderOwner, HeldFolder, PrivateFolder, program_data};
+use rewall_sys::{FolderOwner, HeldFolder, PrivateFolder, folder_owner, program_data};
 
 use super::file_number;
 use crate::alerts::STATE_FILE;
@@ -51,6 +51,13 @@ pub(crate) fn remove(
     folder: &Path,
     insist: impl Fn(&mut dyn FnMut() -> io::Result<bool>) -> io::Result<bool>,
 ) -> Result<bool, ProbeReason> {
+    // Primero se mira sin pedir nada que otro pueda impedir: una carpeta ajena no impide desinstalar.
+    if matches!(
+        folder_owner(folder)?,
+        FolderOwner::Missing | FolderOwner::Other
+    ) {
+        return Ok(false);
+    }
     // Recién parado el servicio, puede tardar en soltarla.
     let mut held = Ok(None);
     let _ = insist(&mut || {
@@ -90,11 +97,10 @@ fn remove_held(
 /// Borra los archivos del historial que haya en la carpeta, y ella si se queda vacía. `false` si no era suya: no
 /// había ninguno y tiene otras cosas.
 ///
-/// La ruta solo se usa para saber los nombres: cada archivo se borra relativo a la carpeta abierta.
+/// Se enumera y se borra por la carpeta abierta, sin volver a su ruta.
 fn remove_files(folder: &HeldFolder) -> io::Result<bool> {
     let (mut ours, mut others) = (false, false);
-    for entry in fs::read_dir(folder.path())? {
-        let name = entry?.file_name();
+    folder.for_each_name(|name| {
         let name = name
             .to_str()
             .filter(|name| *name == NEW || *name == STATE_FILE || file_number(name).is_some());
@@ -102,7 +108,8 @@ fn remove_files(folder: &HeldFolder) -> io::Result<bool> {
             Some(name) if folder.remove_file(name)? => ours = true,
             _ => others = true,
         }
-    }
+        Ok(())
+    })?;
     if !others {
         folder.remove_if_empty()?;
     }
@@ -246,6 +253,26 @@ mod tests {
         assert!(removed.expect("se borra"));
         assert!(!folder.exists());
         fs::remove_dir_all(&root).expect("se limpia");
+    }
+
+    /// Una carpeta que no es de ReWALL no impide desinstalar, ni aunque su dueño la tenga abierta sin compartirla.
+    #[test]
+    fn una_carpeta_ajena_retenida_por_su_dueno_no_hace_fallar() {
+        let folder = std::env::temp_dir().join(format!("ReWALL-retenida-{}", std::process::id()));
+        fs::create_dir(&folder).expect("se crea");
+        // Lo que crea un administrador puede salir de Administradores: entonces no es ajena.
+        if !rewall_sys::wfp::is_elevated() {
+            // FILE_LIST_DIRECTORY, sin compartir, y FILE_FLAG_BACKUP_SEMANTICS.
+            let held = OpenOptions::new()
+                .access_mode(1)
+                .share_mode(0)
+                .custom_flags(0x0200_0000)
+                .open(&folder)
+                .expect("se abre");
+            assert_eq!(remove(&folder, |attempt| attempt()), Ok(false));
+            drop(held);
+        }
+        fs::remove_dir(&folder).expect("sigue ahí");
     }
 
     fn held(folder: &Path) -> HeldFolder {
