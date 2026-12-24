@@ -358,7 +358,8 @@ programa está bloqueado), 1 no se pudo leer WFP, la copia o el registro, 2 uso 
 3 hace falta administrador, 4 programa no encontrado y 5 programa ambiguo. `--details` añade
 la sección "Detalles" (claves, identificadores, pesos, pruebas y lo que decide cada subcapa) y,
 con `--last` y `--watch`, el ruido agrupado; sin él, el texto ofrece "Ver los detalles" como lo
-último de "Qué se puede hacer". `status` sale de `rewall_diag::status_report`. Todo sale en español o
+último de "Qué se puede hacer". `--watch` explica entero como mucho 3 bloqueos por programa y minuto (30
+entre todos, en texto); del resto dice cuántos son (prompt 34i). `status` sale de `rewall_diag::status_report`. Todo sale en español o
 en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 
 ### Servicio (fase 2)
