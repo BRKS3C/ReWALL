@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-24
 - **Rama**: `fix/auditoria-sys-wfp-pipe`
-- **Commit probado**: `ae427fa`
+- **Commit probado**: `c240950`
 - **Qué cambia**: arregla los cinco hallazgos del prompt 34h (auditoría de la fase 2): WFP, named
   pipe y procesos de `rewall-sys`.
 
@@ -37,7 +37,7 @@ fuera (eventos y objetos de WFP), named pipe y verificación del cliente.
 
 - Primera pasada: `gate` 0, **un hallazgo bajo**, introducido por este cambio: la cuota por programa
   era común a todos los usuarios, así que uno podía llenar la de `curl.exe` y hacer perder los de los
-  demás. Test que falla, arreglado en `2bce84c`.
+  demás. Test que falla, arreglado en `30ff4e9`.
 - Segunda pasada: `gate` 0, **0 hallazgos**. Conocido y ya visto: `F-63ca7044e4` (clasificado "no es
   de seguridad"): dos rutas con sustitutos distintos siguen dando el mismo texto, aunque ahora ese
   texto ya no puede ser el de ningún archivo.
