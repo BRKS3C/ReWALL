@@ -13,18 +13,24 @@ $base = Join-Path $env:LOCALAPPDATA 'ClaudeAdmin'
 $request = Join-Path $base 'request.txt'
 $results = Join-Path $base 'results'
 
+# Devuelve $false si no se ha podido anotar (por ejemplo, con audit.log abierto por otro).
 function Write-Audit([string]$msg) {
     $line = '{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $msg
-    Add-Content -LiteralPath $audit -Value $line -Encoding UTF8
+    try {
+        Add-Content -LiteralPath $audit -Value $line -Encoding UTF8 -ErrorAction Stop
+        return $true
+    } catch {
+        return $false
+    }
 }
 
-if (-not (Test-Path -LiteralPath $request)) { Write-Audit 'SIN PETICION'; exit 1 }
+if (-not (Test-Path -LiteralPath $request)) { $null = Write-Audit 'SIN PETICION'; exit 1 }
 $lines = @(Get-Content -LiteralPath $request -Encoding UTF8)
 Remove-Item -LiteralPath $request -Force
-if ($lines.Count -lt 2) { Write-Audit 'PETICION MAL FORMADA'; exit 1 }
+if ($lines.Count -lt 2) { $null = Write-Audit 'PETICION MAL FORMADA'; exit 1 }
 $id = $lines[0].Trim()
 $script = $lines[1].Trim()
-if ($id -notmatch '^[A-Za-z0-9_-]{1,64}$') { Write-Audit 'ID NO VALIDO'; exit 1 }
+if ($id -notmatch '^[A-Za-z0-9_-]{1,64}$') { $null = Write-Audit 'ID NO VALIDO'; exit 1 }
 
 New-Item -ItemType Directory -Force -Path $results | Out-Null
 $done = Join-Path $results "$id.done"
@@ -47,14 +53,19 @@ foreach ($r in $roots) {
 }
 
 if (-not ($isFile -and $inRoot)) {
-    Write-Audit "RECHAZADO $id $script"
+    $null = Write-Audit "RECHAZADO $id $script"
     Set-Content -LiteralPath $done -Value 'RECHAZADO' -Encoding ASCII
     exit 1
 }
 
-Write-Audit "INICIO $id $full"
 $out = Join-Path $results "$id.out"
 $err = Join-Path $results "$id.err"
+# Sin anotarlo no se ejecuta: nadie puede hacer que un trabajo quede sin registrar.
+if (-not (Write-Audit "INICIO $id $full")) {
+    Set-Content -LiteralPath $err -Value 'No se ha podido anotar en audit.log: no se ejecuta.' -Encoding ASCII
+    Set-Content -LiteralPath $done -Value 'RECHAZADO' -Encoding ASCII
+    exit 1
+}
 $code = 1
 try {
     $p = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
@@ -66,6 +77,6 @@ try {
 } catch {
     Add-Content -LiteralPath $err -Value ($_ | Out-String)
 }
-Write-Audit "FIN $id codigo $code"
+$null = Write-Audit "FIN $id codigo $code"
 Set-Content -LiteralPath $done -Value "$code" -Encoding ASCII
 exit 0

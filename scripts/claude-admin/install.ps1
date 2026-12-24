@@ -187,6 +187,9 @@ try {
 
     Invoke-Icacls $dir /setowner ('*' + $SidAdmins) /T
 
+    # audit.log, ni leerlo: quien lo abra sin compartir la escritura deja parado el ejecutor.
+    Invoke-Icacls (Join-Path $dir 'audit.log') /inheritance:r /grant:r ('*' + $SidSystem + ':F') ('*' + $SidAdmins + ':F')
+
     # 3. Comprobar el resultado antes de registrar la tarea: la carpeta no hereda permisos,
     #    solo tiene los archivos esperados y ni ella ni sus archivos dan permisos a otra cuenta
     #    ni dejan escribir a Usuarios.

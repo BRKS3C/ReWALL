@@ -258,3 +258,98 @@ fn una_carpeta_de_otra_cuenta_se_rechaza() {
 
     assert_refused(&output, "dueno");
 }
+
+/// El ejecutor de administrador (`runner.ps1`) en una carpeta de prueba, con una petición para un
+/// script que solo apunta que se ha ejecutado.
+struct Job {
+    folder: Folder,
+}
+
+impl Job {
+    fn new() -> Self {
+        let folder = Folder::new("runner");
+        let exec = folder.dir("exec");
+        std::fs::copy(
+            repo().join(r"scripts\claude-admin\runner.ps1"),
+            exec.join("runner.ps1"),
+        )
+        .expect("copia del ejecutor");
+        let jobs = folder.dir("jobs");
+        std::fs::write(exec.join("allowed-roots.txt"), jobs.display().to_string())
+            .expect("allowed-roots.txt");
+        std::fs::write(exec.join("audit.log"), "").expect("audit.log");
+        let script = jobs.join("trabajo.ps1");
+        std::fs::write(
+            &script,
+            format!(
+                "Set-Content -LiteralPath '{}' -Value 'si'\r\n",
+                folder.0.join("ejecutado").display()
+            ),
+        )
+        .expect("el trabajo");
+        let base = folder.dir(r"local\ClaudeAdmin");
+        std::fs::write(
+            base.join("request.txt"),
+            format!("prueba-1\r\n{}\r\n", script.display()),
+        )
+        .expect("la petición");
+        Self { folder }
+    }
+
+    fn run(&self) -> Output {
+        powershell()
+            .arg("-File")
+            .arg(self.folder.0.join(r"exec\runner.ps1"))
+            .env("LOCALAPPDATA", self.folder.0.join("local"))
+            .output()
+            .expect("powershell")
+    }
+
+    fn ran(&self) -> bool {
+        self.folder.0.join("ejecutado").exists()
+    }
+
+    fn audit(&self) -> PathBuf {
+        self.folder.0.join(r"exec\audit.log")
+    }
+}
+
+#[test]
+fn el_ejecutor_anota_el_trabajo_y_lo_ejecuta() {
+    let job = Job::new();
+
+    let output = job.run();
+
+    assert!(job.ran(), "{}", text(&output));
+    let audit = std::fs::read_to_string(job.audit()).expect("audit.log");
+    assert!(audit.contains("INICIO prueba-1"), "{audit}");
+    assert!(audit.contains("FIN prueba-1 codigo 0"), "{audit}");
+}
+
+/// F-ee89dbc977: quien tenga `audit.log` abierto sin compartir la escritura no consigue que un
+/// trabajo se ejecute sin quedar anotado.
+#[test]
+fn regresion_sin_poder_anotarlo_el_ejecutor_no_ejecuta_nada() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let job = Job::new();
+    // FILE_SHARE_READ: los demás pueden leerlo, no escribirlo.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(job.audit())
+        .expect("audit.log abierto");
+
+    let output = job.run();
+    drop(held);
+
+    assert!(!job.ran(), "se ha ejecutado: {}", text(&output));
+    let done = job
+        .folder
+        .0
+        .join(r"local\ClaudeAdmin\results\prueba-1.done");
+    assert_eq!(
+        std::fs::read_to_string(done).expect(".done").trim(),
+        "RECHAZADO"
+    );
+}
