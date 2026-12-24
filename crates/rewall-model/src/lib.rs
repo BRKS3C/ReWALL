@@ -51,8 +51,8 @@ pub use lang::Lang;
 pub use layer::{IpVersion, KnownLayer};
 pub use object::{Filter, LayerInfo, Provider, RequestedWeight, SubLayer};
 pub use probe::{
-    KnownFolder, ProgramIdentity, ServiceState, Signature, SignatureSource, StartType, SystemProbe,
-    UninstallEntry, VersionInfo,
+    FileStamp, KnownFolder, ProgramIdentity, ServiceState, Signature, SignatureSource, StartType,
+    SystemProbe, UninstallEntry, VersionInfo,
 };
 pub use probe_error::{
     ProbeError, ProbeReason, ProbeSubject, RegistryView, SignatureReason, UnreadableDrive,

@@ -1,7 +1,7 @@
 //! El historial de bloqueos (R13, R17), que sobrevive a un reinicio.
 //!
 //! - **Una entrada por usuario, programa y causa**, con las veces y la primera y la última: no se guarda cada
-//!   descarte. La explicación es la última.
+//!   descarte. La explicación es la última. Otro archivo en la misma ruta, con otra identidad, es otro programa.
 //! - **En varios archivos** `history-<n>.jsonl`, con una línea JSON por bloqueo ([`record`]). En memoria solo
 //!   está el índice: una explicación se lee del disco cuando se pide. Se escribe por tandas ([`BATCH`]): si se va
 //!   la luz, se pierde como mucho la última. Una línea a medias o corrupta se salta y se cuenta.
@@ -36,6 +36,9 @@ use record::{BlockLine, Cause, Line, MAX_LINE, Times};
 pub use storage::Storage;
 use storage::disk_reason;
 pub(crate) use storage::{folder_of, of_service, remove};
+
+/// Los números que se reservan por cada segundo del reloj. Muchos más que bloqueos se pueden explicar en él.
+const IDS_PER_SECOND: u64 = 1 << 16;
 
 /// Lo que ocupan todos los archivos juntos, como mucho (D21).
 const MAX_BYTES: usize = 10_000_000;
@@ -239,10 +242,12 @@ impl History {
                 }
             }
         }
-        // Un número no se reutiliza aunque se haya borrado todo: un aviso de antes llevaría a otro bloqueo. Desde
-        // la hora, crece más deprisa que los bloqueos.
+        // Un número no se reutiliza aunque se haya borrado todo, o no se haya llegado a guardar: un aviso de antes
+        // llevaría a otro bloqueo. Desde la hora por [`IDS_PER_SECOND`], lo de un arranque no alcanza al siguiente.
         let last = history.blocks.last_key_value().map_or(0, |(id, _)| *id);
-        let from_clock = u64::try_from(now.unix_seconds()).unwrap_or(0);
+        let from_clock = u64::try_from(now.unix_seconds())
+            .unwrap_or(0)
+            .saturating_mul(IDS_PER_SECOND);
         history.next_id = last.saturating_add(1).max(from_clock);
         if history.files.values().any(|file| file.unread) {
             // No se sabe qué números lleva: se deja sitio de sobra.

@@ -6,13 +6,13 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use rewall_diag::Case;
+use rewall_diag::{Case, IdentityStatus};
 use rewall_ipc::{BlockId, PageLimit};
 use rewall_model::{
-    ActionType, Direction, Filter, FilterAction, Flags, FolderProblem, Guid, Key, KnownFolder,
-    LayerInfo, NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider, RequestedWeight,
-    ServiceState, Signature, SnapshotParts, SubLayer, UninstallEntry, UtcTime, WfpSnapshot,
-    wellknown as wk,
+    ActionType, Direction, FileStamp, Filter, FilterAction, Flags, FolderProblem, Guid, Key,
+    KnownFolder, LayerInfo, NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider,
+    RequestedWeight, ServiceState, Signature, SignatureSource, SnapshotParts, SubLayer,
+    UninstallEntry, UtcTime, WfpSnapshot, wellknown as wk,
 };
 
 use super::*;
@@ -50,6 +50,32 @@ struct Life {
     to: Duration,
 }
 
+/// Desde `at` hay otro archivo en la ruta de `app`, con esa hora de cambio.
+#[derive(Clone, Copy)]
+struct Swap {
+    app: &'static str,
+    at: Duration,
+    changed: UtcTime,
+}
+
+fn swap(app: &'static str, at: Duration, changed: UtcTime) -> Swap {
+    Swap { app, at, changed }
+}
+
+/// La hora del reloj en un momento contado desde que se encendió el PC.
+fn clock_at(at: Duration) -> UtcTime {
+    let start = UtcTime::from_unix_seconds(1_797_613_014).0;
+    UtcTime(start + u64::try_from(at.as_nanos() / 100).expect("cabe"))
+}
+
+/// Un descarte del programa, a la hora de ese momento.
+fn event_at(at: Duration, filter_id: u64, app: &str, port: u16) -> NetEvent {
+    NetEvent {
+        time: clock_at(at),
+        ..event(filter_id, app, port)
+    }
+}
+
 /// Los momentos se cuentan desde que se encendió el PC.
 struct Pc {
     start: Instant,
@@ -71,6 +97,19 @@ struct Pc {
     /// Lo que se tarda en escribir los bloqueos, cada cinco.
     save_takes: Duration,
     protected: Protected,
+    /// Los archivos que se ponen en la ruta de un programa.
+    swaps: Vec<Swap>,
+    /// El programa cuyo archivo tarda en leerse, y cuánto.
+    slow: Option<&'static str>,
+    identify_takes: Duration,
+    /// Lo que se tarda en mirar con qué archivo está una ruta.
+    stamp_takes: Duration,
+    /// Los ratos en los que en la ruta de un programa no hay archivo.
+    missing: Vec<(&'static str, Duration, Duration)>,
+    /// El programa cuya ruta no se traduce al leerlo aparte.
+    untranslated_aside: Option<&'static str>,
+    /// Si se está leyendo aparte: entonces no para al que vigila.
+    aside: Cell<bool>,
     calls: Rc<RefCell<Vec<(Duration, &'static str)>>>,
     subscriptions: Rc<Cell<usize>>,
 }
@@ -97,6 +136,13 @@ impl Pc {
             explain_takes: millis(1),
             save_takes: Duration::ZERO,
             protected: Protected::default(),
+            swaps: Vec::new(),
+            slow: None,
+            identify_takes: Duration::ZERO,
+            stamp_takes: Duration::ZERO,
+            missing: Vec::new(),
+            untranslated_aside: None,
+            aside: Cell::new(false),
             calls: Rc::default(),
             subscriptions: Rc::default(),
         }
@@ -111,6 +157,18 @@ impl Pc {
     fn with_drops(self, drops: impl IntoIterator<Item = (Duration, NetEvent)>) -> Self {
         self.drops.borrow_mut().extend(drops);
         self
+    }
+
+    /// Cuál de los archivos de esa ruta está ahora (0, el primero) y cuándo cambió.
+    fn file(&self, path: &Path) -> (u64, UtcTime) {
+        let now = self.clock.get();
+        let mut file = (0, UtcTime(1));
+        for swap in &self.swaps {
+            if swap.at <= now && path == Path::new(swap.app) {
+                file = (file.0 + 1, swap.changed);
+            }
+        }
+        file
     }
 
     fn call(&self, what: &'static str) {
@@ -173,6 +231,13 @@ impl System for Pc {
         self
     }
 
+    fn identifier(&self) -> Box<dyn Identifier + '_> {
+        Box::new(PcIdentifier {
+            pc: self,
+            asked: None,
+        })
+    }
+
     fn protected(&self) -> Protected {
         self.protected.clone()
     }
@@ -189,12 +254,46 @@ impl System for Pc {
         self.start + self.clock.get()
     }
 
+    fn utc_now(&self) -> UtcTime {
+        clock_at(self.clock.get())
+    }
+
     fn wait_stop(&self, limit: Duration) -> bool {
         let until = self.clock.get().saturating_add(limit);
         let stop = until >= self.stop_at;
         self.clock
             .set(until.min(self.stop_at).max(self.clock.get()));
         stop
+    }
+}
+
+/// Lee aparte: el que vigila sigue mientras, y la respuesta está cuando pasa lo que se tarda.
+struct PcIdentifier<'a> {
+    pc: &'a Pc,
+    /// Cuándo estará.
+    asked: Option<(Duration, Request)>,
+}
+
+impl Identifier for PcIdentifier<'_> {
+    fn start(&mut self, request: Request) {
+        assert!(self.asked.is_none(), "una cada vez");
+        let slow = self.pc.slow.is_some_and(|slow| request.nt_path == slow);
+        let takes = if slow {
+            self.pc.identify_takes
+        } else {
+            Duration::ZERO
+        };
+        self.asked = Some((self.pc.clock.get() + takes, request));
+    }
+
+    fn finished(&mut self, limit: Duration) -> Option<Identified> {
+        let now = self.pc.clock.get();
+        let (at, request) = self.asked.take_if(|(at, _)| *at <= now + limit)?;
+        self.pc.clock.set(at.max(now));
+        self.pc.aside.set(true);
+        let done = identify(self.pc, &request);
+        self.pc.aside.set(false);
+        Some(done)
     }
 }
 
@@ -330,6 +429,9 @@ impl SystemProbe for Pc {
         Ok(true)
     }
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        if self.aside.get() && self.untranslated_aside == Some(nt_path) {
+            return Ok(None);
+        }
         Ok(Some(PathBuf::from(nt_path)))
     }
     fn service_state(&self, _: &str) -> Result<ServiceState, ProbeError> {
@@ -341,12 +443,37 @@ impl SystemProbe for Pc {
     fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
         Ok(None)
     }
-    fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+    fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+        if !self.aside.get() && self.slow.is_some_and(|slow| path == Path::new(slow)) {
+            self.advance(self.identify_takes);
+        }
         Ok(Some(ProgramIdentity {
             version: None,
-            signature: Signature::Unknown {
-                reason: rewall_model::SignatureReason::NoChain,
+            signature: Signature::Valid {
+                signer: Some(format!("v{}", self.file(path).0)),
+                source: SignatureSource::Embedded,
             },
+        }))
+    }
+    fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        if !self.aside.get() {
+            self.call("mirar");
+            self.advance(self.stamp_takes);
+        }
+        let now = self.clock.get();
+        let gone = |(app, from, to): &(&str, Duration, Duration)| {
+            path == Path::new(app) && (*from..*to).contains(&now)
+        };
+        if self.missing.iter().any(gone) {
+            return Ok(None);
+        }
+        let (number, changed) = self.file(path);
+        Ok(Some(FileStamp {
+            volume: 1,
+            id: u128::from(number),
+            size: 1,
+            created: UtcTime(1),
+            changed,
         }))
     }
 }
@@ -374,6 +501,8 @@ struct Block {
     provider: Option<String>,
     case: Option<Case>,
     count: u64,
+    /// Quién firma el programa que se cuenta. `None` si no se sabe.
+    signer: Option<String>,
 }
 
 impl Listener for Seen<'_> {
@@ -387,6 +516,13 @@ impl Listener for Seen<'_> {
             provider: diagnosis.provider.map(|provider| provider.name),
             case: diagnosis.case,
             count: group.count,
+            signer: match diagnosis.program.identity {
+                Some(IdentityStatus::Known(ProgramIdentity {
+                    signature: Signature::Valid { signer, .. },
+                    ..
+                })) => signer,
+                _ => None,
+            },
         });
         let id = BlockId(self.blocks.len() as u64);
         self.saves.then_some(id)
@@ -414,6 +550,10 @@ impl Listener for Seen<'_> {
 impl Seen<'_> {
     fn last_health(&self) -> &Health {
         self.health.last().expect("siempre se dice cómo está")
+    }
+
+    fn signers(&self) -> Vec<Option<&str>> {
+        self.blocks.iter().map(|b| b.signer.as_deref()).collect()
     }
 
     fn filters(&self) -> Vec<Option<&str>> {
@@ -1078,4 +1218,150 @@ fn mil_intentos_son_una_entrada_del_historial() {
     let page = history.page(&Viewer::Administrator, None, PageLimit::MAX);
     assert_eq!(page.entries.len(), 1);
     assert_eq!(page.entries[0].count, 1000);
+}
+
+// --- Auditoría de la fase 2 ---
+
+/// Un descarte que es ruido: de entrada, en la capa de lo que Windows tira.
+fn noise() -> NetEvent {
+    let mut noise = event(OLD_FILTER, JAVA, 137);
+    noise.app_id = None;
+    noise.kind = NetEventKind::ClassifyDrop {
+        filter_id: OLD_FILTER,
+        layer_id: INBOUND_DISCARD,
+        direction: Direction::Inbound,
+        is_loopback: false,
+        reauth_reason: 0,
+        original_profile: 0,
+        current_profile: 0,
+    };
+    noise
+}
+
+/// X-4a3afc4cb4: con descartes sin pausa, los avisos y el historial no esperan a que pare.
+#[test]
+fn con_descartes_sin_parar_los_avisos_y_el_historial_no_esperan() {
+    let drops = (0..200u32).map(|i| (secs(1) + millis(100) * i, noise()));
+    let pc = Pc::new(secs(30)).with_drops(drops);
+    let seen = pc.run();
+    let during: Vec<_> = seen
+        .ticks
+        .iter()
+        .filter(|at| (secs(1)..secs(21)).contains(at))
+        .collect();
+    let mut last = secs(1);
+    for at in during.into_iter().chain([&secs(21)]) {
+        assert!(
+            *at - last <= secs(1),
+            "sin avisar desde {last:?} hasta {at:?}"
+        );
+        last = *at;
+    }
+}
+
+/// F-b8df06e5cd: la identidad es la del archivo que había al descartar, no la del que haya al explicar.
+#[test]
+fn un_archivo_puesto_despues_del_descarte_no_le_da_su_identidad() {
+    // El descarte del segundo 3 llega en el 5, y en el 4 ya han puesto otro.
+    let mut pc =
+        Pc::new(secs(30)).with_drops([(secs(5), event_at(secs(3), OLD_FILTER, JAVA, 443))]);
+    pc.swaps = vec![swap(JAVA, secs(4), clock_at(secs(4)))];
+    assert_eq!(pc.run().signers(), [None]);
+}
+
+/// F-b8df06e5cd: tampoco si al nuevo le ponen horas de antes, cambiándolo mientras espera.
+#[test]
+fn un_archivo_cambiado_mientras_espera_no_le_da_su_identidad() {
+    let mut pc = Pc::new(secs(30))
+        .with_filter(200, "nuevo", secs(4), Duration::MAX)
+        .with_drops([(secs(5), event_at(secs(5), 200, JAVA, 443))]);
+    // Explicarlo espera a que se vuelva a leer WFP, del segundo 5 al 7.
+    pc.read_takes = secs(2);
+    pc.swaps = vec![swap(JAVA, secs(6), UtcTime(1))];
+    assert_eq!(pc.run().signers(), [None]);
+}
+
+/// X-ab048f6883: lo que se repite desde otro archivo no se suma al anterior: se explica aparte.
+#[test]
+fn lo_que_se_repite_desde_otro_archivo_se_vuelve_a_explicar() {
+    let mut pc = Pc::new(secs(90)).with_drops([
+        (secs(5), event_at(secs(5), OLD_FILTER, JAVA, 443)),
+        (secs(20), event_at(secs(20), OLD_FILTER, JAVA, 443)),
+        (secs(70), event_at(secs(70), OLD_FILTER, JAVA, 443)),
+    ]);
+    pc.swaps = vec![swap(JAVA, secs(60), clock_at(secs(60)))];
+    let seen = pc.run();
+    assert_eq!(seen.signers(), [Some("v0"), Some("v1")]);
+    assert_eq!(seen.repeats, [(1, clock_at(secs(20)))]);
+}
+
+/// F-ba7b69b7d6: leer un programa grande no deja de recibir los descartes de los demás.
+#[test]
+fn mientras_se_lee_un_programa_se_sigue_recibiendo() {
+    let mut pc = Pc::new(secs(90))
+        .with_filter(200, "breve", secs(5), secs(10))
+        .with_drops([
+            (secs(5), event_at(secs(5), OLD_FILTER, FLOOD, 1)),
+            (secs(6), event_at(secs(6), 200, JAVA, 443)),
+        ]);
+    pc.slow = Some(FLOOD);
+    pc.identify_takes = secs(30);
+    let seen = pc.run();
+    assert_eq!(pc.times("preguntar"), [secs(6)]);
+    assert_eq!(seen.filters(), [Some("de siempre"), Some("breve")]);
+    assert_eq!(seen.signers(), [Some("v0"), Some("v0")]);
+}
+
+// --- Lo que encontró la revisión de esos arreglos ---
+
+/// Mirar el archivo no puede dejar sin explicar lo de los demás: ni a cada descarte ni a cuenta de explicar.
+#[test]
+fn una_inundacion_no_hace_mirar_el_archivo_cada_vez_ni_retrasa_a_los_demas() {
+    let flood = (0..2000u16).map(|port| (secs(5), event(OLD_FILTER, FLOOD, port)));
+    let java = [(secs(30), event(OLD_FILTER, JAVA, 443))];
+    let mut pc = Pc::new(secs(90)).with_drops(flood.chain(java));
+    pc.stamp_takes = millis(5);
+    let seen = pc.run();
+    assert!(seen.blocks.iter().any(|b| b.app == JAVA));
+    let last = *pc.times("explicar").last().expect("se explica");
+    assert!(last < secs(31), "{last:?}");
+    let looks = pc.times("mirar").len();
+    assert!(looks <= 4, "{looks} veces");
+}
+
+/// Si al recibir el descarte no había archivo, el que aparezca después no es el que se bloqueó, tenga las horas
+/// que tenga.
+#[test]
+fn el_archivo_que_aparece_despues_de_recibir_no_da_su_identidad() {
+    let mut pc = Pc::new(secs(30))
+        .with_filter(200, "nuevo", secs(4), Duration::MAX)
+        .with_drops([(secs(5), event_at(secs(5), 200, JAVA, 443))]);
+    pc.read_takes = secs(2);
+    pc.missing = vec![(JAVA, secs(4), secs(6))];
+    pc.swaps = vec![swap(JAVA, secs(6), UtcTime(1))];
+    assert_eq!(pc.run().signers(), [None]);
+}
+
+/// Lo que no se traduce al leer aparte no se lee después en el hilo que recibe, sin comprobarlo.
+#[test]
+fn sin_ruta_al_leer_aparte_no_se_lee_en_el_hilo_que_recibe() {
+    let mut pc = Pc::new(secs(30)).with_drops([(secs(5), event(OLD_FILTER, JAVA, 443))]);
+    pc.untranslated_aside = Some(JAVA);
+    assert_eq!(pc.run().signers(), [None]);
+}
+
+/// Lo que se miró antes de un descarte no vale para él: en la ruta puede haber ya otro archivo.
+#[test]
+fn lo_mirado_antes_de_un_descarte_no_vale_para_el() {
+    let mut pc = Pc::new(secs(30)).with_drops([
+        (secs(10), event_at(secs(10), OLD_FILTER, JAVA, 443)),
+        (
+            millis(10_500),
+            event_at(millis(10_500), OLD_FILTER, JAVA, 443),
+        ),
+    ]);
+    pc.swaps = vec![swap(JAVA, millis(10_200), clock_at(millis(10_200)))];
+    let seen = pc.run();
+    assert_eq!(seen.signers(), [Some("v0"), Some("v1")]);
+    assert!(seen.repeats.is_empty());
 }

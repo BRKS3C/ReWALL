@@ -1125,6 +1125,9 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Un caso nuevo, primero con el PC falso de `watch/tests.rs` (`Pc`): filtros que existen entre dos momentos,
     descartes con su hora de llegada, ratos en los que BFE no funciona y lo que tarda cada cosa. Su reloj solo
     avanza cuando algo espera o tarda: una hora se prueba en milisegundos.
+  - **Qué archivo hay en una ruta**: `SystemProbe::file_stamp`. La identidad se lee en otro hilo
+    (`System::identifier`; en el PC falso, `PcIdentifier`). Para probar cambios de archivo, `Pc::swaps`,
+    `missing` y `slow`.
   - En vivo: `tests/admin/servicio_descartes.rs`. `Trial::run_instead` pone este ejecutable a hacer de servicio
     y `Collection::keep()` deja la recogida como estaba al soltarla.
   - Medir RAM y CPU: un trabajo de `jobs\` que instala la versión `release` y lee
@@ -1135,6 +1138,9 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
     pregunta por el filtro (`filter_by_id`) después de recibir el descarte. Un `filterId` no se repite mientras BFE
     no se reinicia; si se reinicia, los de antes no valen.
   - Si BFE se cae, la suscripción se queda muda **sin avisar**: hay que preguntarle algo a WFP cada cierto tiempo.
+  - NTFS actualiza la hora de cambio (`ChangeTime`) al renombrar, pero el dueño del archivo puede poner las
+    horas que quiera: además se compara la huella entera, con el identificador del archivo.
+  - Lo que hace quien recibe no se cobra a `Effort`: no descansa, y una inundación dejaría sin explicar nada.
   - La nota va **antes** de encender la recogida: si el servicio se corta entre medias, apagar lo que ya está
     apagado no cambia nada. Windows borra la clave `Parameters` con el servicio.
 - **Comprobado**: 2026-12-22 (prompt 25). ⚠️ Volver a conectar cuando BFE se cae solo está probado con el PC

@@ -230,6 +230,8 @@ pub enum ProbeReason {
     Oplock,
     /// Otro programa lo tiene abierto para escribir.
     InUse,
+    /// El archivo se creó o cambió después de lo que se quería explicar.
+    Changed,
     /// Pasa por una carpeta que distingue mayúsculas.
     CaseSensitive,
     /// Es una carpeta y se pedía un programa.
@@ -341,6 +343,12 @@ impl ProbeReason {
                  y ReWALL no lee un archivo que puede cambiar mientras lo lee",
                 "another program has the file open for writing (or does not let others read it), \
                  and ReWALL does not read a file that can change while it is being read",
+            ),
+            Self::Changed => fixed(
+                "el archivo se creó o cambió después del bloqueo, y puede no ser el del programa que se \
+                 bloqueó",
+                "the file was created or changed after the block, and may not be that of the program that \
+                 was blocked",
             ),
             Self::CaseSensitive => fixed(
                 "la ruta pasa por una carpeta que distingue mayúsculas y minúsculas, y en ella la \
@@ -578,6 +586,7 @@ mod tests {
             ProbeReason::ReparsePoint { tag: 0x8000_001B },
             ProbeReason::Oplock,
             ProbeReason::InUse,
+            ProbeReason::Changed,
             ProbeReason::CaseSensitive,
             ProbeReason::FolderNotProgram,
             ProbeReason::FolderNotFile,

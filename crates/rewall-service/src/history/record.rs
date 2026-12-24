@@ -96,13 +96,16 @@ impl Owner {
     }
 }
 
-/// Lo que tienen en común los descartes de una entrada: el usuario, el programa y la causa. El filtro cuenta
+/// Lo que tienen en común los descartes de una entrada: el usuario, el programa (su ruta y su identidad) y la causa. El filtro cuenta
 /// por su nombre: muchos cortafuegos crean los suyos de nuevo cada vez que arrancan, con otra clave. El destino
 /// no cuenta: un programa sin red prueba con muchos.
 #[derive(Hash)]
 pub(super) struct Cause<'a> {
     owner: &'a Owner,
     app: Option<String>,
+    /// Quién es el archivo de esa ruta, tal como se enseña: en ella puede haber otro, y lo que se bloqueó a
+    /// uno no se le apunta a otro.
+    identity: Option<String>,
     package: Option<&'a str>,
     case: Option<Case>,
     provider: Option<&'a Key>,
@@ -125,6 +128,10 @@ impl<'a> Cause<'a> {
             owner,
             // Solo las ASCII, como al agruparlos.
             app: program.nt_path.as_deref().map(str::to_ascii_lowercase),
+            identity: program
+                .identity
+                .as_ref()
+                .and_then(|identity| serde_json::to_string(identity).ok()),
             package: program.package_sid.as_deref(),
             case: diagnosis.case,
             provider: diagnosis.provider.as_ref().map(|provider| &provider.key),

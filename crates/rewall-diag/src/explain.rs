@@ -11,7 +11,8 @@ use rewall_model::flags::{FILTER_FLAGS, provider as provider_flags};
 use rewall_model::identity::REWALL_SUBLAYER_WEIGHT;
 use rewall_model::{
     ActionStrength, ActionType, Condition, Direction, Filter, Guid, Key, NetEvent, NetEventKind,
-    Provider, SubLayer, SystemProbe, WfpSnapshot, known_name, layer, wellknown as wk,
+    ProbeError, ProbeReason, ProbeSubject, ProgramIdentity, Provider, SubLayer, SystemProbe,
+    UtcTime, WfpSnapshot, known_name, layer, wellknown as wk,
 };
 
 use crate::diagnosis::{
@@ -177,7 +178,12 @@ pub fn explain_program(
         .and_then(|f| snapshot.filter_by_id(f.filter_id));
 
     let mut diagnosis = Diagnosis {
-        program: program_from(query.app_id.as_deref(), query.package_sid.as_deref(), probe),
+        program: program_from(
+            query.app_id.as_deref(),
+            query.package_sid.as_deref(),
+            None,
+            probe,
+        ),
         verdict,
         connection: None,
         query: Some(query.clone()),
@@ -444,7 +450,38 @@ fn others_allowed(snapshot: &WfpSnapshot, block: &Filter, query: &Query) -> Opti
 }
 
 fn program_of(event: &NetEvent, probe: &dyn SystemProbe) -> Program {
-    program_from(event.app_id.as_deref(), event.package_sid.as_deref(), probe)
+    let (app, package) = (event.app_id.as_deref(), event.package_sid.as_deref());
+    program_from(app, package, Some(event.time), probe)
+}
+
+/// La identidad del ejecutable de `path`, si sigue siendo el que había a la hora `since`: de uno creado o
+/// cambiado después no se sabe si es el mismo (auditoría de la fase 2, F-b8df06e5cd).
+pub fn identity_since(
+    probe: &dyn SystemProbe,
+    path: &Path,
+    since: Option<UtcTime>,
+) -> Result<Option<ProgramIdentity>, ProbeError> {
+    let identity = probe.program_identity(path)?;
+    // La huella, después de leerlo: así también cuenta lo que cambie mientras tanto.
+    if let Some(since) = since
+        && identity.is_some()
+        && probe
+            .file_stamp(path)?
+            .is_some_and(|stamp| stamp.changed_after(since))
+    {
+        return Err(changed_file(path));
+    }
+    Ok(identity)
+}
+
+/// El error de un archivo que no es el que había.
+pub fn changed_file(path: &Path) -> ProbeError {
+    ProbeError {
+        what: ProbeSubject::Identity {
+            path: path.to_string_lossy().into_owned(),
+        },
+        reason: ProbeReason::Changed,
+    }
 }
 
 /// El programa de una ruta NT y un SID de paquete (el SID nulo no es una app de la Store), con
@@ -456,12 +493,13 @@ pub fn describe_program(
     package_sid: Option<&str>,
     probe: &dyn SystemProbe,
 ) -> Program {
-    program_from(nt_path, package_sid, probe)
+    program_from(nt_path, package_sid, None, probe)
 }
 
 fn program_from(
     app_id: Option<&str>,
     package_sid: Option<&str>,
+    since: Option<UtcTime>,
     probe: &dyn SystemProbe,
 ) -> Program {
     let nt_path = app_id.filter(|p| !p.is_empty()).map(str::to_owned);
@@ -477,7 +515,7 @@ fn program_from(
         .map(str::to_owned);
     let identity = path
         .as_deref()
-        .map(|p| match probe.program_identity(Path::new(p)) {
+        .map(|p| match identity_since(probe, Path::new(p), since) {
             Ok(Some(identity)) => IdentityStatus::Known(identity),
             Ok(None) => IdentityStatus::Missing,
             Err(e) => IdentityStatus::Unknown { reason: e.reason },
