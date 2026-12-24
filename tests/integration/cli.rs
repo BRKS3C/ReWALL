@@ -1335,3 +1335,59 @@ fn why_last_no_atribuye_un_descarte_al_archivo_que_hay_ahora() {
     assert!(!text.contains("Oracle"), "{}", after.out);
     assert!(text.contains("cambi"), "{}", after.out);
 }
+
+/// Revisión del prompt 34i (`F-bd244436f8`, "ni por intervalo"): el mismo programa copiado en
+/// muchas carpetas tampoco llena la consola de explicaciones.
+#[test]
+fn why_watch_tiene_un_tope_de_explicaciones_entre_todos_los_programas() {
+    let sys = FakeSystem::admin();
+    sys.watch.replace(
+        (0..100)
+            .map(|i| {
+                let mut e = java_drop();
+                e.app_id = Some(format!(r"\device\harddiskvolume2\copia{i}\java.exe"));
+                e
+            })
+            .collect(),
+    );
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let explained = r.out.matches("no tiene internet").count();
+    assert!((1..=30).contains(&explained), "{explained}");
+    let rest = 100 - explained;
+    assert!(
+        flat(&r.err).contains(&format!("{rest} bloqueos a otros destinos sin explicar")),
+        "{}",
+        r.err
+    );
+}
+
+/// Revisión del prompt 34i: un programa con muchos descartes a la espera de releer WFP no ocupa
+/// el sitio de los de otro.
+#[test]
+fn why_watch_un_programa_no_llena_la_espera_de_los_demas() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("reloj")
+        .as_secs();
+    let later = UtcTime::from_unix_seconds(i64::try_from(now + 60).expect("cabe"));
+    let mut drops: Vec<NetEvent> = (1..=300)
+        .map(|port| {
+            let mut e = java_drop();
+            e.time = later;
+            e.remote_port = Some(port);
+            e
+        })
+        .collect();
+    let mut other = java_drop();
+    other.time = later;
+    other.app_id = Some(r"\device\harddiskvolume2\windows\system32\curl.exe".into());
+    drops.push(other);
+    let sys = FakeSystem::admin();
+    sys.first_snapshots
+        .replace(vec![WfpSnapshot::new(SnapshotParts::default())]);
+    sys.watch.replace(drops);
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    assert!(r.out.contains(r"C:\Windows\System32\curl.exe"), "{}", r.out);
+}

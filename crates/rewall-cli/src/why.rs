@@ -39,10 +39,15 @@ const POLL: Duration = Duration::from_millis(250);
 /// [`EXPLAIN_WINDOW`]: uno solo puede probar con miles de destinos (auditoría de la fase 2,
 /// F-bd244436f8).
 const EXPLAIN_PER_PROGRAM: u32 = 3;
+/// Y, en la consola, estos entre todos: un programa puede copiarse a muchas carpetas. El JSON lo
+/// lee otro programa y no lleva este tope.
+const EXPLAIN_TOTAL: u32 = 30;
 const EXPLAIN_WINDOW: Duration = Duration::from_secs(60);
 
-/// Como mucho esperan a releer WFP estos descartes: los provoca cualquiera.
+/// Como mucho esperan a releer WFP estos descartes: los provoca cualquiera. Y de un solo programa,
+/// estos, para que no ocupe el sitio de los demás.
 const MAX_WAITING: usize = 256;
+const MAX_WAITING_PER_PROGRAM: usize = 16;
 
 /// `--watch` vuelve a leer el estado de WFP, si llega un descarte de un filtro que no conoce,
 /// como mucho una vez en este tiempo: los eventos los provoca cualquiera y leer WFP cuesta.
@@ -60,13 +65,17 @@ pub(crate) fn run(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn S
 /// Un argumento tal como habría que escribirlo en la consola, o `None` si no se puede ofrecer
 /// para copiar: PowerShell evalúa `$(…)` y el acento grave incluso entre comillas, `cmd` sustituye
 /// `%…%`, y unas comillas (también las tipográficas) cierran las nuestras. La ruta de un programa la
-/// elige cualquiera (auditoría de la fase 2, F-89d34fceaa).
+/// elige cualquiera (auditoría de la fase 2, F-89d34fceaa). Tampoco si lleva algo que
+/// [`display_text`] cambia o quita y que un nombre de archivo puede tener (cambios de dirección,
+/// blancos que no son espacios): la orden nombraría otro archivo.
 fn quote(arg: &str) -> Option<String> {
     let interpreted = |c| {
         matches!(
             c,
             '$' | '`' | '%' | '"' | '\u{201C}' | '\u{201D}' | '\u{201E}'
-        )
+        ) || (!c.is_control()
+            && !c.is_whitespace()
+            && display_text(c.encode_utf8(&mut [0; 4])) != c.to_string())
     };
     if arg.contains(interpreted) {
         return None;
@@ -412,7 +421,7 @@ fn ambiguous_text(lang: Lang, name: &str, candidates: &[Candidate], more: usize)
         text.push_str(&format!("  {}\n", texts::more_programs(lang, more)));
     }
     if let Some(first) = candidates.first() {
-        match quote(&display_text(&first.display())) {
+        match quote(&first.display()).map(|path| display_text(&path)) {
             Some(path) => text.push_str(&format!(
                 "{}\n  rewall why {path}\n",
                 texts::choose_one(lang)
@@ -770,6 +779,9 @@ fn last_from_history(
 /// Cuántos bloqueos se han explicado y cuántos no en la ventana de tiempo en curso.
 struct ExplainLimit {
     since: Instant,
+    /// Los explicados en la ventana y su tope.
+    total: u32,
+    max_total: u32,
     /// Por programa: explicados y sin explicar. Solo entran los de un grupo nuevo, así que está
     /// acotado como [`DropGroups`].
     programs: HashMap<String, (u32, u64)>,
@@ -778,9 +790,11 @@ struct ExplainLimit {
 }
 
 impl ExplainLimit {
-    fn new(now: Instant) -> Self {
+    fn new(now: Instant, max_total: u32) -> Self {
         Self {
             since: now,
+            total: 0,
+            max_total,
             programs: HashMap::new(),
             skipped: 0,
         }
@@ -789,6 +803,7 @@ impl ExplainLimit {
     fn renew(&mut self, now: Instant) {
         if now.duration_since(self.since) >= EXPLAIN_WINDOW {
             self.since = now;
+            self.total = 0;
             self.programs.clear();
         }
     }
@@ -797,8 +812,9 @@ impl ExplainLimit {
     fn allow(&mut self, program: &str, now: Instant) -> Result<(), u64> {
         self.renew(now);
         let (explained, skipped) = self.programs.entry(program.to_owned()).or_default();
-        if *explained < EXPLAIN_PER_PROGRAM {
+        if *explained < EXPLAIN_PER_PROGRAM && self.total < self.max_total {
             *explained += 1;
+            self.total += 1;
             Ok(())
         } else {
             *skipped += 1;
@@ -999,7 +1015,10 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let mut seen = Watched {
         groups: DropGroups::new(),
         probe: RenewedProbe::new(sys.probe(), Instant::now()),
-        limit: ExplainLimit::new(Instant::now()),
+        limit: ExplainLimit::new(
+            Instant::now(),
+            if args.json { u32::MAX } else { EXPLAIN_TOTAL },
+        ),
         relevant: 0,
         noise: 0,
     };
@@ -1035,7 +1054,11 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
                 && event.time > snapshot_time;
             if !new_filter {
                 ready.push(event);
-            } else if waiting.len() < MAX_WAITING {
+            } else if waiting.len() < MAX_WAITING && {
+                let program = limit_key(&event);
+                let of_it = waiting.iter().filter(|w| limit_key(w) == program);
+                of_it.count() < MAX_WAITING_PER_PROGRAM
+            } {
                 waiting.push(event);
             } else {
                 unknown += 1;
@@ -1142,7 +1165,7 @@ mod tests {
     #[test]
     fn el_tope_de_explicaciones_se_renueva() {
         let start = Instant::now();
-        let mut limit = ExplainLimit::new(start);
+        let mut limit = ExplainLimit::new(start, u32::MAX);
         for _ in 0..EXPLAIN_PER_PROGRAM {
             assert_eq!(limit.allow("a", start), Ok(()));
         }
@@ -1151,5 +1174,21 @@ mod tests {
         assert_eq!(limit.allow("b", start), Ok(()), "otro programa");
         assert_eq!(limit.allow("a", start + EXPLAIN_WINDOW), Ok(()));
         assert_eq!(limit.skipped, 2);
+    }
+
+    /// Revisión del prompt 34i: lo que [`display_text`] cambia o quita puede estar en el nombre de
+    /// un archivo (los blancos que no son espacios, los cambios de dirección). La orden sugerida
+    /// nombraría otro archivo: no se ofrece.
+    #[test]
+    fn no_se_sugiere_una_orden_que_nombre_otro_archivo() {
+        for blank in ['\u{2800}', '\u{3164}', '\u{202E}'] {
+            let path = format!("\\device\\harddiskvolume2\\a{blank}b\\java.exe");
+            let text = ambiguous_text(Lang::Es, "java.exe", &[candidate(&path)], 0);
+            assert!(
+                !text.lines().any(|l| l.starts_with("  rewall why")),
+                "{text}"
+            );
+            assert!(text.contains("No se ofrece la orden"), "{text}");
+        }
     }
 }

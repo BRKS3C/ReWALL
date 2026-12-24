@@ -14,7 +14,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use rewall_diag::app_id_key;
-use rewall_model::{NetEvent, ProbeReason, WfpSnapshot, wellknown as wk};
+use rewall_model::{NetEvent, WfpSnapshot, wellknown as wk};
 
 use crate::system::System;
 
@@ -260,12 +260,11 @@ pub(crate) fn resolve_with_history(
     // 1. Lo que ejecutaría Windows: el PATH (el primero que exista) y "App Paths".
     let mut windows: Vec<Candidate> = Vec::new();
     let mut from_path = None;
-    // No poder comprobarlo no es que no esté (auditoría de la fase 2, F-91dd023c64).
+    // No poder comprobarlo no es que no esté (auditoría de la fase 2, F-91dd023c64). Tampoco si la
+    // unidad no existe: una consola sin elevar puede tener una (`subst`, red) que aquí no se ve.
     let mut unchecked: Vec<String> = Vec::new();
     let mut exists = |file: &Path| match probe.file_exists(file) {
         Ok(found) => found,
-        // En una unidad que no existe no hay nada.
-        Err(e) if e.reason == ProbeReason::NoSuchDrive => false,
         Err(_) => {
             add_unchecked(&mut unchecked, file);
             false
