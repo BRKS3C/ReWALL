@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`34e-arreglos-identidad-vigilancia.md`](34e-arreglos-identidad-vigilancia.md).
+**Siguiente**: [`34f-arreglos-servicio-pipe.md`](34f-arreglos-servicio-pipe.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,7 +17,6 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 34e | [Arreglos: identidad del programa bloqueado y vigilancia del servicio](34e-arreglos-identidad-vigilancia.md) | pendiente |
 | 34f | [Arreglos: servicio: clientes del pipe, instalación y disco](34f-arreglos-servicio-pipe.md) | pendiente |
 | 34g | [Arreglos: `rewall-sys`: archivos, firma y registro](34g-arreglos-sys-archivos.md) | pendiente |
 | 34h | [Arreglos: `rewall-sys`: WFP, named pipe y procesos](34h-arreglos-sys-wfp-pipe.md) | pendiente |

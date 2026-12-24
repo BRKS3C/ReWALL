@@ -376,6 +376,9 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     solo queda su archivo, se dice, y repetir la orden termina.
 - **Vigila los descartes** (`rewall_service::watch`, prompt 25): los recibe, separa el ruido, los agrupa y
   explica cada grupo una vez. Lo que explica, y lo que se repite después, va al historial.
+  - **La identidad es la del archivo que había al descartar** (`SystemProbe::file_stamp`, prompt 34e): si se
+    creó, cambió o ya es otro, sale como desconocida, y lo que se repite desde otro archivo se explica aparte.
+    Se lee en un hilo propio, sin dejar de recibir.
   - De un filtro que no está en lo leído de WFP, pregunta por él al llegar el descarte: solo dice que ya no
     existe si WFP lo confirma, y si existe lo guarda, por si desaparece antes de explicarlo.
   - El estado entero solo se lee antes de explicar algo, si tiene más de 60 s o le falta un filtro. En reposo
@@ -391,7 +394,7 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
 - **Guarda su propio historial** (`rewall_service::history`, prompt 26), limitado a 30 días o 10 MB (D21), en
   `%ProgramData%\ReWALL\`, con ACL solo para SYSTEM y Administradores.
   - Una entrada por usuario, programa y causa (D27), con las veces, la primera y la última. La explicación es la
-    última. Sobrevive a reiniciar el servicio, y sigue sumando en la misma entrada.
+    última. Otro archivo en la misma ruta, con otra identidad, es otra entrada. Sobrevive a reiniciar el servicio, y sigue sumando en la misma entrada.
   - Archivos `history-<n>.jsonl`, una línea JSON por bloqueo, cada uno de un solo usuario. Se escribe cada minuto
     y al parar: si se va la luz, se pierde como mucho el último minuto. Lo cortado o corrupto se salta y se cuenta.
   - Si no cabe algo, se va el archivo más antiguo **del usuario que más ocupa**: otra cuenta no puede echar el
@@ -728,3 +731,7 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
   usuario añade a `CurrentUser\Root` (tras un aviso de Windows que un programa de la cuenta
   puede pulsar).
 - **Malware con la cuenta del usuario** podría manejar la interfaz (D11).
+- **Identidad de un programa bloqueado** (prompt 34e): cambiar el archivo entre el descarte y su recepción
+  (hasta un segundo), falsificando sus horas, aún da la del otro. **Sin probar** qué `appId` da WFP de un
+  programa renombrado en marcha: si es la ruta original, poner otro en ella antes del descarte le daría su
+  identidad.

@@ -109,12 +109,22 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Auditoría completa de la fase 2, hecha** (prompts 34 y 34b): 46 hallazgos (1 alto, 7 medios, 38 bajos)
   y 1 primitiva, **sin arreglar**. Resumen en `tests/reports/2026-12-24-auditoria-fase2.md`; detalle en
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
-- **Arreglos**: repartidos en prompts (34c). Hecho el 34d (scripts de administrador y carga de DLL, con el
-  alto); quedan `prompts/34e` a `34k`. **Para el usuario**: el ejecutor instalado en
+- **Arreglos**: repartidos en prompts (34c). Hechos el 34d (scripts de administrador y carga de DLL, con el
+  alto) y el 34e (identidad del programa bloqueado y vigilancia); quedan `prompts/34f` a `34k`. **Para el usuario**: el ejecutor instalado en
   `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I106 de `THREAT-MODEL.md` por revisar.
-- **Siguiente paso**: `prompts/34e-arreglos-identidad-vigilancia.md`.
+- **Siguiente paso**: `prompts/34f-arreglos-servicio-pipe.md`.
 
 ## Historial
+
+### 2026-12-24 — Prompt 34e: identidad del programa bloqueado y vigilancia del servicio
+
+- Arreglados `X-d274f9b37a`, `F-b8df06e5cd`, `X-ab048f6883`, `F-2924274510`, `F-ba7b69b7d6`, `X-4a3afc4cb4` y
+  `F-3f1ba352fa`, y cuatro fallos que la revisión encontró en los propios arreglos (uno medio). Rama
+  `fix/auditoria-identidad-vigilancia`, fusionada.
+- `check.ps1` (907 tests) y los de administrador (81 y 122) en verde, sin restos. Informe
+  `tests/reports/2026-12-24-fix-auditoria-identidad-vigilancia.md`.
+- **Sin probar**: qué `appId` da WFP de un programa renombrado en marcha (`PLANS.md`, "Riesgos").
+- Siguiente: `prompts/34f-arreglos-servicio-pipe.md`.
 
 ### 2026-12-24 — Prompt 34d: scripts de administrador y carga de DLL
 
