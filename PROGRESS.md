@@ -107,9 +107,20 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - en Windows 10 fallan 9 tests unitarios y 1 de administrador que dan por hecho este PC (lista en el informe):
     ¿se hacen portables? Cambiar lo que esperan necesita su aprobación;
   - la máquina virtual (14 GB) y la ISO (6 GB) siguen en `C:\VMs`, y VirtualBox instalado.
-- **Siguiente paso**: `prompts/34-auditoria-fase2.md`. Pide su aprobación antes de lanzar agentes.
+- **Auditoría completa de la fase 2, a medias** (prompt 34, cortada antes del límite de uso): hecho el plan
+  (33 unidades), lanzados los revisores y consultado OSV (7 avisos, todos «sin mantenimiento»). Salida en
+  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\`. Aún sin fusionar ni comprobar: no hay
+  resultados que contar.
+- **Siguiente paso**: `prompts/34b-auditoria-continuar.md`. Ya está todo aprobado.
 
 ## Historial
+
+### 2026-12-24 — Prompt 34: auditoría completa de la fase 2, primera parte
+
+- El usuario aprobó la auditoría completa con Sonnet 5.6, las descargas de fuentes y corregir
+  `THREAT-MODEL.md` (rutas de S14, arranque del servicio en S11 y textos viejos).
+- Con la sesión al 75 % del límite, pidió dejar el resto para otra: `prompts/34b-auditoria-continuar.md`.
+- Sin cambios de código; los tests no se han ejecutado.
 
 ### 2026-12-23 — Prompt 33: aceptación de la fase 2
 
