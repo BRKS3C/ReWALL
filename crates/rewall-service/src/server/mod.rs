@@ -177,11 +177,11 @@ impl<S: Sources> Server<S> {
     fn answer<C: Client>(&self, client: &C, query: QueryRequest) -> Response {
         let admin = client.is_administrator();
         match query {
-            QueryRequest::Status => self.status(admin),
+            QueryRequest::Status => self.status(client.user(), admin),
             QueryRequest::History { from, limit } => {
                 Response::History(self.history(client.user(), admin, from, limit))
             }
-            QueryRequest::Explain(request) => self.explain(&request, admin),
+            QueryRequest::Explain(request) => self.explain(&request, client.user(), admin),
             // La atiende `serve`: aquí no llega.
             QueryRequest::Subscribe => Response::Refused(Refusal::Failed),
         }
@@ -231,9 +231,9 @@ impl<S: Sources> Server<S> {
         Ok(snapshot)
     }
 
-    fn status(&self, admin: bool) -> Response {
+    fn status(&self, user: &str, admin: bool) -> Response {
         let deadline = (self.now)() + WORK_LIMIT;
-        let Some(_turn) = self.work.acquire(WORK_LIMIT) else {
+        let Some(_turn) = self.work.acquire(user, WORK_LIMIT) else {
             return Response::Refused(Refusal::Busy);
         };
         let now = (self.now)();
@@ -270,9 +270,9 @@ impl<S: Sources> Server<S> {
         Response::Status(Box::new(report))
     }
 
-    fn explain(&self, request: &ExplainRequest, admin: bool) -> Response {
+    fn explain(&self, request: &ExplainRequest, user: &str, admin: bool) -> Response {
         let deadline = (self.now)() + WORK_LIMIT;
-        let Some(_turn) = self.work.acquire(WORK_LIMIT) else {
+        let Some(_turn) = self.work.acquire(user, WORK_LIMIT) else {
             return Response::Refused(Refusal::Busy);
         };
         let snapshot = match self.snapshot() {
