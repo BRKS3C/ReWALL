@@ -1650,3 +1650,53 @@ fn sin_administrador_los_eventos_dan_acceso_denegado() {
         }
     }
 }
+
+/// X-11f2cdb088: un nombre o una descripción enormes (los escribe otro producto, P3) se recortan
+/// al copiarlos. Enteros pasaban del tope de un texto del protocolo y dejaban sin `status` ni
+/// `explain` por el pipe.
+#[test]
+fn un_texto_enorme_de_wfp_se_recorta() {
+    // Muy por debajo del tope del protocolo: un informe lleva muchos nombres.
+    let most = rewall_ipc::MAX_TEXT_BYTES / 8;
+    let mut name = wide(&format!("Enorme {}", "\u{4E00}".repeat(100_000)));
+    let mut description = wide(&"d".repeat(100_000));
+    let mut service = wide(&"s".repeat(100_000));
+    let p = FWPM_PROVIDER0 {
+        displayData: FWPM_DISPLAY_DATA0 {
+            name: pwstr(&mut name),
+            description: pwstr(&mut description),
+        },
+        serviceName: pwstr(&mut service),
+        ..FWPM_PROVIDER0::default()
+    };
+    // SAFETY: punteros a datos vivos del test.
+    let model = unsafe { convert::provider(&p, &mut Budget::new(64 * 1024)) }
+        .expect("solo se cobra lo que se copia");
+    let service = model.service_name.expect("hay servicio");
+    for text in [&model.name, &model.description, &service] {
+        assert!(text.len() <= most, "{} bytes", text.len());
+    }
+    assert!(
+        model.name.starts_with("Enorme \u{4E00}"),
+        "{:.20}",
+        model.name
+    );
+    // Se nota que está cortado.
+    assert!(model.name.ends_with('…'));
+
+    // El corte no parte un par de sustitutos (no inventa un `�`), caiga donde caiga.
+    for lead in ["", "a"] {
+        let mut name = wide(&format!("{lead}{}", "\u{1F600}".repeat(50_000)));
+        let s = FWPM_SUBLAYER0 {
+            displayData: FWPM_DISPLAY_DATA0 {
+                name: pwstr(&mut name),
+                description: PWSTR::null(),
+            },
+            ..FWPM_SUBLAYER0::default()
+        };
+        // SAFETY: igual que arriba.
+        let model = unsafe { convert::sublayer(&s, &mut budget()) }.expect("cabe");
+        assert!(model.name.len() <= most);
+        assert!(!model.name.contains('\u{FFFD}'));
+    }
+}
