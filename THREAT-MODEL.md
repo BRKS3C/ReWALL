@@ -12,6 +12,7 @@ Lo del prompt 30 (S12, I78–I84 y los añadidos de S9 y G1) y lo del 31 (S13, I
 añadidos de S9 y la ampliación de N2) llevan `(assumed)`: falta que lo revise.
 El 2026-12-24 (prompt 34) aprobó tres correcciones: las rutas de S14, el arranque del servicio en S11
 (`(assumed)`) y los textos de «System» y P4, que aún daban la interfaz por no escrita.
+Lo del prompt 34f (I107 y los cambios de I63 e I90) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -493,7 +494,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I62 Quien no es administrador no recibe rutas de programas ajenos. Enforced:
     `crates/rewall-service/src/server/privacy.rs` `entry`, `status`, `diagnosis`.
   - I63 Lo que cuesta preguntar tiene tope: 40 puntos por usuario y 4 por segundo, un trabajo caro a
-    la vez, 5 s de plazo y 16 avisos pendientes por dueño. Enforced:
+    la vez, repartido entre usuarios (assumed), 5 s de plazo y 16 avisos pendientes por dueño. Enforced:
     `crates/rewall-service/src/server/limits.rs` `Budget`, `Slot`;
     `crates/rewall-service/src/server/mod.rs` `WORK_LIMIT`; `crates/rewall-service/src/server/hub.rs`
     `MAX_PENDING`.
@@ -543,6 +544,10 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I71 Como mucho 10 MB en disco y 2 MiB en memoria, y si falta sitio sale lo del que más ocupa.
     Enforced: `crates/rewall-service/src/history/mod.rs` `MAX_BYTES`, `MAX_MEMORY`, `make_room`,
     `trim_memory`.
+  - I107 (assumed) Al desinstalar, de una carpeta que solo podría ser de ReWALL se enumera y se borra por
+    su handle, abierto una vez sin `FILE_SHARE_DELETE`: un enlace puesto después no se sigue. Enforced:
+    `crates/rewall-sys/src/private_folder.rs` `HeldFolder`,
+    `crates/rewall-service/src/history/storage.rs` `remove`.
 - límite conocido: cualquiera puede crear la carpeta antes y dejarlo sin historial en disco (`status`
   lo dice).
 - sinks: los archivos `history-<n>.jsonl` y las páginas del historial que salen por el pipe.
@@ -632,7 +637,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-sys/src/ui/toast.rs` `bounded`, `crates/rewall-ui/src/toast.rs` `activation`,
     `crates/rewall-ui/src/live.rs` `Pipe::mute`.
   - I90 (assumed) Los números de bloqueo no se reutilizan: un botón viejo no silencia otro programa.
-    Enforced: `crates/rewall-service/src/history/mod.rs` `History::open`.
+    Enforced: `crates/rewall-service/src/history/mod.rs` `History::new_id`.
   - I91 (assumed) Instalar registra el activador en `HKLM` (solo administradores) con la ruta instalada
     entre comillas, y quitar solo borra el registro si arranca ese programa. Enforced:
     `crates/rewall-sys/src/ui_setup.rs` `register_toasts`, `unregister_toasts`.

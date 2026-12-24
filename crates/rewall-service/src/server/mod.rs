@@ -17,6 +17,7 @@ mod limits;
 mod live;
 mod privacy;
 
+use std::cell::Cell;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -176,11 +177,11 @@ impl<S: Sources> Server<S> {
     fn answer<C: Client>(&self, client: &C, query: QueryRequest) -> Response {
         let admin = client.is_administrator();
         match query {
-            QueryRequest::Status => self.status(admin),
+            QueryRequest::Status => self.status(client.user(), admin),
             QueryRequest::History { from, limit } => {
                 Response::History(self.history(client.user(), admin, from, limit))
             }
-            QueryRequest::Explain(request) => self.explain(&request, admin),
+            QueryRequest::Explain(request) => self.explain(&request, client.user(), admin),
             // La atiende `serve`: aquí no llega.
             QueryRequest::Subscribe => Response::Refused(Refusal::Failed),
         }
@@ -230,9 +231,9 @@ impl<S: Sources> Server<S> {
         Ok(snapshot)
     }
 
-    fn status(&self, admin: bool) -> Response {
+    fn status(&self, user: &str, admin: bool) -> Response {
         let deadline = (self.now)() + WORK_LIMIT;
-        let Some(_turn) = self.work.acquire(WORK_LIMIT) else {
+        let Some(_turn) = self.work.acquire(user, WORK_LIMIT) else {
             return Response::Refused(Refusal::Busy);
         };
         let now = (self.now)();
@@ -252,7 +253,10 @@ impl<S: Sources> Server<S> {
                 let probe = self.timed(deadline, None);
                 let mut report = status_report(&snapshot, &probe, StateSource::Live);
                 report.events = Some(self.sources.events());
-                self.cache().status = Some((now, report.clone()));
+                // Uno a medias solo le vale a quien se quedó sin plazo (F-076b4a793b).
+                if !probe.cut.get() {
+                    self.cache().status = Some((now, report.clone()));
+                }
                 report
             }
         };
@@ -266,9 +270,9 @@ impl<S: Sources> Server<S> {
         Response::Status(Box::new(report))
     }
 
-    fn explain(&self, request: &ExplainRequest, admin: bool) -> Response {
+    fn explain(&self, request: &ExplainRequest, user: &str, admin: bool) -> Response {
         let deadline = (self.now)() + WORK_LIMIT;
-        let Some(_turn) = self.work.acquire(WORK_LIMIT) else {
+        let Some(_turn) = self.work.acquire(user, WORK_LIMIT) else {
             return Response::Refused(Refusal::Busy);
         };
         let snapshot = match self.snapshot() {
@@ -296,6 +300,7 @@ impl<S: Sources> Server<S> {
             now: &*self.now,
             deadline,
             hidden,
+            cut: Cell::new(false),
         }
     }
 

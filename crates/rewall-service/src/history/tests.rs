@@ -968,3 +968,65 @@ fn otro_archivo_en_la_misma_ruta_es_otra_entrada() {
     assert_eq!(entry(unsigned).diagnosis.program.identity, signed(None));
     assert_eq!(entry(trusted).count, 1);
 }
+
+/// F-03678ca73a: los números de lo propio no dicen cuántos bloqueos de otros usuarios ha habido en medio.
+#[test]
+fn los_numeros_no_cuentan_los_bloqueos_de_otros() {
+    let gap = |others: usize| {
+        let pc = Pc::new();
+        let mut history = pc.start();
+        let first = pc.block(&mut history, Some(ME), JAVA, "uno");
+        for number in 0..others {
+            pc.block(&mut history, Some(OTHER), &app(number), "uno");
+        }
+        pc.wait(MINUTE);
+        let second = pc.block(&mut history, Some(ME), CURL, "uno");
+        second.0 - first.0
+    };
+    assert_eq!(gap(0), gap(20));
+
+    // Tampoco si el reloj no avanza entre ellos.
+    let pc = Pc::new();
+    let mut history = pc.start();
+    let ids: Vec<BlockId> = (0..10)
+        .map(|i| pc.block(&mut history, Some(ME), &app(i), "uno"))
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[1] > pair[0]));
+    assert!(ids.windows(2).any(|pair| pair[1].0 - pair[0].0 > 1));
+}
+
+/// Con el reloj atrasado siguen sin contarlos: los números avanzan con él desde donde iban.
+#[test]
+fn con_el_reloj_atrasado_los_numeros_tampoco_cuentan_los_de_otros() {
+    let gap = |others: usize| {
+        let pc = Pc::new();
+        let mut history = pc.start();
+        let first = pc.block(&mut history, Some(ME), JAVA, "uno");
+        pc.set(TODAY - 60 * MINUTE);
+        pc.block(&mut history, Some(ME), CURL, "uno");
+        for number in 0..others {
+            pc.block(&mut history, Some(OTHER), &app(number), "uno");
+        }
+        pc.wait(MINUTE);
+        let last = pc.block(&mut history, Some(ME), &app(99), "uno");
+        last.0 - first.0
+    };
+    assert_eq!(gap(0), gap(20));
+
+    // Tampoco al arrancar con el reloj por detrás de lo guardado.
+    let gap = |others: usize| {
+        let pc = Pc::new();
+        let mut history = pc.start();
+        let first = pc.block(&mut history, Some(ME), JAVA, "uno");
+        history.close();
+        pc.set(TODAY - 60 * MINUTE);
+        let mut history = pc.start();
+        for number in 0..others {
+            pc.block(&mut history, Some(OTHER), &app(number), "uno");
+        }
+        pc.wait(MINUTE);
+        let last = pc.block(&mut history, Some(ME), CURL, "uno");
+        last.0 - first.0
+    };
+    assert_eq!(gap(1), gap(20));
+}

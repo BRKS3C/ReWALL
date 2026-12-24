@@ -62,7 +62,8 @@ impl Protected {
         let key = app_id_key(app_id);
         let file_in = |folder: &String| {
             let name = key.strip_prefix(folder.as_str());
-            name.is_some_and(|name| !name.contains('\\'))
+            // Con `:` es un flujo de algo que hay dentro, y en una carpeta de las que cualquiera escribe (F-8652ff186a).
+            name.is_some_and(|name| !name.contains(['\\', ':']))
         };
         self.trees.iter().any(|tree| key.starts_with(tree.as_str()))
             || self.folders.iter().any(file_in)
@@ -89,6 +90,8 @@ mod tests {
             format!("{windows}\\temp\\x.exe"),
             format!("{windows}\\system32\\spool\\drivers\\color\\x.exe"),
             format!("{program_files}-de-otro\\x.exe"),
+            // F-8652ff186a: un flujo de una carpeta en la que cualquiera escribe no es un archivo de System32.
+            format!("{windows}\\system32\\tasks:x.exe"),
             format!("{}\\x.exe", nt(var("TEMP"))),
         ] {
             assert!(!protected.contains(&path), "{path}");

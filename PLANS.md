@@ -399,6 +399,8 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     y al parar: si se va la luz, se pierde como mucho el último minuto. Lo cortado o corrupto se salta y se cuenta.
   - Si no cabe algo, se va el archivo más antiguo **del usuario que más ocupa**: otra cuenta no puede echar el
     historial de los demás con programas inventados.
+  - El número de un bloqueo es la hora (en unidades de 100 ns, sin retroceder): no dice cuántos de otros ha
+    habido en medio.
   - Con el disco lleno sigue en memoria (2 MiB) y se escribe cuando hay sitio.
   - **La carpeta** se crea de una vez con su dueño y su ACL. Si ya existe y no es exactamente así, o es un enlace,
     no se usa ni se toca: el historial queda solo en memoria, y `status` lo dirá (`StatusReport::history`; se lo
@@ -422,7 +424,8 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     de programa y los de `System32`), y de cada editor uno antes que el segundo de otro. **Límite que queda**: entre
     programas de una misma cuenta, uno sin firmar y fuera de esas carpetas puede quedarse sin explicar (se cuenta en
     `Health::unexplained`) o solo contado en el resumen mientras dure la inundación.
-  - Entregarlos a la bandeja le toca al prompt 28.
+  - Entregarlos a la bandeja le toca al prompt 28. Un aviso del sistema o de programa desconocido queda
+    pendiente para cada usuario que no lo haya recibido.
 - Desde la fase 3, gestiona las reglas: la configuración de ReWALL es la fuente de verdad y,
   al arrancar, el servicio **reconcilia** WFP con ella (crea lo que falte y borra lo suyo que
   sobre).
@@ -439,6 +442,8 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
   interactivo, y cada uno ve solo lo de sus programas y lo del sistema (D19).
 - **Límite conocido**: un programa malicioso con la misma cuenta del usuario podría manejar la
   ventana de ReWALL. Se documenta (ver D11).
+- Solo un trabajo caro (estado o explicar) a la vez, repartido entre usuarios: lo primero de cada uno va
+  antes que lo segundo de cualquiera.
 - Protocolo: JSON con prefijo de longitud y versión (D10), en `rewall-ipc`. Viajan datos, no
   frases: el idioma lo pone quien los enseña. El servicio nunca abre una ruta que le mande un
   cliente. Hecho en el prompt 21:

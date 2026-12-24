@@ -42,7 +42,10 @@
 //! De paso, como los nombres se abren tal cual dentro de su carpeta, `COM1.exe` es el archivo y
 //! no el puerto serie, y `..` o `:` (flujos de datos alternativos) no se aceptan.
 
-use std::os::windows::ffi::OsStrExt;
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::mem::offset_of;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 
@@ -55,10 +58,10 @@ use windows::Wdk::Storage::FileSystem::{
 };
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
-    ERROR_NOT_SUPPORTED, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
-    STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_COLLISION,
-    STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND, STATUS_OPLOCK_BREAK_IN_PROGRESS,
-    STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
+    ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE,
+    RtlNtStatusToDosError, STATUS_FILE_IS_A_DIRECTORY, STATUS_NOT_A_DIRECTORY,
+    STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND,
+    STATUS_OPLOCK_BREAK_IN_PROGRESS, STATUS_SHARING_VIOLATION, UNICODE_STRING, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
@@ -66,13 +69,13 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
     FILE_CASE_SENSITIVE_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_GENERIC_READ, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_NAME_NORMALIZED,
-    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileBasicInfo,
-    FileCaseSensitiveInfo, FileDispositionInfo, FileIdInfo, FileStandardInfo,
-    GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW, GetFileInformationByHandleEx, GetFileSizeEx,
-    GetFinalPathNameByHandleW, OPEN_EXISTING, ReadFile, SYNCHRONIZE, SetFileInformationByHandle,
-    VOLUME_NAME_DOS,
+    FILE_GENERIC_READ, FILE_ID_BOTH_DIR_INFO, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileBasicInfo,
+    FileCaseSensitiveInfo, FileDispositionInfo, FileIdBothDirectoryInfo,
+    FileIdBothDirectoryRestartInfo, FileIdInfo, FileStandardInfo, GETFINALPATHNAMEBYHANDLE_FLAGS,
+    GetDriveTypeW, GetFileInformationByHandleEx, GetFileSizeEx, GetFinalPathNameByHandleW,
+    OPEN_EXISTING, ReadFile, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
 };
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
@@ -189,7 +192,7 @@ pub(crate) enum Want {
 /// programas pueden leerlos, escribirlos, renombrarlos y borrarlos mientras ReWALL los mira. No
 /// hace falta impedirlo, porque nada vuelve a abrir la ruta por su nombre: lo que se lee, se lee
 /// del handle.
-const SHARE_ALL: FILE_SHARE_MODE =
+pub(crate) const SHARE_ALL: FILE_SHARE_MODE =
     FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
 
 /// Un elemento cuyo contenido se va a leer se abre sin `FILE_SHARE_WRITE`: mientras ReWALL lo
@@ -608,6 +611,12 @@ impl OwnedHandle {
     }
 }
 
+impl std::os::windows::io::AsRawHandle for OwnedHandle {
+    fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
+        self.0.0
+    }
+}
+
 impl From<OwnedHandle> for std::os::windows::io::OwnedHandle {
     fn from(handle: OwnedHandle) -> Self {
         let handle = std::mem::ManuallyDrop::new(handle);
@@ -734,8 +743,79 @@ pub(crate) fn remove_from_folder(folder: &Path, names: &[&str]) -> Result<bool, 
     Ok(removed || emptied)
 }
 
+/// Con lo que se piden de una vez los nombres de una carpeta: cabe de sobra la entrada más larga.
+const DIRECTORY_CHUNK: usize = 64 * 1024;
+
+/// Los nombres de lo que hay en una carpeta abierta con `FILE_LIST_DIRECTORY`, sin `.` ni `..`. Salen de su handle,
+/// no de su ruta.
+pub(crate) fn for_each_name(
+    folder: &OwnedHandle,
+    mut each: impl FnMut(&OsStr) -> io::Result<()>,
+) -> io::Result<()> {
+    // En palabras de 8 bytes, por la alineación de `FILE_ID_BOTH_DIR_INFO`.
+    let mut buffer = vec![0u64; DIRECTORY_CHUNK / 8];
+    let size = u32::try_from(DIRECTORY_CHUNK).unwrap_or(0);
+    let mut class = FileIdBothDirectoryRestartInfo;
+    loop {
+        // SAFETY: el handle es válido mientras viva `folder`; `buffer` es nuestro, está alineado a 8 y se pasa su
+        // tamaño en bytes.
+        let read = unsafe {
+            GetFileInformationByHandleEx(folder.raw(), class, buffer.as_mut_ptr().cast(), size)
+        };
+        if let Err(error) = read {
+            return match WIN32_ERROR::from_error(&error) {
+                Some(ERROR_NO_MORE_FILES) => Ok(()),
+                code => {
+                    let code = code.and_then(|code| i32::try_from(code.0).ok());
+                    Err(io::Error::from_raw_os_error(code.unwrap_or(-1)))
+                }
+            };
+        }
+        class = FileIdBothDirectoryInfo;
+        let bytes: Vec<u8> = buffer.iter().flat_map(|word| word.to_ne_bytes()).collect();
+        for name in directory_names(&bytes) {
+            each(&name)?;
+        }
+    }
+}
+
+/// Los nombres de una tanda de `FILE_ID_BOTH_DIR_INFO`. Un desplazamiento o un largo que no quepa la termina.
+fn directory_names(bytes: &[u8]) -> Vec<OsString> {
+    let mut names = Vec::new();
+    let mut entry = bytes;
+    loop {
+        let field = |at: usize| {
+            let value = entry.get(at..at + 4)?.try_into().ok()?;
+            usize::try_from(u32::from_ne_bytes(value)).ok()
+        };
+        let next = field(offset_of!(FILE_ID_BOTH_DIR_INFO, NextEntryOffset));
+        let length = field(offset_of!(FILE_ID_BOTH_DIR_INFO, FileNameLength));
+        let start = offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+        let name = length.and_then(|length| entry.get(start..start.checked_add(length)?));
+        let Some(name) = name else { break };
+        let name: Vec<u16> = name
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&unit| u16::from_ne_bytes(unit))
+            .collect();
+        let dot = u16::from(b'.');
+        if name != [dot] && name != [dot, dot] {
+            names.push(OsString::from_wide(&name));
+        }
+        match next
+            .filter(|&next| next > 0)
+            .and_then(|next| entry.get(next..))
+        {
+            Some(rest) => entry = rest,
+            None => break,
+        }
+    }
+    names
+}
+
 /// Marca para borrar al cerrarlo lo que se abrió, que no sea una carpeta con algo dentro.
-fn delete_on_close(handle: &OwnedHandle) -> Result<bool, OpenError> {
+pub(crate) fn delete_on_close(handle: &OwnedHandle) -> Result<bool, OpenError> {
     let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: el handle es válido mientras viva `handle` y se abrió con `DELETE`; `info` es nuestra y se pasa
     // su tamaño.

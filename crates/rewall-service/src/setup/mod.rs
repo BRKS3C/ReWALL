@@ -411,9 +411,9 @@ fn program_inside(folder: &Path, program: &Path) -> Option<String> {
     inside.then(|| name.into_owned())
 }
 
-/// ¿Está la carpeta de ReWALL? Es suya si la usa su servicio y, si no lo hay, si tiene alguno de sus programas
-/// o está vacía, que es lo que deja una instalación o una desinstalación cortada. Un enlace no lo es: lo de
-/// ReWALL es una carpeta.
+/// ¿Está la carpeta de ReWALL? Es suya si la usa su servicio y, si no lo hay, si tiene alguno de sus programas o
+/// el logo de sus avisos, que puede ser lo único que no se dejó borrar (F-ad527ec911), o está vacía, que es lo que
+/// deja una instalación o una desinstalación cortada. Un enlace no lo es: lo de ReWALL es una carpeta.
 fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> {
     let foreign = || SetupError::ForeignFolder(folder.to_owned());
     let kind = match fs::symlink_metadata(folder) {
@@ -425,8 +425,9 @@ fn has_folder(folder: &Path, used_by_service: bool) -> Result<bool, SetupError> 
         return Err(foreign());
     }
     let empty = || fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none());
-    let has_program = || PROGRAMS.iter().any(|name| folder.join(name).is_file());
-    if used_by_service || has_program() || empty() {
+    let mut files = PROGRAMS.iter().chain([&TOAST_ICON]);
+    let mut has_own = || files.any(|name| folder.join(name).is_file());
+    if used_by_service || has_own() || empty() {
         Ok(true)
     } else {
         Err(foreign())
@@ -568,6 +569,23 @@ mod tests {
         let setup = Setup::of_this_pc().unwrap();
         assert_eq!(setup.name, "ReWALL");
         assert!(setup.folder().ends_with(r"Program Files\ReWALL"));
+    }
+
+    /// F-ad527ec911: el logo de los avisos, abierto por otro, puede ser lo único que quede al desinstalar. La
+    /// carpeta sigue siendo de ReWALL, y repetir la orden la termina.
+    #[test]
+    fn la_carpeta_con_solo_el_logo_sigue_siendo_de_rewall() {
+        let folder = std::env::temp_dir().join(format!("ReWALL-logo-{}", std::process::id()));
+        fs::create_dir(&folder).expect("se crea");
+        fs::write(folder.join(TOAST_ICON), b"x").expect("se escribe");
+        assert!(matches!(has_folder(&folder, false), Ok(true)));
+        fs::write(folder.join("de-otro.txt"), b"x").expect("se escribe");
+        fs::remove_file(folder.join(TOAST_ICON)).expect("se quita");
+        assert!(matches!(
+            has_folder(&folder, false),
+            Err(SetupError::ForeignFolder(_))
+        ));
+        fs::remove_dir_all(&folder).expect("se limpia");
     }
 
     #[test]

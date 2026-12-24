@@ -50,7 +50,7 @@ pub use dll::restrict_dll_search;
 pub use files::read_local_file;
 pub use lang::ui_lang;
 pub use live::LiveProbe;
-pub use private_folder::{FolderOwner, PrivateFolder, folder_owner, program_data};
+pub use private_folder::{FolderOwner, HeldFolder, PrivateFolder, folder_owner, program_data};
 
 use rewall_model::{WindowsCode, WindowsError};
 use windows::Win32::Foundation::WIN32_ERROR;

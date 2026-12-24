@@ -12,20 +12,22 @@
 //!   lleva siempre a ella, y lo de dentro, que solo pueden haber creado SYSTEM y los administradores, se
 //!   puede abrir por su nombre.
 
+use std::ffi::OsStr;
+use std::io;
 use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
 
 use rewall_model::{FolderProblem, ProbeReason, ProbeSubject};
-use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 use windows::Win32::Storage::FileSystem::{
-    FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
+    DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
 };
 
 use crate::files::{
-    self, LocalPath, OpenError, Want, check_attributes, check_case_insensitive, create_folder,
-    open_child, windows_reason,
+    self, LocalPath, OpenError, SHARE_ALL, Want, check_attributes, check_case_insensitive,
+    create_folder, delete_on_close, open_child, windows_reason,
 };
 use crate::security::{SecurityDescriptor, dacl, is_trusted_owner, owner};
 use crate::{registry, win32_error};
@@ -170,20 +172,28 @@ pub fn folder_owner(path: &Path) -> Result<FolderOwner, ProbeReason> {
         let parent = parent.open_no_follow(FILE_READ_ATTRIBUTES, Want::Any)?;
         check_case_insensitive(parent.file())?;
         let access = FILE_ACCESS_RIGHTS(FILE_READ_ATTRIBUTES.0 | READ_CONTROL.0);
-        let folder = OwnedHandle::from(existing(parent.file(), &name, access, SHARE)?);
-        let owner = owner(&folder).map_err(|error| windows_reason(&error))?;
-        let dacl = dacl(&folder).map_err(|error| windows_reason(&error))?;
-        Ok(
-            match (is_trusted_owner(&owner), is_expected(&dacl, ENTRIES)) {
-                (true, true) => FolderOwner::Rewall,
-                (true, false) => FolderOwner::System,
-                (false, _) => FolderOwner::Other,
-            },
-        )
+        owner_of(&existing(parent.file(), &name, access, SHARE)?)
     });
-    match result {
-        Ok(owner) => Ok(owner),
-        Err(FolderProblem::Unavailable { reason }) => match reason {
+    result.or_else(unopened)
+}
+
+/// De quién es una carpeta abierta con `READ_CONTROL`.
+fn owner_of(folder: &files::OwnedHandle) -> Result<FolderOwner, FolderProblem> {
+    let owner = owner(folder).map_err(|error| windows_reason(&error))?;
+    let dacl = dacl(folder).map_err(|error| windows_reason(&error))?;
+    Ok(
+        match (is_trusted_owner(&owner), is_expected(&dacl, ENTRIES)) {
+            (true, true) => FolderOwner::Rewall,
+            (true, false) => FolderOwner::System,
+            (false, _) => FolderOwner::Other,
+        },
+    )
+}
+
+/// Lo que es algo que no se ha podido abrir como carpeta: nada, o de otro.
+fn unopened(problem: FolderProblem) -> Result<FolderOwner, ProbeReason> {
+    match problem {
+        FolderProblem::Unavailable { reason } => match reason {
             ProbeReason::NotFound => Ok(FolderOwner::Missing),
             // En la de ReWALL siempre entran los administradores, y ningún usuario puede tener un oplock.
             ProbeReason::Oplock => Ok(FolderOwner::Other),
@@ -192,19 +202,107 @@ pub fn folder_owner(path: &Path) -> Result<FolderOwner, ProbeReason> {
             }
             reason => Err(reason),
         },
-        Err(
-            FolderProblem::NotAFolder
-            | FolderProblem::ForeignOwner
-            | FolderProblem::OtherPermissions,
-        ) => Ok(FolderOwner::Other),
+        FolderProblem::NotAFolder
+        | FolderProblem::ForeignOwner
+        | FolderProblem::OtherPermissions => Ok(FolderOwner::Other),
     }
+}
+
+/// Una carpeta que puede ser de ReWALL, abierta para borrar lo suyo al desinstalar. Mientras vive no se puede
+/// borrar ni cambiar de nombre. Lo de dentro se borra por su handle, abierto relativo al de la carpeta: si la
+/// convierten en un enlace (vaciándola y poniéndole un punto de montaje, que eso no lo impide tenerla abierta),
+/// Windows no lo sigue desde un handle que ya tiene, y no se borra nada de fuera (F-b67d5bcbe4).
+pub struct HeldFolder {
+    path: PathBuf,
+    folder: files::OwnedHandle,
+}
+
+impl HeldFolder {
+    /// `None` si no hay nada, o no es una carpeta de verdad en la que se pueda entrar.
+    pub fn open(path: &Path) -> Result<Option<Self>, ProbeReason> {
+        let access = FILE_ACCESS_RIGHTS(ACCESS.0 | DELETE.0);
+        let result = split(path).and_then(|(parent, name)| {
+            let parent = parent.open_no_follow(FILE_READ_ATTRIBUTES, Want::Any)?;
+            check_case_insensitive(parent.file())?;
+            let folder = existing(parent.file(), &name, access, SHARE)?;
+            check_case_insensitive(&folder)?;
+            Ok(folder)
+        });
+        match result {
+            Ok(folder) => Ok(Some(Self {
+                path: path.to_owned(),
+                folder,
+            })),
+            Err(problem) => unopened(problem).map(|_| None),
+        }
+    }
+
+    /// De quién es esta, no lo que ahora haya en su ruta.
+    pub fn owner(&self) -> Result<FolderOwner, ProbeReason> {
+        owner_of(&self.folder).or_else(unopened)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Los nombres de lo que hay en ella, por su handle y no por su ruta: si la convierten en un enlace, siguen
+    /// siendo los suyos.
+    pub fn for_each_name(&self, each: impl FnMut(&OsStr) -> io::Result<()>) -> io::Result<()> {
+        files::for_each_name(&self.folder, each)
+    }
+
+    /// Borra el archivo `name` de la carpeta. `false` si no es un archivo, sino una carpeta o un enlace: no se toca.
+    pub fn remove_file(&self, name: &str) -> io::Result<bool> {
+        if name.contains(['\\', '/', ':']) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let wide: Vec<u16> = name.encode_utf16().collect();
+        let access = FILE_ACCESS_RIGHTS(DELETE.0 | FILE_READ_ATTRIBUTES.0);
+        let file = open_child(&self.folder, &wide, access, SHARE_ALL).map_err(io_error)?;
+        match check_attributes(&file) {
+            Ok(attributes) if attributes & FILE_ATTRIBUTE_DIRECTORY.0 == 0 => {
+                delete_on_close(&file).map_err(io_error)
+            }
+            Ok(_) | Err(OpenError::Link | OpenError::Offline | OpenError::Reparse(_)) => Ok(false),
+            Err(error) => Err(io_error(error)),
+        }
+    }
+
+    /// Marca la carpeta para borrarla al soltarla. Falla si tiene algo.
+    pub fn remove_if_empty(&self) -> io::Result<()> {
+        delete_on_close(&self.folder).map(drop).map_err(io_error)
+    }
+}
+
+/// El error de Windows, con su número.
+fn io_error(error: OpenError) -> io::Error {
+    let code = match error {
+        OpenError::Win32(code) => code,
+        OpenError::InUse => ERROR_SHARING_VIOLATION,
+        OpenError::NotFound => return io::ErrorKind::NotFound.into(),
+        other => return io::Error::other(format!("{other:?}")),
+    };
+    i32::try_from(code.0).map_or_else(
+        |_| io::ErrorKind::Other.into(),
+        io::Error::from_raw_os_error,
+    )
 }
 
 /// Con administrador, y la carpeta de otro usuario, en `tests/admin/historial.rs`.
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::fs::{self, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
     use std::process::Command;
+
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
 
     use super::*;
     use crate::files::tests::TempTree;
@@ -320,6 +418,114 @@ mod tests {
         fs::write(&file, b"x").unwrap();
         assert_eq!(open(&file).unwrap_err(), FolderProblem::NotAFolder);
         assert_eq!(folder_owner(&file), Ok(FolderOwner::Other));
+    }
+
+    /// Pone un punto de montaje sobre una carpeta vacía que ya existe: basta con escribir sus atributos, así que
+    /// tenerla abierta no lo impide.
+    fn mount_over(folder: &Path, target: &Path) {
+        let file = OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES.0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(folder)
+            .expect("se abre para escribir sus atributos");
+        let name: Vec<u16> = format!(r"\??\{}", target.display())
+            .encode_utf16()
+            .collect();
+        let bytes = u16::try_from(name.len() * 2).expect("cabe");
+        // REPARSE_DATA_BUFFER de un punto de montaje: el destino y un nombre visible vacío, con sus ceros.
+        let header = [0, bytes, bytes + 2, 0];
+        let words: Vec<u16> = header.into_iter().chain(name).chain([0, 0]).collect();
+        let length = u16::try_from(words.len() * 2).expect("cabe");
+        let mut data = 0xA000_0003u32.to_le_bytes().to_vec();
+        data.extend(
+            [length, 0]
+                .iter()
+                .chain(&words)
+                .flat_map(|w| w.to_le_bytes()),
+        );
+        let size = u32::try_from(data.len()).expect("cabe");
+        let mut returned = 0;
+        // SAFETY: el handle vive con `file`; `data` es nuestro y se pasa su tamaño; no hay salida.
+        unsafe {
+            DeviceIoControl(
+                HANDLE(file.as_raw_handle()),
+                FSCTL_SET_REPARSE_POINT,
+                Some(data.as_ptr().cast()),
+                size,
+                None,
+                0,
+                Some(&mut returned),
+                None,
+            )
+        }
+        .expect("se pone el punto de montaje");
+    }
+
+    fn names(held: &HeldFolder) -> Vec<String> {
+        let mut names = Vec::new();
+        held.for_each_name(|name| {
+            names.push(name.to_string_lossy().into_owned());
+            Ok(())
+        })
+        .expect("se enumera");
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn retenida_no_se_cambia_y_no_sigue_un_enlace_puesto_despues() {
+        let tree = TempTree::new("privada-retenida");
+        let path = tree.root.join("ReWALL");
+        let outside = tree.root.join("de-otro");
+        fs::create_dir(&path).unwrap();
+        fs::create_dir(&outside).unwrap();
+        let precious = outside.join("history-1.jsonl");
+        fs::write(&precious, b"x").unwrap();
+
+        let held = HeldFolder::open(&path).expect("se abre").expect("existe");
+        assert!(fs::rename(&path, tree.root.join("otra")).is_err());
+        assert!(fs::remove_dir(&path).is_err());
+        mount_over(&path, &outside);
+        assert!(
+            path.join("history-1.jsonl").exists(),
+            "la ruta ya lleva fuera"
+        );
+        assert_eq!(
+            names(&held),
+            Vec::<String>::new(),
+            "los nombres son los suyos, no los de fuera"
+        );
+        assert!(held.remove_file("history-1.jsonl").is_err());
+        assert!(precious.exists());
+        // Se quita el enlace, no aquello a lo que lleva.
+        held.remove_if_empty().expect("se borra");
+        drop(held);
+        assert!(!path.exists() && precious.exists());
+    }
+
+    #[test]
+    fn de_lo_retenido_solo_se_borran_archivos() {
+        let tree = TempTree::new("privada-borrar");
+        let path = tree.root.join("ReWALL");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("uno"), b"x").unwrap();
+        fs::create_dir(path.join("carpeta")).unwrap();
+        junction(&path.join("enlace"), &tree.root);
+        let held = HeldFolder::open(&path).expect("se abre").expect("existe");
+        assert_eq!(names(&held), ["carpeta", "enlace", "uno"]);
+        assert!(held.remove_file("uno").expect("se borra"));
+        assert!(!held.remove_file("carpeta").expect("no se toca"));
+        assert!(!held.remove_file("enlace").expect("no se toca"));
+        assert!(held.remove_file("no-hay").is_err());
+        assert!(held.remove_file(r"carpeta\uno").is_err());
+        assert!(held.remove_if_empty().is_err(), "quedan cosas");
+        assert!(path.join("carpeta").is_dir() && !path.join("uno").exists());
+        fs::remove_dir(path.join("enlace")).unwrap();
+        assert!(matches!(
+            HeldFolder::open(&tree.root.join("nada")),
+            Ok(None)
+        ));
+        assert!(matches!(HeldFolder::open(&tree.file), Ok(None)));
     }
 
     #[test]
