@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, SetProcessWorkingSetSize,
 };
-use windows::core::{HSTRING, PWSTR, w};
+use windows::core::{HSTRING, PWSTR};
 
 use crate::token::Token;
 
