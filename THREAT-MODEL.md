@@ -475,8 +475,11 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-sys/src/pipe/client.rs` `PipeClient::connect`, `open` (`SECURITY_IDENTIFICATION`);
     `crates/rewall-sys/src/pipe/endpoint.rs` `Endpoint::check_server`;
     `crates/rewall-sys/src/pipe/security.rs` `is_trusted_owner`.
-  - I56 Nadie impide los cambios abriendo `rewall-ui.exe` en exclusiva: el servicio la mantiene abierta
-    mientras funciona. Enforced: `crates/rewall-sys/src/pipe/verify.rs` `Installation` (`_held`).
+  - I56 Nadie impide los cambios abriendo `rewall-ui.exe` en exclusiva: la instalación la tiene abierta
+    desde que la escribe hasta que arranca el servicio, y el servicio la mantiene abierta mientras
+    funciona. Si no puede abrirla, sigue intentándolo y `status` lo dice. Enforced:
+    `crates/rewall-sys/src/pipe/verify.rs` `Installation` (`held`, `keep_trying`);
+    `crates/rewall-service/src/setup/mod.rs` `write_new`; `crates/rewall-service/src/lib.rs` `serve`.
   - I57 La memoria y el `OVERLAPPED` de una operación viven hasta que Windows la suelta, también si se
     cancela, y los handles se liberan con `Drop`. Enforced: `crates/rewall-sys/src/pipe/stream.rs`
     `Stream::run`, `Stream::collect`, `Drop for Stream`.

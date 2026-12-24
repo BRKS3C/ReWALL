@@ -120,6 +120,10 @@ pub struct StatusReport {
     /// El historial del servicio. `None` si no se le ha preguntado.
     #[serde(default)]
     pub history: Option<HistoryStatus>,
+    /// El servicio no ha podido abrir `rewall-ui.exe` (no está, o la tienen en exclusiva): mientras
+    /// tanto puede que no se pueda silenciar ni arrancar la interfaz. `false` si no se le ha preguntado.
+    #[serde(default)]
+    pub ui_unheld: bool,
     /// Dueños que no se comprobaron por pasar de [`MAX_CHECKED_OWNERS`].
     #[serde(default)]
     pub unchecked_owners: usize,
@@ -342,6 +346,7 @@ pub fn status_report(
         top_windows_weight,
         events: None,
         history: None,
+        ui_unheld: false,
         unchecked_owners,
         uncached_answers: usize::try_from(cached.not_stored()).unwrap_or(usize::MAX),
     }
@@ -536,6 +541,12 @@ pub fn render_status_text(report: &StatusReport, lang: Lang) -> String {
         "    ",
         &texts::events(lang, report.events.as_ref()),
     );
+
+    // Lo que el servicio no consigue proteger (I56).
+    if report.ui_unheld {
+        heading(&mut out, texts::ui_unheld_heading(lang));
+        paragraph(&mut out, "    ", texts::ui_unheld(lang));
+    }
 
     // Historial del servicio (R17).
     if let Some(history) = &report.history {

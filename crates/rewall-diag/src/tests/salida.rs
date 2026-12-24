@@ -479,6 +479,36 @@ fn status_dice_como_esta_el_historial() {
     assert!(full.ends_with(": Espacio en disco insuficiente."), "{full}");
 }
 
+/// F-76ce55b268: `status` dice si el servicio no ha podido abrir la interfaz, en los dos idiomas. Si la tiene,
+/// no dice nada.
+#[test]
+fn status_dice_si_no_se_ha_podido_coger_la_interfaz() {
+    let probe = FakeProbe::with_files(&[JAVA_DOS]);
+    let mut report = status_report(&orphan_snapshot(), &probe, StateSource::Live);
+    let text = |report: &StatusReport, lang| {
+        let text = render_status_text(report, lang);
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert!(!text(&report, Lang::Es).contains("rewall-ui.exe"));
+    let json = render_status_json(&report, Lang::Es).unwrap();
+    assert!(!json.contains("ui_unheld"), "{json}");
+
+    report.ui_unheld = true;
+    let spanish = text(&report, Lang::Es);
+    assert!(
+        spanish.contains("no ha podido abrir rewall-ui.exe"),
+        "{spanish}"
+    );
+    let english = text(&report, Lang::En);
+    assert!(
+        english.contains("could not open rewall-ui.exe"),
+        "{english}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&render_status_json(&report, Lang::En).unwrap()).unwrap();
+    assert_eq!(json["ui_unheld"], serde_json::Value::Bool(true));
+}
+
 /// Revisión de la rama (prompt 14d, W5): en una copia manipulada, miles de proveedores pueden
 /// llevar la misma clave (WFP no lo permite), y cada uno volvía a recorrer todos los filtros de
 /// esa clave. Se queda el primero, como en los índices de la foto.

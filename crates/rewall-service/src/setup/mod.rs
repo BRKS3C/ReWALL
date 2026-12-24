@@ -10,7 +10,7 @@
 
 mod error;
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -182,8 +182,14 @@ fn build(made: &mut Made<'_>, lang: Lang) -> Result<(), SetupError> {
         },
     })?;
     made.folder = true;
+    // La interfaz se queda cogida hasta que el servicio tiene la suya: nadie llega a abrirla en exclusiva (I56).
+    let mut held = None;
     for (path, bytes) in programs {
-        write_new(&path, &bytes).map_err(|error| SetupError::Write { path, error })?;
+        let ui = path.ends_with(UI_PROGRAM);
+        let file = write_new(&path, &bytes).map_err(|error| SetupError::Write { path, error })?;
+        if ui {
+            held = Some(file);
+        }
     }
     let icon = setup.folder.join(TOAST_ICON);
     write_new(&icon, TOAST_ICON_BYTES).map_err(|error| SetupError::Write {
@@ -215,6 +221,7 @@ fn build(made: &mut Made<'_>, lang: Lang) -> Result<(), SetupError> {
     let service = made.service.insert(Service::create(&new)?);
     service.configure(&new)?;
     service.start(SERVICE_LIMIT)?;
+    drop(held);
     let command = quoted(&setup.folder.join(UI_PROGRAM))?;
     set_autostart(&setup.name, &command).map_err(SetupError::Autostart)?;
     Ok(())
@@ -227,11 +234,14 @@ fn description(lang: Lang) -> &'static str {
     )
 }
 
-/// Un archivo nuevo, entero en el disco al volver.
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Un archivo nuevo, entero en el disco al volver, y abierto para leer: mientras se tenga, nadie puede abrirlo
+/// en exclusiva.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<File> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    file.sync_all()?;
+    // Antes de soltar el de escritura: así no queda hueco.
+    File::open(path)
 }
 
 impl Made<'_> {
@@ -505,6 +515,26 @@ fn insist<T>(limit: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> io:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F-76ce55b268: desde que se escribe, y mientras se tenga lo que devuelve, nadie puede abrirlo en
+    /// exclusiva. Así llega cogida la interfaz hasta que la coge el servicio.
+    #[test]
+    fn un_programa_recien_escrito_no_se_puede_acaparar() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let folder =
+            std::env::temp_dir().join(format!("ReWALL-test-escrito-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(UI_PROGRAM);
+        let exclusive = || OpenOptions::new().read(true).share_mode(0).open(&path);
+        let held = write_new(&path, b"interfaz").unwrap();
+        let taken = exclusive().is_ok();
+        drop(held);
+        let free = exclusive().is_ok();
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(!taken, "se ha podido acaparar");
+        assert!(free);
+    }
 
     #[test]
     fn solo_es_nuestro_el_servicio_que_ejecuta_nuestro_programa() {

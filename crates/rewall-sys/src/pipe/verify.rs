@@ -5,6 +5,9 @@ use std::marker::PhantomData;
 use std::mem::size_of;
 use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, Weak};
+use std::thread;
+use std::time::Duration;
 
 use rewall_model::{ProbeError, ProbeReason, ProbeSubject, Signature};
 use windows::Win32::Storage::FileSystem::{
@@ -28,6 +31,10 @@ pub const UI_PROGRAM: &str = "rewall-ui.exe";
 /// La sesión de los servicios: ahí nunca hay un usuario.
 const SERVICES_SESSION: u32 = 0;
 
+/// Cada cuánto se vuelve a intentar abrir la interfaz si no se ha podido: poco, para que quien la
+/// acapara no llegue a hacerlo otra vez.
+const RETRY: Duration = Duration::from_millis(250);
+
 /// Dónde está instalado ReWALL y cómo está firmado.
 #[derive(Debug)]
 pub struct Installation {
@@ -36,8 +43,8 @@ pub struct Installation {
     /// abriera sin compartirla no se la dejaría abrir a nadie más: ni a [`Peer::verify_ui`] ni a Windows,
     /// para arrancarla. Con un lector ya dentro, Windows no le deja. No impide renombrarla ni borrarla.
     ///
-    /// `None` si no se pudo abrir, por ejemplo porque no está.
-    _held: Option<OwnedHandle>,
+    /// Vacía mientras no se pueda abrir (no está, o la tienen en exclusiva): se sigue intentando.
+    held: Arc<OnceLock<OwnedHandle>>,
     /// La firma de este programa, que es la que tiene que llevar la interfaz.
     own: Verified,
 }
@@ -67,16 +74,59 @@ impl Installation {
             .open_no_follow(FILE_GENERIC_READ, Want::File)
             .map_err(|error| probe_error(what, error))?;
         let ui = folder.join(UI_PROGRAM);
-        let held = LocalPath::new(&ui, &ProbeSubject::AnyIdentity)
-            .ok()
-            .and_then(|ui| ui.open_no_follow(FILE_GENERIC_READ, Want::File).ok())
-            .map(OpenedPath::into_file);
+        let held = Arc::new(OnceLock::new());
+        match open_to_hold(&ui) {
+            Some(file) => {
+                let _ = held.set(file);
+            }
+            None => keep_trying(ui.clone(), Arc::downgrade(&held)),
+        }
         Ok(Self {
             ui,
-            _held: held,
+            held,
             own: signature::verify_file(local.as_pcwstr(), opened.file()),
         })
     }
+
+    /// Para saber si la interfaz está cogida, sin retenerla.
+    pub fn ui_hold(&self) -> UiHold {
+        UiHold(Arc::downgrade(&self.held))
+    }
+}
+
+/// Si una [`Installation`] tiene abierta la interfaz.
+#[derive(Debug, Clone)]
+pub struct UiHold(Weak<OnceLock<OwnedHandle>>);
+
+impl UiHold {
+    /// `false` si no se ha podido abrir (todavía), o si ya no hay instalación.
+    pub fn is_held(&self) -> bool {
+        self.0.upgrade().is_some_and(|held| held.get().is_some())
+    }
+}
+
+fn open_to_hold(ui: &Path) -> Option<OwnedHandle> {
+    LocalPath::new(ui, &ProbeSubject::AnyIdentity)
+        .ok()
+        .and_then(|ui| ui.open_no_follow(FILE_GENERIC_READ, Want::File).ok())
+        .map(OpenedPath::into_file)
+}
+
+/// Sigue intentando abrir `ui` hasta que lo consigue o se suelta la instalación. Si no se puede crear el
+/// hilo, se queda sin coger, y así se dice.
+fn keep_trying(ui: PathBuf, held: Weak<OnceLock<OwnedHandle>>) {
+    let _ = thread::Builder::new().name("ui".to_owned()).spawn(move || {
+        loop {
+            thread::sleep(RETRY);
+            let Some(held) = held.upgrade() else {
+                return;
+            };
+            if let Some(file) = open_to_hold(&ui) {
+                let _ = held.set(file);
+                return;
+            }
+        }
+    });
 }
 
 fn this_program() -> Result<PathBuf, ProbeError> {

@@ -42,6 +42,7 @@ fn status() -> StatusReport {
             sublayers: vec!["a".into(), "b".into()],
         }],
         top_windows_weight: Some(0x8000),
+        ui_unheld: true,
         events: Some(EventCollection::Unknown {
             reason: WfpReason::Api {
                 call: "FwpmEngineGetOption0".into(),

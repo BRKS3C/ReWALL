@@ -396,6 +396,8 @@ pub(crate) struct StatusJson<'a> {
     /// Solo si se le ha preguntado al servicio.
     #[serde(skip_serializing_if = "Option::is_none")]
     history: Option<HistoryStatusJson>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ui_unheld: bool,
     unchecked_owners: usize,
     uncached_answers: usize,
 }
@@ -410,6 +412,7 @@ impl<'a> StatusJson<'a> {
             top_windows_weight,
             events,
             history,
+            ui_unheld,
             unchecked_owners,
             uncached_answers,
         } = report;
@@ -427,6 +430,7 @@ impl<'a> StatusJson<'a> {
             top_windows_weight: *top_windows_weight,
             events: events.as_ref().map(|e| EventCollectionJson::new(e, lang)),
             history: history.as_ref().map(|h| HistoryStatusJson::new(h, lang)),
+            ui_unheld: *ui_unheld,
             unchecked_owners: *unchecked_owners,
             uncached_answers: *uncached_answers,
         }

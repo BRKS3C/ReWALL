@@ -412,6 +412,20 @@ pub(crate) fn history_problem(lang: Lang, problem: &HistoryProblem) -> String {
     }
 }
 
+pub(crate) fn ui_unheld_heading(lang: Lang) -> &'static str {
+    lang.pick("La interfaz", "The interface")
+}
+
+pub(crate) fn ui_unheld(lang: Lang) -> &'static str {
+    lang.pick(
+        "El servicio no ha podido abrir rewall-ui.exe: no está, o otro programa lo tiene abierto en \
+         exclusiva. Mientras tanto puede que no se pueda silenciar ni arrancar la interfaz. Se sigue \
+         intentando.",
+        "The service could not open rewall-ui.exe: it is missing, or another program holds it \
+         exclusively. Meanwhile muting, or starting the interface, may not work. It keeps trying.",
+    )
+}
+
 pub(crate) fn history(lang: Lang, history: &HistoryStatus) -> Vec<String> {
     let HistoryStatus {
         problem,
