@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-24
 - **Rama**: `fix/auditoria-identidad-vigilancia`
-- **Commit probado**: `d0c362c`
+- **Commit probado**: `61f9aa6`
 - **Qué cambia**: prompt 34e. Arregla siete hallazgos de la auditoría de la fase 2: la identidad de un
   programa bloqueado queda atada al archivo y no a su ruta, se lee en un hilo aparte, y los avisos y el
   historial ya no esperan a que paren los descartes. El detalle de cada hallazgo está en el `FINAL-REPORT.md`
