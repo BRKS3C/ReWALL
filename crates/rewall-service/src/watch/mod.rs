@@ -373,13 +373,14 @@ impl Watcher<'_> {
         {
             return *seen;
         }
+        // La hora, antes de mirar: de un descarte que pase mientras tanto, no vale.
+        let clock = self.system.utc_now();
         let probe = self.probe.at(now);
         let path = probe.nt_to_dos_path(app).ok().flatten();
         let seen = path.and_then(|path| probe.file_stamp(&path).ok());
         if session.looked.len() >= MAX_LOOKED {
             session.looked.clear();
         }
-        let clock = self.system.utc_now();
         session.looked.insert(key, (now, clock, seen));
         seen
     }
