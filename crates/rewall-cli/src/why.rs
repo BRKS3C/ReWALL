@@ -118,12 +118,14 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         }
     };
 
-    let (chosen, others, hidden) = match resolve(arg, sys, &snapshot, &events, copy.is_some()) {
+    let found = resolve(arg, sys, &snapshot, &events, copy.is_some());
+    let (chosen, others, hidden, unchecked) = match found {
         Resolution::One {
             chosen,
             others,
             more,
-        } => (chosen, others, more),
+            unchecked,
+        } => (chosen, others, more, unchecked),
         Resolution::Ambiguous {
             name,
             candidates,
@@ -156,7 +158,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
     }
     let diagnosis = explain_program(&snapshot, &query, sys.probe());
     // Lo que sabe la CLI y no el diagnóstico: de dónde sale el programa y qué se ha analizado.
-    let mut extra_notes = program_notes(io.lang, &chosen, &others, hidden);
+    let mut extra_notes = program_notes(io.lang, &chosen, &others, hidden, &unchecked);
     // El kernel escribe en minúsculas letras que la ruta elegida deja (la `Ñ`): se comparan con
     // `app_id_key` (auditoría de la fase 1, X-e45e7450ad).
     let chosen_key = app_id_key(&chosen.nt_path);
@@ -185,8 +187,25 @@ fn program_notes(
     chosen: &Candidate,
     others: &[Candidate],
     hidden: usize,
+    unchecked: &[String],
 ) -> Vec<String> {
     let mut notes = Vec::new();
+    if !unchecked.is_empty() {
+        let listed: Vec<&str> = unchecked
+            .iter()
+            .take(MAX_OTHERS)
+            .map(String::as_str)
+            .collect();
+        notes.push(texts::unchecked_note(
+            lang,
+            exe_of(&chosen.nt_path),
+            &listed,
+            unchecked.len() - listed.len(),
+        ));
+        if listed.iter().any(|p| quote(p).is_none()) {
+            add_note(&mut notes, texts::not_copyable(lang));
+        }
+    }
     if let Some(local) = &chosen.local_nt_path {
         notes.push(texts::copy_path_note(lang, &chosen.nt_path, local));
     }
@@ -282,12 +301,13 @@ fn program_from_service(
         .filter_map(|entry| entry.diagnosis.program.nt_path.clone())
         .collect();
     let found = resolve_with_history(arg, sys, &snapshot, &events, &blocked, false);
-    let (chosen, others, hidden) = match found {
+    let (chosen, others, hidden, unchecked) = match found {
         Resolution::One {
             chosen,
             others,
             more,
-        } => (chosen, others, more),
+            unchecked,
+        } => (chosen, others, more, unchecked),
         Resolution::Ambiguous {
             name,
             candidates,
@@ -336,7 +356,7 @@ fn program_from_service(
     let package = diagnosis.program.package_sid.take();
     diagnosis.program = describe_program(Some(&chosen.nt_path), package.as_deref(), sys.probe());
 
-    let mut notes = program_notes(io.lang, &chosen, &others, hidden);
+    let mut notes = program_notes(io.lang, &chosen, &others, hidden, &unchecked);
     let key = app_id_key(&chosen.nt_path);
     let drops: u64 = log
         .entries

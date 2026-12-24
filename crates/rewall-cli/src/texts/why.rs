@@ -140,6 +140,21 @@ pub(crate) fn chosen_by_name_note(lang: Lang, origins: &[Origin]) -> String {
     )
 }
 
+/// `listed`: las entradas que no se pudieron comprobar. `more`: cuántas hay además.
+pub(crate) fn unchecked_note(lang: Lang, exe: &str, listed: &[&str], more: usize) -> String {
+    let mut listed = listed.join("; ");
+    if more > 0 {
+        listed.push_str(&tr!(lang, " y {more} más", " and {more} more"));
+    }
+    tr!(
+        lang,
+        "No se ha podido comprobar si existe {listed}. Windows lo busca ahí, así que puede \
+         ejecutar ese {exe} y no el que se explica aquí. Para explicarlo, pasa su ruta.",
+        "Could not check whether {listed} exists. Windows looks there, so it may run that {exe} \
+         and not the one explained here. To explain it, give its path."
+    )
+}
+
 /// `listed`: los otros que se citan. `more`: cuántos hay además.
 pub(crate) fn same_name_note(
     lang: Lang,

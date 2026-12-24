@@ -13,6 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -21,8 +22,8 @@ use rewall_cli::{EventSource, Next, ServiceError, System, SystemError, exit, run
 use rewall_diag::{Case, StatusReport, Verdict};
 use rewall_ipc::{BlockEntry, HistoryPage, QueryRequest, Refusal, Response};
 use rewall_model::{
-    Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProgramIdentity,
-    ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
+    Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProbeReason,
+    ProbeSubject, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
 };
 use rewall_service::setup::{Failure, SetupError};
 
@@ -64,6 +65,10 @@ pub(crate) struct FakeSystem {
     pub(crate) service_fails: RefCell<Option<SetupError>>,
     /// El servicio en marcha; sin él, no lo está.
     pub(crate) served: Option<Served>,
+    /// El `PATH`; sin él, el de siempre.
+    pub(crate) path_var: Option<OsString>,
+    /// Las rutas de "App Paths".
+    pub(crate) app_paths: Vec<PathBuf>,
 }
 
 /// Un servicio falso: contesta con esto.
@@ -140,6 +145,8 @@ impl FakeSystem {
 #[derive(Default)]
 pub(crate) struct CountingProbe {
     uninstall_reads: Cell<usize>,
+    /// Archivos de los que no se sabe si existen: tras un enlace.
+    unknowable: Vec<PathBuf>,
 }
 
 impl SystemProbe for CountingProbe {
@@ -150,6 +157,14 @@ impl SystemProbe for CountingProbe {
         Ok(None)
     }
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
+        if self.unknowable.iter().any(|p| p == path) {
+            return Err(ProbeError {
+                what: ProbeSubject::Exists {
+                    path: path.display().to_string(),
+                },
+                reason: ProbeReason::Link,
+            });
+        }
         AfterUninstall.file_exists(path)
     }
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
@@ -221,7 +236,11 @@ impl System for FakeSystem {
 
     fn env_var(&self, name: &str) -> Option<OsString> {
         (name == "PATH").then(|| {
-            OsString::from(r"C:\Windows\System32;C:\Windows;C:\Program Files\Java\jdk-21\bin")
+            self.path_var.clone().unwrap_or_else(|| {
+                OsString::from(
+                    r"C:\Windows\System32;C:\Windows;C:\Program Files\Java\jdk-21\bin",
+                )
+            })
         })
     }
 
@@ -230,7 +249,7 @@ impl System for FakeSystem {
     }
 
     fn app_paths(&self, _exe_name: &str) -> Vec<PathBuf> {
-        Vec::new()
+        self.app_paths.clone()
     }
 
     /// `C:` es `\device\harddiskvolume2`, como en el fixture; solo si el archivo existe.
@@ -1116,4 +1135,49 @@ fn una_orden_para_copiar_no_lleva_lo_que_la_consola_evaluaria() {
         "{}",
         r.out
     );
+}
+
+/// `F-91dd023c64`: de una entrada del `PATH` (o de "App Paths") que no se puede comprobar no se
+/// sabe si tiene el programa. No es lo mismo que no tenerlo: Windows puede ejecutar ese y no el
+/// que se explica, y hay que decirlo (G2).
+#[test]
+fn una_entrada_que_no_se_puede_comprobar_se_avisa() {
+    const UNKNOWN: &str = r"C:\Enlazada\java.exe";
+    const JAVA_DIR: &str = r"C:\Program Files\Java\jdk-21\bin";
+    let sys = |path_var: &str, app_paths: &[&str]| FakeSystem {
+        path_var: Some(OsString::from(path_var)),
+        app_paths: app_paths.iter().map(PathBuf::from).collect(),
+        probe: CountingProbe {
+            unknowable: vec![PathBuf::from(UNKNOWN)],
+            ..CountingProbe::default()
+        },
+        ..FakeSystem::default()
+    };
+    let why = |sys: &FakeSystem| {
+        let r = rewall(sys, &["why", "java", "--state", STATE]);
+        assert_eq!(r.code, exit::OK, "{}", r.err);
+        flat(&r.out)
+    };
+    let warned = |text: &str| {
+        text.contains("No se ha podido comprobar") && text.contains(UNKNOWN)
+    };
+
+    let before = why(&sys(&format!(r"C:\Enlazada;{JAVA_DIR}"), &[]));
+    assert!(warned(&before), "{before}");
+    let registered = why(&sys(JAVA_DIR, &[UNKNOWN]));
+    assert!(warned(&registered), "{registered}");
+    // Detrás de la elegida, Windows no llega a mirarla.
+    let after = why(&sys(&format!(r"{JAVA_DIR};C:\Enlazada"), &[]));
+    assert!(!after.contains("No se ha podido comprobar"), "{after}");
+    assert!(!after.contains(UNKNOWN), "{after}");
+
+    // Una carpeta que no es Unicode no se puede convertir en otra con otro nombre.
+    let mut dir: Vec<u16> = r"C:\x".encode_utf16().collect();
+    dir.push(0xD800);
+    dir.extend(format!(";{JAVA_DIR}").encode_utf16());
+    let text = why(&FakeSystem {
+        path_var: Some(OsString::from_wide(&dir)),
+        ..FakeSystem::default()
+    });
+    assert!(text.contains("No se ha podido comprobar"), "{text}");
 }

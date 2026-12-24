@@ -14,7 +14,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use rewall_diag::app_id_key;
-use rewall_model::{NetEvent, WfpSnapshot, wellknown as wk};
+use rewall_model::{NetEvent, ProbeReason, WfpSnapshot, wellknown as wk};
 
 use crate::system::System;
 
@@ -79,6 +79,9 @@ pub(crate) enum Resolution {
         others: Vec<Candidate>,
         /// Otros con el mismo nombre que no se recogieron ([`MAX_CANDIDATES`]).
         more: usize,
+        /// Entradas del `PATH` (de antes de la elegida) y de "App Paths" de las que no se sabe si
+        /// tienen el programa: Windows puede ejecutar ese.
+        unchecked: Vec<String>,
     },
     /// Varios programas con ese nombre: hay que elegir con la ruta. `more`: los que no se
     /// recogieron ([`MAX_CANDIDATES`]).
@@ -141,6 +144,13 @@ fn rule_programs(snapshot: &WfpSnapshot) -> BTreeSet<String> {
         .collect()
 }
 
+fn add_unchecked(list: &mut Vec<String>, file: &Path) {
+    let file = file.display().to_string();
+    if !list.contains(&file) {
+        list.push(file);
+    }
+}
+
 /// Añade un candidato o, si ya está (la misma ruta NT, con [`app_id_key`]), su origen.
 fn add(list: &mut Vec<Candidate>, candidate: Candidate) {
     let key = app_id_key(&candidate.nt_path);
@@ -196,6 +206,7 @@ pub(crate) fn resolve_with_history(
             },
             others: Vec::new(),
             more: 0,
+            unchecked: Vec::new(),
         };
     }
 
@@ -225,6 +236,7 @@ pub(crate) fn resolve_with_history(
             chosen: in_copy(chosen, &rules, copy),
             others: Vec::new(),
             more: 0,
+            unchecked: Vec::new(),
         };
     }
 
@@ -240,27 +252,48 @@ pub(crate) fn resolve_with_history(
     // 1. Lo que ejecutaría Windows: el PATH (el primero que exista) y "App Paths".
     let mut windows: Vec<Candidate> = Vec::new();
     let mut from_path = None;
+    // No poder comprobarlo no es que no esté (auditoría de la fase 2, F-91dd023c64).
+    let mut unchecked: Vec<String> = Vec::new();
+    let mut exists = |file: &Path| match probe.file_exists(file) {
+        Ok(found) => found,
+        // En una unidad que no existe no hay nada.
+        Err(e) if e.reason == ProbeReason::NoSuchDrive => false,
+        Err(_) => {
+            add_unchecked(&mut unchecked, file);
+            false
+        }
+    };
+    let mut not_unicode: Vec<PathBuf> = Vec::new();
     if let Some(path_var) = sys.env_var("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let dir = PathBuf::from(dir.to_string_lossy().trim().trim_matches('"'));
+            // Convertida con pérdida sería otra carpeta.
+            let Some(text) = dir.to_str() else {
+                not_unicode.push(dir.join(&name));
+                continue;
+            };
+            let dir = PathBuf::from(text.trim().trim_matches('"'));
             if dir.as_os_str().is_empty() {
                 continue;
             }
             let file = dir.join(&name);
-            if probe.file_exists(&file).unwrap_or(false) {
+            if exists(&file) {
                 from_path = Some(file);
                 break;
             }
         }
     }
-    let app_paths = sys
+    let app_paths: Vec<PathBuf> = sys
         .app_paths(&name)
         .into_iter()
-        .filter(|p| probe.file_exists(p).unwrap_or(false));
+        .filter(|p| exists(p))
+        .collect();
+    for file in &not_unicode {
+        add_unchecked(&mut unchecked, file);
+    }
     let found = from_path
         .into_iter()
         .map(|p| (p, Origin::Path))
-        .chain(app_paths.map(|p| (p, Origin::AppPaths)));
+        .chain(app_paths.into_iter().map(|p| (p, Origin::AppPaths)));
     for (file, origin) in found {
         let Some(nt_path) = sys.dos_to_nt_path(&file) else {
             continue;
@@ -353,6 +386,7 @@ pub(crate) fn resolve_with_history(
                 chosen,
                 others: all,
                 more,
+                unchecked,
             }
         }
         _ => {
