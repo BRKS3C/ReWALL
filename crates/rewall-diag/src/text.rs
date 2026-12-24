@@ -30,7 +30,10 @@ fn is_separator(c: char) -> bool {
 /// puntos y los rellenos del hangul. Con ellos se rellenaba una línea hasta que lo que seguía
 /// empezaba la siguiente (auditoría de la fase 2, X-6368065c8d).
 fn is_blank(c: char) -> bool {
-    matches!(c, '\u{2800}' | '\u{3164}' | '\u{115F}' | '\u{1160}' | '\u{FFA0}')
+    matches!(
+        c,
+        '\u{2800}' | '\u{3164}' | '\u{115F}' | '\u{1160}' | '\u{FFA0}'
+    )
 }
 
 /// Un texto de fuera, apto para imprimirlo en una consola: cada carácter de control (también

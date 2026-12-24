@@ -499,6 +499,48 @@ pub(crate) fn watching(lang: Lang, program: Option<&str>, ctrl_c: bool) -> Strin
     )
 }
 
+/// Un programa que ya ha tenido sus explicaciones en este minuto. `count`: los que van sin
+/// explicar de él.
+pub(crate) fn not_explained(
+    lang: Lang,
+    time: UtcTime,
+    exe: &str,
+    count: u64,
+    per_minute: u32,
+) -> String {
+    match count {
+        1 => tr!(
+            lang,
+            "{time}: {exe} tiene bloqueos a otros destinos; 1 va sin explicar (como mucho \
+             {per_minute} explicaciones por programa y minuto).",
+            "{time}: {exe} has blocks to other destinations; 1 is left unexplained (at most \
+             {per_minute} explanations per program and minute)."
+        ),
+        _ => tr!(
+            lang,
+            "{time}: {exe} tiene bloqueos a otros destinos; {count} van sin explicar (como mucho \
+             {per_minute} explicaciones por programa y minuto).",
+            "{time}: {exe} has blocks to other destinations; {count} are left unexplained (at most \
+             {per_minute} explanations per program and minute)."
+        ),
+    }
+}
+
+pub(crate) fn unexplained_summary(lang: Lang, count: u64) -> String {
+    match count {
+        1 => tr!(
+            lang,
+            "1 bloqueo a otro destino sin explicar: rewall why --last lo explica.",
+            "1 block to another destination left unexplained: rewall why --last explains it."
+        ),
+        _ => tr!(
+            lang,
+            "{count} bloqueos a otros destinos sin explicar: rewall why --last los explica.",
+            "{count} blocks to other destinations left unexplained: rewall why --last explains them."
+        ),
+    }
+}
+
 pub(crate) fn subscription_closed(lang: Lang) -> &'static str {
     lang.pick(
         "La suscripción a los eventos de WFP se cerró.",

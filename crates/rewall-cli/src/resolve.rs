@@ -442,7 +442,11 @@ impl ProgramFilter {
     /// Falla si es una ruta que no existe en este PC o si no es Unicode.
     pub(crate) fn new(arg: &OsStr, sys: &dyn System) -> Result<Self, NotFoundReason> {
         // Convertido con pérdida sería otro programa (auditoría de la fase 2, X-8b19fbe52f).
-        let text = arg.to_str().ok_or(NotFoundReason::NotUnicode)?.trim().to_owned();
+        let text = arg
+            .to_str()
+            .ok_or(NotFoundReason::NotUnicode)?
+            .trim()
+            .to_owned();
         if is_nt_path(&text) {
             return Ok(Self::NtPath(text.to_ascii_lowercase()));
         }

@@ -2,6 +2,7 @@
 //! el momento (`--watch`).
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -14,7 +15,7 @@ use rewall_diag::{
 use rewall_ipc::{
     BlockEntry, ExplainRequest, ProgramPath, QueryRequest, Response, Target, Transport,
 };
-use rewall_model::{Lang, SnapshotParts, UtcTime, WfpSnapshot};
+use rewall_model::{Lang, NetEvent, SnapshotParts, UtcTime, WfpSnapshot};
 use serde::Serialize;
 
 use crate::args::{Protocol, UsageError, WhyArgs, WhyMode};
@@ -34,6 +35,12 @@ const MAX_OTHERS: usize = 5;
 /// `--watch` espera eventos de este tiempo en este tiempo, para ver enseguida Ctrl+C.
 const POLL: Duration = Duration::from_millis(250);
 
+/// `--watch` explica entero, como mucho, estos bloqueos de un programa en cada
+/// [`EXPLAIN_WINDOW`]: uno solo puede probar con miles de destinos (auditoría de la fase 2,
+/// F-bd244436f8).
+const EXPLAIN_PER_PROGRAM: u32 = 3;
+const EXPLAIN_WINDOW: Duration = Duration::from_secs(60);
+
 /// `--watch` vuelve a leer el estado de WFP, si llega un descarte de un filtro que no conoce,
 /// como mucho una vez en este tiempo: los eventos los provoca cualquiera y leer WFP cuesta.
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
@@ -52,7 +59,12 @@ pub(crate) fn run(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn S
 /// `%…%`, y unas comillas (también las tipográficas) cierran las nuestras. La ruta de un programa la
 /// elige cualquiera (auditoría de la fase 2, F-89d34fceaa).
 fn quote(arg: &str) -> Option<String> {
-    let interpreted = |c| matches!(c, '$' | '`' | '%' | '"' | '\u{201C}' | '\u{201D}' | '\u{201E}');
+    let interpreted = |c| {
+        matches!(
+            c,
+            '$' | '`' | '%' | '"' | '\u{201C}' | '\u{201D}' | '\u{201E}'
+        )
+    };
     if arg.contains(interpreted) {
         return None;
     }
@@ -752,6 +764,74 @@ fn last_from_history(
     Ok(exit::OK)
 }
 
+/// Cuántos bloqueos se han explicado y cuántos no en la ventana de tiempo en curso.
+struct ExplainLimit {
+    since: Instant,
+    /// Por programa: explicados y sin explicar. Solo entran los de un grupo nuevo, así que está
+    /// acotado como [`DropGroups`].
+    programs: HashMap<String, (u32, u64)>,
+    /// Los que no se han explicado en todas las ventanas.
+    skipped: u64,
+}
+
+impl ExplainLimit {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            programs: HashMap::new(),
+            skipped: 0,
+        }
+    }
+
+    fn renew(&mut self, now: Instant) {
+        if now.duration_since(self.since) >= EXPLAIN_WINDOW {
+            self.since = now;
+            self.programs.clear();
+        }
+    }
+
+    /// `Ok`: se explica. `Err(n)`: no, y van `n` sin explicar de ese programa.
+    fn allow(&mut self, program: &str, now: Instant) -> Result<(), u64> {
+        self.renew(now);
+        let (explained, skipped) = self.programs.entry(program.to_owned()).or_default();
+        if *explained < EXPLAIN_PER_PROGRAM {
+            *explained += 1;
+            Ok(())
+        } else {
+            *skipped += 1;
+            self.skipped += 1;
+            Err(*skipped)
+        }
+    }
+
+    /// Si ya se ha dejado sin explicar algo de ese programa: sus repetidos tampoco se cuentan.
+    fn is_over(&mut self, program: &str, now: Instant) -> bool {
+        self.renew(now);
+        self.programs
+            .get(program)
+            .is_some_and(|(_, skipped)| *skipped > 0)
+    }
+}
+
+/// El programa de un evento, para el tope de explicaciones.
+fn limit_key(event: &NetEvent) -> String {
+    let app = event.app_id.as_deref();
+    app.map(|a| app_id_key(a.trim_end_matches('\0')))
+        .or_else(|| event.package_sid.clone())
+        .unwrap_or_default()
+}
+
+#[derive(Serialize)]
+struct UnexplainedJson<'a> {
+    unexplained: Unexplained<'a>,
+}
+
+#[derive(Serialize)]
+struct Unexplained<'a> {
+    app_id: Option<&'a str>,
+    destinations: u64,
+}
+
 fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let filter = program_filter(args, io, sys)?;
     // La hora de antes de leer la foto: lo que pasó hasta entonces es anterior a ella.
@@ -777,6 +857,7 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let mut last_refresh = Instant::now();
     let mut probe = RenewedProbe::new(sys.probe(), Instant::now());
     let (mut relevant, mut noise) = (0u64, 0u64);
+    let mut limit = ExplainLimit::new(Instant::now());
     let options = TextOptions {
         details: args.details,
         ..TextOptions::default()
@@ -818,31 +899,64 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
         let written = if class.is_relevant() {
             relevant += 1;
             match (grouped, group) {
-                (Grouped::New(_), group) => {
-                    let diagnosis = explain_event(&snapshot, &event, probe.at(Instant::now()));
-                    if args.json {
-                        let line = RelevantJson {
-                            count: 1,
-                            first_seen: event.time,
-                            last_seen: event.time,
-                            gone_filters: group.and_then(gone_count),
-                            diagnosis: DiagnosisJson::new(&diagnosis, io.lang),
-                        };
-                        match serde_json::to_string(&line) {
-                            Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
-                            Err(_) => true,
+                (Grouped::New(_), group) => match limit.allow(&limit_key(&event), Instant::now()) {
+                    Err(skipped) => {
+                        let app = event.app_id.as_deref();
+                        if args.json {
+                            let line = UnexplainedJson {
+                                unexplained: Unexplained {
+                                    app_id: app,
+                                    destinations: skipped,
+                                },
+                            };
+                            match serde_json::to_string(&line) {
+                                Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
+                                Err(_) => true,
+                            }
+                        } else if !skipped.is_power_of_two() {
+                            true
+                        } else {
+                            io.out(&paragraph(
+                                "",
+                                &texts::not_explained(
+                                    io.lang,
+                                    event.time,
+                                    app.map_or("?", exe_of),
+                                    skipped,
+                                    EXPLAIN_PER_PROGRAM,
+                                ),
+                            ))
                         }
-                    } else {
-                        io.out(&format!(
-                            "\n── {} ──\n\n{}",
-                            event.time,
-                            render_text_with(&diagnosis, io.lang, &options)
-                        ))
                     }
-                }
+                    Ok(()) => {
+                        let diagnosis = explain_event(&snapshot, &event, probe.at(Instant::now()));
+                        if args.json {
+                            let line = RelevantJson {
+                                count: 1,
+                                first_seen: event.time,
+                                last_seen: event.time,
+                                gone_filters: group.and_then(gone_count),
+                                diagnosis: DiagnosisJson::new(&diagnosis, io.lang),
+                            };
+                            match serde_json::to_string(&line) {
+                                Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
+                                Err(_) => true,
+                            }
+                        } else {
+                            io.out(&format!(
+                                "\n── {} ──\n\n{}",
+                                event.time,
+                                render_text_with(&diagnosis, io.lang, &options)
+                            ))
+                        }
+                    }
+                },
                 // Los repetidos, en 2, 4, 8… veces: un programa que reintenta sin parar no
                 // inunda la consola.
-                (Grouped::Repeated(_), Some(g)) if g.count.is_power_of_two() => {
+                (Grouped::Repeated(_), Some(g))
+                    if g.count.is_power_of_two()
+                        && !limit.is_over(&limit_key(&event), Instant::now()) =>
+                {
                     if args.json {
                         match serde_json::to_string(&noise_json(g)) {
                             Ok(json) => io.out(&format!("{}\n", json_for_terminal(&json))),
@@ -891,6 +1005,12 @@ fn watch(args: &WhyArgs, io: &mut Io<'_>, sys: &dyn System) -> Result<u8, u8> {
     let lost = subscription.lost();
     // Soltar la suscripción la cancela (`FwpmNetEventUnsubscribe0`).
     drop(subscription);
+    if limit.skipped > 0 {
+        io.err(&paragraph(
+            "",
+            &texts::unexplained_summary(io.lang, limit.skipped),
+        ));
+    }
     io.err(&paragraph(
         "",
         &texts::watch_summary(io.lang, relevant, noise, lost, probe.not_stored()),
@@ -945,5 +1065,20 @@ mod tests {
         assert_eq!(lines[3], "Elige uno con su ruta, por ejemplo:", "{text}");
         assert!(lines[4].starts_with("  rewall why \"\\device"), "{text}");
         assert!(!text.contains('\r'), "{text:?}");
+    }
+
+    /// El tope de `--watch` es por programa y por ventana: pasada la ventana, se vuelve a explicar.
+    #[test]
+    fn el_tope_de_explicaciones_se_renueva() {
+        let start = Instant::now();
+        let mut limit = ExplainLimit::new(start);
+        for _ in 0..EXPLAIN_PER_PROGRAM {
+            assert_eq!(limit.allow("a", start), Ok(()));
+        }
+        assert_eq!(limit.allow("a", start), Err(1));
+        assert_eq!(limit.allow("a", start), Err(2));
+        assert_eq!(limit.allow("b", start), Ok(()), "otro programa");
+        assert_eq!(limit.allow("a", start + EXPLAIN_WINDOW), Ok(()));
+        assert_eq!(limit.skipped, 2);
     }
 }

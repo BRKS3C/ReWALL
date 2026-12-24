@@ -23,7 +23,8 @@ use rewall_diag::{Case, StatusReport, Verdict};
 use rewall_ipc::{BlockEntry, HistoryPage, QueryRequest, Refusal, Response};
 use rewall_model::{
     Direction, EventCollectionStatus, KnownFolder, Lang, NetEvent, ProbeError, ProbeReason,
-    ProbeSubject, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry, WfpSnapshot, wellknown,
+    ProbeSubject, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry, WfpSnapshot,
+    wellknown,
 };
 use rewall_service::setup::{Failure, SetupError};
 
@@ -239,9 +240,7 @@ impl System for FakeSystem {
     fn env_var(&self, name: &str) -> Option<OsString> {
         (name == "PATH").then(|| {
             self.path_var.clone().unwrap_or_else(|| {
-                OsString::from(
-                    r"C:\Windows\System32;C:\Windows;C:\Program Files\Java\jdk-21\bin",
-                )
+                OsString::from(r"C:\Windows\System32;C:\Windows;C:\Program Files\Java\jdk-21\bin")
             })
         })
     }
@@ -1160,9 +1159,7 @@ fn una_entrada_que_no_se_puede_comprobar_se_avisa() {
         assert_eq!(r.code, exit::OK, "{}", r.err);
         flat(&r.out)
     };
-    let warned = |text: &str| {
-        text.contains("No se ha podido comprobar") && text.contains(UNKNOWN)
-    };
+    let warned = |text: &str| text.contains("No se ha podido comprobar") && text.contains(UNKNOWN);
 
     let before = why(&sys(&format!(r"C:\Enlazada;{JAVA_DIR}"), &[]));
     assert!(warned(&before), "{before}");
@@ -1197,11 +1194,13 @@ fn una_ruta_que_no_es_unicode_no_se_cambia_por_otra() {
         served: Some(Served::default()),
         ..FakeSystem::admin()
     };
-    for command in [&["why"][..], &["why", "--last"], &["why", "--watch"], &["log"]] {
-        let args = command
-            .iter()
-            .map(OsString::from)
-            .chain([hostile.clone()]);
+    for command in [
+        &["why"][..],
+        &["why", "--last"],
+        &["why", "--watch"],
+        &["log"],
+    ] {
+        let args = command.iter().map(OsString::from).chain([hostile.clone()]);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run(args, &mut out, &mut err, &sys);
         let out = String::from_utf8(out).expect("la salida es UTF-8");
@@ -1210,4 +1209,61 @@ fn una_ruta_que_no_es_unicode_no_se_cambia_por_otra() {
         assert!(out.is_empty(), "{command:?}: {out}");
         assert!(flat(&err).contains("Unicode"), "{command:?}: {err}");
     }
+}
+
+/// `F-bd244436f8`: un programa que prueba con muchos destinos o puertos no llena la consola con
+/// una explicación entera por cada uno: pasado un tope, el resto va en una línea que dice cuántos.
+#[test]
+fn why_watch_no_explica_cada_destino_de_un_programa() {
+    let drops = || {
+        (1..=20)
+            .map(|port| {
+                let mut e = java_drop();
+                e.remote_port = Some(port);
+                e
+            })
+            .collect::<Vec<_>>()
+    };
+    // Y si reintenta cada destino, tampoco una línea de repetidos por cada uno.
+    let sys = FakeSystem::admin();
+    sys.watch
+        .replace(drops().into_iter().flat_map(|e| [e.clone(), e]).collect());
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert!(r.out.matches("otra vez").count() <= 3, "{}", r.out);
+
+    let sys = FakeSystem::admin();
+    sys.watch.replace(drops());
+    let r = rewall(&sys, &["why", "--watch"]);
+    assert_eq!(r.code, exit::OK, "{}", r.err);
+    let explained = r.out.matches("no tiene internet").count();
+    assert!((1..=3).contains(&explained), "{explained}\n{}", r.out);
+    let text = flat(&r.out);
+    assert!(text.contains("java.exe"), "{}", r.out);
+    assert!(text.contains("sin explicar"), "{}", r.out);
+    let all = format!("{} {}", text, flat(&r.err));
+    let rest = 20 - explained;
+    assert!(
+        all.contains(&format!("{rest} bloqueos a otros destinos sin explicar")),
+        "{all}"
+    );
+
+    // En JSON, igual: unas pocas líneas con diagnóstico y el resto, una corta cada una.
+    let sys = FakeSystem::admin();
+    sys.watch.replace(drops());
+    let r = rewall(&sys, &["why", "--watch", "--json"]);
+    let lines: Vec<serde_json::Value> = r
+        .out
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("JSON"))
+        .collect();
+    let diagnoses = lines
+        .iter()
+        .filter(|l| l.get("diagnosis").is_some())
+        .count();
+    assert!((1..=3).contains(&diagnoses), "{}", r.out);
+    let unexplained = lines
+        .iter()
+        .filter(|l| l.get("unexplained").is_some())
+        .count();
+    assert_eq!(diagnoses + unexplained, 20, "{}", r.out);
 }
