@@ -71,7 +71,10 @@ podrían interferir entre sí.
 
 Claude Code no se ejecuta elevado y el usuario no quiere aceptar avisos de UAC. Claude los
 lanza con la tarea de administrador (`SKILLS.md`, "Ejecutar como administrador sin aviso de
-UAC") mediante `tests/admin/run-admin-tests.ps1` (solo ASCII). Ese script compila antes
+UAC") mediante `tests/admin/run-admin-tests.ps1` (solo ASCII). Antes de nada comprueba, con
+`comprobar-carpetas-cargo.ps1`, que ninguna otra cuenta pueda escribir la configuración de cargo o de
+rustup del repositorio o de una carpeta de arriba (si puede, no lanza nada; donde solo podría crear
+`.cargo`, como en `C:\`, la crea vacía y protegida). Ese script compila antes
 `rewall.exe`, `rewall-service.exe` y `rewall-ui.exe` (los lanza el test de `rewall why --watch` y los
 instalan los del servicio), ejecuta
 `cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture` con la
@@ -98,7 +101,9 @@ pero no los ejecuta.
 El primer script de `admin/` es `claude-admin-install.ps1` (2026-12-20): prueba el
 `install.ps1` de la copia del ejecutor (`scripts/claude-admin/`) en una carpeta de `%TEMP%`,
 imprime OK o FALLA por cada comprobación y sale con 0 o 1. Se lanza igual, con
-`-Script tests\admin\claude-admin-install.ps1 -TimeoutSec 300`, y no deja restos.
+`-Script tests\admin\claude-admin-install.ps1 -TimeoutSec 300`, y no deja restos. Lo que de esos
+scripts se puede probar sin elevar (las carpetas que se rechazan y la auditoría del ejecutor) está en
+`integration/scripts_admin.rs` y pasa con `cargo test --workspace`.
 
 Los tests de administrador de Rust están comprobados desde el 2026-12-20 (prompt 11):
 `admin/wfp_en_vivo.rs` (la WFP real leída con `rewall_sys::wfp`, sola y frente a `netsh wfp
