@@ -1,7 +1,7 @@
 //! El historial de bloqueos (R13, R17), que sobrevive a un reinicio.
 //!
 //! - **Una entrada por usuario, programa y causa**, con las veces y la primera y la última: no se guarda cada
-//!   descarte. La explicación es la última.
+//!   descarte. La explicación es la última. Otro archivo en la misma ruta, con otra identidad, es otro programa.
 //! - **En varios archivos** `history-<n>.jsonl`, con una línea JSON por bloqueo ([`record`]). En memoria solo
 //!   está el índice: una explicación se lee del disco cuando se pide. Se escribe por tandas ([`BATCH`]): si se va
 //!   la luz, se pierde como mucho la última. Una línea a medias o corrupta se salta y se cuenta.

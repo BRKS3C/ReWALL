@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rewall_diag::{
-    Connection, Diagnosis, DropGroup, DropGroups, EventClass, FilterSummary, Program, Verdict,
+    Connection, Diagnosis, DropGroup, DropGroups, EventClass, FilterSummary, IdentityStatus,
+    Program, Verdict,
 };
 use rewall_ipc::{BlockId, HistoryPage, PageLimit};
 use rewall_model::{
-    Direction, FolderProblem, Guid, Key, NetEvent, NetEventKind, UtcTime, WindowsCode,
+    Direction, FolderProblem, Guid, Key, NetEvent, NetEventKind, ProgramIdentity, Signature,
+    SignatureSource, UtcTime, WindowsCode,
 };
 
 use super::*;
@@ -919,4 +921,50 @@ fn un_numero_no_se_reutiliza_al_reiniciar_aunque_no_se_guardara() {
     let mut after = pc.start_with(memory());
     let next = pc.block(&mut after, Some(ME), CURL, "uno");
     assert!(used.iter().all(|id| id.0 < next.0), "{next:?} ya se usó");
+}
+
+/// Un programa firmado por `signer`, o sin firma.
+fn signed(signer: Option<&str>) -> Option<IdentityStatus> {
+    let signature = match signer {
+        Some(signer) => Signature::Valid {
+            signer: Some(signer.to_owned()),
+            source: SignatureSource::Embedded,
+        },
+        None => Signature::Unsigned {
+            catalog_checked: true,
+        },
+    };
+    Some(IdentityStatus::Known(ProgramIdentity {
+        version: None,
+        signature,
+    }))
+}
+
+/// X-d274f9b37a: en la misma ruta puede haber otro archivo. Lo bloqueado de uno no pasa a otro.
+#[test]
+fn otro_archivo_en_la_misma_ruta_es_otra_entrada() {
+    let pc = Pc::new();
+    let mut history = pc.start();
+    let block = |history: &mut History, identity: Option<IdentityStatus>| {
+        let (group, mut diagnosis) = pc.explained(Some(ME), JAVA, "uno", 443);
+        diagnosis.program.identity = identity;
+        history.record(&group, &diagnosis).expect("se guarda")
+    };
+    let unsigned = block(&mut history, signed(None));
+    pc.wait(90);
+    let trusted = block(&mut history, signed(Some("Editor de confianza")));
+    assert_ne!(unsigned, trusted);
+    pc.wait(90);
+    // Tampoco al volver a arrancar, ni si de uno no se sabe quién es.
+    history.close();
+    let mut history = pc.start();
+    assert_eq!(block(&mut history, signed(None)), unsigned);
+    let unknown = block(&mut history, None);
+    assert_ne!(unknown, unsigned);
+    assert_ne!(unknown, trusted);
+    let entries = all(&history);
+    let entry = |id| entries.iter().find(|e| e.id == id).expect("sigue");
+    assert_eq!(entry(unsigned).count, 2);
+    assert_eq!(entry(unsigned).diagnosis.program.identity, signed(None));
+    assert_eq!(entry(trusted).count, 1);
 }
