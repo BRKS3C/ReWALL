@@ -21,6 +21,7 @@
 
 mod appid;
 pub mod console;
+mod dll;
 mod files;
 mod handle;
 mod identity;
@@ -45,6 +46,7 @@ pub mod ui_setup;
 mod version;
 pub mod wfp;
 
+pub use dll::restrict_dll_search;
 pub use files::read_local_file;
 pub use lang::ui_lang;
 pub use live::LiveProbe;

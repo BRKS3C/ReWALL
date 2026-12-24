@@ -114,11 +114,7 @@ fn regresion_no_lanza_cargo_como_administrador_con_configuracion_ajena_por_encim
         }
     }
     let config = folder.dir(r"padre\.cargo");
-    std::fs::write(
-        config.join("config.toml"),
-        "[build]\nrustc-wrapper = 'x'\n",
-    )
-    .expect("config");
+    std::fs::write(config.join("config.toml"), "[build]\nrustc-wrapper = 'x'\n").expect("config");
     grant(&config, USERS, "(OI)(CI)M");
 
     // Un cargo de mentira, el primero del PATH: apunta que lo han llamado.
@@ -206,7 +202,10 @@ fn donde_otra_cuenta_puede_crear_carpetas_se_crea_un_cargo_protegido() {
         "{lines:?}"
     );
     // Usuarios, solo leer y ejecutar (0x1200a9).
-    assert!(lines.contains(&"S-1-5-32-545 1179817".to_owned()), "{lines:?}");
+    assert!(
+        lines.contains(&"S-1-5-32-545 1179817".to_owned()),
+        "{lines:?}"
+    );
 }
 
 #[test]
