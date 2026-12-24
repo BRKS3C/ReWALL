@@ -26,15 +26,22 @@ fn is_separator(c: char) -> bool {
     matches!(c, '\u{2028}' | '\u{2029}')
 }
 
+/// `true` si una consola lo pinta en blanco y Unicode no lo cuenta como espacio: el braille sin
+/// puntos y los rellenos del hangul. Con ellos se rellenaba una línea hasta que lo que seguía
+/// empezaba la siguiente (auditoría de la fase 2, X-6368065c8d).
+fn is_blank(c: char) -> bool {
+    matches!(c, '\u{2800}' | '\u{3164}' | '\u{115F}' | '\u{1160}' | '\u{FFA0}')
+}
+
 /// Un texto de fuera, apto para imprimirlo en una consola: cada carácter de control (también
 /// los saltos de línea, los tabuladores y los separadores U+2028 y U+2029) pasa a ser un
-/// espacio, para que un nombre no pueda empezar una línea que parezca de ReWALL, y los cambios
-/// de dirección se quitan. No recorta nada: las rutas pueden ser largas.
+/// espacio, para que un nombre no pueda empezar una línea que parezca de ReWALL; también los
+/// blancos que no lo son para Unicode, y los cambios de dirección se quitan. No recorta nada: las rutas pueden ser largas.
 pub fn display_text(text: &str) -> String {
     text.chars()
         .filter(|&c| !is_bidi(c))
         .map(|c| {
-            if c.is_control() || is_separator(c) {
+            if c.is_control() || is_separator(c) || is_blank(c) {
                 ' '
             } else {
                 c
