@@ -386,16 +386,22 @@ pub(crate) fn app_paths(exe_name: &str) -> Vec<PathBuf> {
         if value.is_empty() {
             continue;
         }
-        let candidate = PathBuf::from(value);
-        let lower = candidate.to_string_lossy().to_lowercase();
-        if !found
-            .iter()
-            .any(|p| p.to_string_lossy().to_lowercase() == lower)
-        {
-            found.push(candidate);
-        }
+        add_path(&mut found, PathBuf::from(value));
     }
     found
+}
+
+/// Añade `candidate` si no está ya. Solo se igualan las mayúsculas ASCII: el plegado de Unicode
+/// junta nombres que NTFS distingue (el signo Kelvin y la `k`, `F-bffb48fb80`). Si quedan dos
+/// escrituras del mismo archivo, `rewall why` las junta por su ruta NT.
+fn add_path(found: &mut Vec<PathBuf>, candidate: PathBuf) {
+    let name = candidate.as_os_str();
+    if !found
+        .iter()
+        .any(|p| p.as_os_str().eq_ignore_ascii_case(name))
+    {
+        found.push(candidate);
+    }
 }
 
 /// `true` si es un nombre de archivo sin carpetas: ni `\`, ni `/`, ni `..`, ni ceros, y de como
@@ -453,6 +459,28 @@ mod tests {
         }
         assert!(!is_plain_file_name(&"x".repeat(MAX_KEY_NAME + 1)));
         assert!(app_paths(r"..\..\Run").is_empty());
+    }
+
+    /// Hallazgo `F-bffb48fb80`: el usuario registra en "App Paths" la ruta de la máquina con una
+    /// letra que Unicode iguala pero NTFS no (el signo Kelvin por una `k`). Son dos archivos: la
+    /// ruta de la máquina no se pierde.
+    #[test]
+    fn dos_rutas_que_ntfs_distingue_no_se_dan_por_repetidas() {
+        for (user, machine) in [
+            ("C:\\Apps\\\u{212A}it\\a.exe", r"C:\Apps\Kit\a.exe"),
+            ("C:\\Apps\\\u{212B}\\a.exe", "C:\\Apps\\\u{E5}\\a.exe"),
+            ("C:\\Apps\\\u{2126}\\a.exe", "C:\\Apps\\\u{3C9}\\a.exe"),
+        ] {
+            let mut found = Vec::new();
+            add_path(&mut found, PathBuf::from(user));
+            add_path(&mut found, PathBuf::from(machine));
+            assert_eq!(found, [PathBuf::from(user), PathBuf::from(machine)]);
+        }
+        // Con otras mayúsculas ASCII sí es la misma.
+        let mut found = Vec::new();
+        add_path(&mut found, PathBuf::from(r"C:\Apps\Kit\a.exe"));
+        add_path(&mut found, PathBuf::from(r"c:\apps\KIT\A.EXE"));
+        assert_eq!(found, [PathBuf::from(r"C:\Apps\Kit\a.exe")]);
     }
 
     #[test]
