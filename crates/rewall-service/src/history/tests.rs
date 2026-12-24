@@ -902,3 +902,21 @@ fn un_problema_de_disco_lleva_lo_que_dice_windows() {
     assert_eq!(error.code, WindowsCode::Win32(112));
     assert!(!error.message.is_empty());
 }
+
+// --- Auditoría de la fase 2 ---
+
+/// F-3f1ba352fa: un número no vuelve a usarse, aunque lo que lo tenía no llegara al disco y hubiera más
+/// bloqueos nuevos que segundos.
+#[test]
+fn un_numero_no_se_reutiliza_al_reiniciar_aunque_no_se_guardara() {
+    let pc = Pc::new();
+    let memory = || Err(FolderProblem::ForeignOwner);
+    let mut before = pc.start_with(memory());
+    let used: Vec<BlockId> = (0..100)
+        .map(|i| pc.block(&mut before, Some(ME), &app(i), "uno"))
+        .collect();
+    pc.wait(1);
+    let mut after = pc.start_with(memory());
+    let next = pc.block(&mut after, Some(ME), CURL, "uno");
+    assert!(used.iter().all(|id| id.0 < next.0), "{next:?} ya se usó");
+}
