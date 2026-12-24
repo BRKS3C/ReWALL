@@ -994,3 +994,39 @@ fn los_numeros_no_cuentan_los_bloqueos_de_otros() {
     assert!(ids.windows(2).all(|pair| pair[1] > pair[0]));
     assert!(ids.windows(2).any(|pair| pair[1].0 - pair[0].0 > 1));
 }
+
+/// Con el reloj atrasado siguen sin contarlos: los números avanzan con él desde donde iban.
+#[test]
+fn con_el_reloj_atrasado_los_numeros_tampoco_cuentan_los_de_otros() {
+    let gap = |others: usize| {
+        let pc = Pc::new();
+        let mut history = pc.start();
+        let first = pc.block(&mut history, Some(ME), JAVA, "uno");
+        pc.set(TODAY - 60 * MINUTE);
+        pc.block(&mut history, Some(ME), CURL, "uno");
+        for number in 0..others {
+            pc.block(&mut history, Some(OTHER), &app(number), "uno");
+        }
+        pc.wait(MINUTE);
+        let last = pc.block(&mut history, Some(ME), &app(99), "uno");
+        last.0 - first.0
+    };
+    assert_eq!(gap(0), gap(20));
+
+    // Tampoco al arrancar con el reloj por detrás de lo guardado.
+    let gap = |others: usize| {
+        let pc = Pc::new();
+        let mut history = pc.start();
+        let first = pc.block(&mut history, Some(ME), JAVA, "uno");
+        history.close();
+        pc.set(TODAY - 60 * MINUTE);
+        let mut history = pc.start();
+        for number in 0..others {
+            pc.block(&mut history, Some(OTHER), &app(number), "uno");
+        }
+        pc.wait(MINUTE);
+        let last = pc.block(&mut history, Some(ME), CURL, "uno");
+        last.0 - first.0
+    };
+    assert_eq!(gap(1), gap(20));
+}

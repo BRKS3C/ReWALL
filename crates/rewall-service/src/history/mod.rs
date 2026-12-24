@@ -98,6 +98,10 @@ pub struct History {
     /// El número del bloqueo de cada [`Cause`], por un resumen de ella: la ruta de un programa puede ser larguísima.
     by_cause: HashMap<u64, u64>,
     next_id: u64,
+    /// Lo que se suma a la hora en los números nuevos: lo que el reloj ha retrocedido ([`History::new_id`]).
+    ahead: u64,
+    /// La hora del PC al arrancar o al dar el último número.
+    clock_seen: u64,
     files: BTreeMap<u64, LogFile>,
     next_file: u64,
     /// En qué archivo se escribe lo de cada usuario. Al arrancar se empieza otro: el último puede estar cortado.
@@ -218,6 +222,8 @@ impl History {
             blocks: BTreeMap::new(),
             by_cause: HashMap::new(),
             next_id: 0,
+            ahead: 0,
+            clock_seen: now.0,
             files: BTreeMap::new(),
             next_file: 1,
             current: HashMap::new(),
@@ -248,6 +254,7 @@ impl History {
             // No se sabe qué números lleva: se deja sitio de sobra.
             history.next_id = history.next_id.max(now.0).saturating_add(1 << 32);
         }
+        history.ahead = history.next_id.saturating_sub(now.0);
         history
     }
 
@@ -312,15 +319,19 @@ impl History {
         kept.then_some((BlockId(id), known.is_none()))
     }
 
-    /// El número de un bloqueo nuevo: la hora, en unidades de 100 ns. Así entre dos de un usuario solo se ve el
-    /// tiempo que ha pasado, y no cuántos de otros ha habido en medio. Si el reloj no ha pasado del último (ha ido
-    /// hacia atrás, o son del mismo instante), un salto al azar.
+    /// El número de un bloqueo nuevo: la hora, en unidades de 100 ns, más lo que el reloj haya retrocedido. Así
+    /// entre dos de un usuario solo se ve el tiempo que ha pasado, y no cuántos de otros ha habido en medio. Si son
+    /// del mismo instante, un salto al azar.
     ///
     /// No se reutiliza aunque se haya borrado todo o no se haya llegado a guardar, porque el reloj ya es otro: un
     /// aviso de antes llevaría a otro bloqueo.
-    fn new_id(&self, now: UtcTime) -> u64 {
+    fn new_id(&mut self, now: UtcTime) -> u64 {
+        let back = self.clock_seen.saturating_sub(now.0);
+        self.ahead = self.ahead.saturating_add(back);
+        self.clock_seen = now.0;
         let jump = self.hasher.hash_one(self.next_id) % MAX_JUMP;
-        now.0.max(self.next_id.saturating_add(jump))
+        let time = now.0.saturating_add(self.ahead);
+        time.max(self.next_id.saturating_add(jump))
     }
 
     /// Un bloqueo se ha repetido. `false` si ya no está.
