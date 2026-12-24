@@ -14,6 +14,7 @@ El 2026-12-24 (prompt 34) aprobó tres correcciones: las rutas de S14, el arranq
 (`(assumed)`) y los textos de «System» y P4, que aún daban la interfaz por no escrita.
 Lo del prompt 34f (I107 y los cambios de I63 e I90) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34g (los cambios de I23 e I42 e I108) lleva `(assumed)`: falta que lo revise.
+Lo del prompt 34h (los cambios de I56 e I96) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -475,8 +476,11 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-sys/src/pipe/client.rs` `PipeClient::connect`, `open` (`SECURITY_IDENTIFICATION`);
     `crates/rewall-sys/src/pipe/endpoint.rs` `Endpoint::check_server`;
     `crates/rewall-sys/src/pipe/security.rs` `is_trusted_owner`.
-  - I56 Nadie impide los cambios abriendo `rewall-ui.exe` en exclusiva: el servicio la mantiene abierta
-    mientras funciona. Enforced: `crates/rewall-sys/src/pipe/verify.rs` `Installation` (`_held`).
+  - I56 (assumed) Nadie impide los cambios abriendo `rewall-ui.exe` en exclusiva: la instalación la tiene abierta
+    desde que la escribe hasta que arranca el servicio, y el servicio la mantiene abierta mientras
+    funciona. Si no puede abrirla, sigue intentándolo y `status` lo dice. Enforced:
+    `crates/rewall-sys/src/pipe/verify.rs` `Installation` (`held`, `keep_trying`);
+    `crates/rewall-service/src/setup/mod.rs` `write_new`; `crates/rewall-service/src/lib.rs` `serve`.
   - I57 La memoria y el `OVERLAPPED` de una operación viven hasta que Windows la suelta, también si se
     cancela, y los handles se liberan con `Drop`. Enforced: `crates/rewall-sys/src/pipe/stream.rs`
     `Stream::run`, `Stream::collect`, `Drop for Stream`.
@@ -616,9 +620,10 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I95 (assumed) A la ventana solo se le puede pedir un bloqueo por su número, validado: ni por la línea de
     órdenes ni por su ventana oculta. Enforced: `crates/rewall-ui/src/args.rs` `block_id`,
     `crates/rewall-sys/src/ui/window.rs` `proc`.
-  - I96 (assumed) La bandeja lanza el archivo que se está ejecutando, no el camino por el que se lanzó ella:
-    un enlace que se cambie después no ejecuta otro programa. Enforced: `crates/rewall-sys/src/ui/process.rs`
-    `own_image`, `crates/rewall-ui/src/app.rs` `open_window`.
+  - I96 (assumed) La bandeja lanza la interfaz instalada en `%ProgramFiles%\ReWALL`; sin instalación, el
+    archivo que se está ejecutando, y solo si no tiene más nombres (enlaces duros). Un enlace que se cambie
+    después no ejecuta otro programa. Enforced: `crates/rewall-sys/src/ui/process.rs` `window_program`,
+    `crates/rewall-ui/src/app.rs` `open_window`.
   - I97 (assumed) Lo de fuera llega a la ventana sin caracteres de control ni de dirección. Enforced:
     `crates/rewall-diag/src/render.rs` `explanation`, `crates/rewall-ui/src/browse.rs` `line`.
   - I98 (assumed) Entre dos lecturas del historial pasa un rato, y un servicio ocupado no es uno caído.

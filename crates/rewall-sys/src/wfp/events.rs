@@ -9,20 +9,24 @@
 //!   momento, de unos 100 a 150 eventos, que se vacía al reiniciar.
 //! - [`Engine::subscribe`] y [`subscribe`] se suscriben con `FwpmNetEventSubscribe4`. El
 //!   *callback* convierte cada evento al modelo y lo manda por un canal acotado en eventos y en
-//!   bytes ([`MAX_QUEUED_BYTES`]), sin bloquearse nunca; lo que no cabe se cuenta en
-//!   [`NetEventSubscription::lost`]. Los eventos se recogen con
-//!   [`NetEventSubscription::recv_timeout`] o [`NetEventSubscription::try_recv`]. Soltar la
-//!   suscripción llama a `FwpmNetEventUnsubscribe0`.
+//!   bytes ([`MAX_QUEUED_BYTES`]), sin esperar al consumidor; lo que no cabe se cuenta en
+//!   [`NetEventSubscription::lost`]. Cada programa y cada usuario tienen solo una parte del canal
+//!   ([`APP_PART`], [`USER_PART`]): uno bloqueado sin parar no hace perder los de los demás.
+//!   Los eventos se recogen con [`NetEventSubscription::recv_timeout`] o
+//!   [`NetEventSubscription::try_recv`]. Soltar la suscripción llama a `FwpmNetEventUnsubscribe0`.
 //!
 //! Todo exige administrador (o ser uno de los servicios con permiso).
 
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::hash::{BuildHasher as _, RandomState};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
 };
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rewall_model::{EventCollectionStatus, NetEvent};
@@ -52,6 +56,14 @@ pub const DEFAULT_CHANNEL_CAPACITY: usize = 4096;
 /// rutas enormes, que controla quien elige dónde está su programa (revisión de seguridad del
 /// prompt 12: sin él, 4096 eventos de hasta [`MAX_EVENT_BYTES`] llegaban a 1 GiB).
 pub const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
+
+/// Un programa de un usuario (su `appId` y su SID) no ocupa más de 1/4 del canal, ni en eventos ni
+/// en bytes. Es de cada usuario: el mismo programa lo pueden ejecutar varios.
+const APP_PART: usize = 4;
+
+/// Un usuario (su SID), con todos sus programas, no más de la mitad: copiar un programa a otra
+/// ruta no le da más sitio.
+const USER_PART: usize = 2;
 
 // SAFETY (la clausura `create`): `Engine::enumerate`, el único que la llama, pasa el handle de
 // un motor abierto y una salida válida; sin plantilla se piden todos los eventos.
@@ -114,7 +126,7 @@ impl Engine {
     /// caben `capacity` (al menos 1) sin recoger.
     pub fn subscribe(self, capacity: usize) -> Result<NetEventSubscription, WfpError> {
         let (sender, receiver) = sync_channel(capacity.max(1));
-        let context = Box::into_raw(Box::new(Context::new(sender)));
+        let context = Box::into_raw(Box::new(Context::new(sender, capacity.max(1))));
         // Sin plantilla (todos los eventos), sin flags y sin clave de sesión.
         let template = FWPM_NET_EVENT_SUBSCRIPTION0::default();
         let mut handle = HANDLE::default();
@@ -183,47 +195,148 @@ impl EventSource for NetEventSubscription {
     }
 }
 
-/// Lo que comparte el *callback* con la suscripción. No tiene cerrojos: el *callback* nunca
-/// espera, y `FwpmNetEventUnsubscribe0` (que espera al *callback* en curso) no puede quedarse
-/// bloqueado por ellos.
+/// Lo que comparte el *callback* con la suscripción. Su único cerrojo (`shares`) solo se coge
+/// para apuntar o descontar un evento, nunca mientras se espera a algo: el *callback* no depende
+/// del consumidor, y `FwpmNetEventUnsubscribe0` (que espera al *callback* en curso) no puede
+/// quedarse bloqueado por él.
 struct Context {
     sender: SyncSender<NetEvent>,
-    /// Eventos que no llegaron al canal: lleno (en eventos o en bytes), demasiado grandes o un
-    /// pánico al convertir.
+    /// Eventos que no llegaron al canal: lleno (en eventos o en bytes, o la parte de su programa
+    /// o usuario), demasiado grandes o un pánico al convertir.
     lost: AtomicU64,
     /// Bytes de los eventos que esperan en el canal ([`event_bytes`]); nunca pasa de
     /// [`MAX_QUEUED_BYTES`].
     queued: AtomicUsize,
+    /// Los eventos que caben en el canal.
+    capacity: usize,
+    shares: Mutex<Shares>,
+    /// Para no guardar en `shares` rutas de hasta 96 KiB.
+    hasher: RandomState,
+}
+
+/// Lo que ocupa en el canal cada programa y cada usuario que tiene algo esperando.
+#[derive(Default)]
+struct Shares {
+    apps: HashMap<u64, Share>,
+    users: HashMap<u64, Share>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Share {
+    events: usize,
+    bytes: usize,
+}
+
+/// ¿Cabe otro evento de `bytes` en la parte `1/part` de quien es `key`?
+fn fits(
+    shares: &HashMap<u64, Share>,
+    key: Option<u64>,
+    bytes: usize,
+    capacity: usize,
+    part: usize,
+) -> bool {
+    let Some(key) = key else {
+        return true;
+    };
+    let used = shares.get(&key).copied().unwrap_or_default();
+    used.events < (capacity / part).max(1) && used.bytes + bytes <= MAX_QUEUED_BYTES / part
+}
+
+fn add(shares: &mut HashMap<u64, Share>, key: Option<u64>, bytes: usize) {
+    if let Some(key) = key {
+        let used = shares.entry(key).or_default();
+        used.events += 1;
+        used.bytes += bytes;
+    }
+}
+
+/// Descuenta un evento; quien no tiene nada esperando no ocupa memoria.
+fn subtract(shares: &mut HashMap<u64, Share>, key: Option<u64>, bytes: usize) {
+    if let Some(key) = key
+        && let Some(used) = shares.get_mut(&key)
+    {
+        used.events = used.events.saturating_sub(1);
+        used.bytes = used.bytes.saturating_sub(bytes);
+        if used.events == 0 {
+            shares.remove(&key);
+        }
+    }
+}
+
+/// De quién es un evento en las cuentas de la cola: su programa, su usuario y sus bytes.
+#[derive(Clone, Copy)]
+struct Slot {
+    app: Option<u64>,
+    user: Option<u64>,
+    bytes: usize,
 }
 
 impl Context {
-    fn new(sender: SyncSender<NetEvent>) -> Self {
+    fn new(sender: SyncSender<NetEvent>, capacity: usize) -> Self {
         Self {
             sender,
             lost: AtomicU64::new(0),
             queued: AtomicUsize::new(0),
+            capacity,
+            shares: Mutex::default(),
+            hasher: RandomState::new(),
         }
     }
 
-    /// Aparta `bytes` de la cola; `false` si pasaría de [`MAX_QUEUED_BYTES`].
-    fn reserve(&self, bytes: usize) -> bool {
-        self.queued
+    fn slot(&self, event: &NetEvent) -> Slot {
+        let user = event.user_sid.as_ref();
+        let app = event.app_id.as_ref();
+        Slot {
+            app: app.map(|app| self.hasher.hash_one((user, app))),
+            user: user.map(|user| self.hasher.hash_one(user)),
+            bytes: event_bytes(event),
+        }
+    }
+
+    fn shares(&self) -> MutexGuard<'_, Shares> {
+        self.shares.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Aparta sitio en la cola; `false` si pasaría de [`MAX_QUEUED_BYTES`] o de la parte de su
+    /// programa o su usuario.
+    fn reserve(&self, slot: Slot) -> bool {
+        let mut shares = self.shares();
+        if !fits(&shares.apps, slot.app, slot.bytes, self.capacity, APP_PART)
+            || !fits(
+                &shares.users,
+                slot.user,
+                slot.bytes,
+                self.capacity,
+                USER_PART,
+            )
+        {
+            return false;
+        }
+        let total = self
+            .queued
             .try_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
                 queued
-                    .checked_add(bytes)
+                    .checked_add(slot.bytes)
                     .filter(|&total| total <= MAX_QUEUED_BYTES)
-            })
-            .is_ok()
+            });
+        if total.is_ok() {
+            add(&mut shares.apps, slot.app, slot.bytes);
+            add(&mut shares.users, slot.user, slot.bytes);
+        }
+        total.is_ok()
     }
 
-    /// Devuelve los bytes de un evento que ya no espera en el canal.
-    fn release(&self, bytes: usize) {
-        self.queued.fetch_sub(bytes, Ordering::AcqRel);
+    /// Devuelve el sitio de un evento que ya no espera en el canal.
+    fn release(&self, slot: Slot) {
+        let mut shares = self.shares();
+        subtract(&mut shares.apps, slot.app, slot.bytes);
+        subtract(&mut shares.users, slot.user, slot.bytes);
+        self.queued.fetch_sub(slot.bytes, Ordering::AcqRel);
     }
 
-    /// Un evento que se acaba de sacar del canal: sus bytes dejan de contar.
+    /// Un evento que se acaba de sacar del canal: deja de contar.
     fn take(&self, event: NetEvent) -> NetEvent {
-        self.release(event_bytes(&event));
+        self.release(self.slot(&event));
         event
     }
 }
@@ -321,8 +434,8 @@ unsafe extern "system" fn on_net_event(context: *mut c_void, event: *const FWPM_
 fn deliver(context: &Context, convert: impl FnOnce() -> Option<NetEvent>) {
     let delivered = match catch_unwind(AssertUnwindSafe(convert)) {
         Ok(Some(event)) => {
-            let bytes = event_bytes(&event);
-            if !context.reserve(bytes) {
+            let slot = context.slot(&event);
+            if !context.reserve(slot) {
                 false
             } else {
                 match context.sender.try_send(event) {
@@ -330,11 +443,11 @@ fn deliver(context: &Context, convert: impl FnOnce() -> Option<NetEvent>) {
                     // Si ya nadie escucha, la suscripción se está cerrando: no se pierde nada
                     // que importe.
                     Err(TrySendError::Disconnected(_)) => {
-                        context.release(bytes);
+                        context.release(slot);
                         true
                     }
                     Err(TrySendError::Full(_)) => {
-                        context.release(bytes);
+                        context.release(slot);
                         false
                     }
                 }
@@ -357,7 +470,7 @@ mod tests {
 
     fn context(capacity: usize) -> (Context, Receiver<NetEvent>) {
         let (sender, receiver) = sync_channel(capacity);
-        (Context::new(sender), receiver)
+        (Context::new(sender, capacity), receiver)
     }
 
     fn event(seconds: i64) -> NetEvent {
@@ -439,6 +552,84 @@ mod tests {
         assert_eq!(context.queued.load(Ordering::Relaxed), 0);
         deliver(&context, || Some(big(2000)));
         assert_eq!(receiver.try_recv().map(|e| e.time.unix_seconds()), Ok(2000));
+    }
+
+    /// Un descarte de ese programa y ese usuario.
+    fn from(app: &str, user: &str, seconds: i64) -> NetEvent {
+        NetEvent {
+            app_id: Some(app.to_owned()),
+            user_sid: Some(user.to_owned()),
+            ..event(seconds)
+        }
+    }
+
+    /// Los segundos de lo que espera en el canal.
+    fn waiting(context: &Context, receiver: &Receiver<NetEvent>) -> Vec<i64> {
+        receiver
+            .try_iter()
+            .map(|e| context.take(e).time.unix_seconds())
+            .collect()
+    }
+
+    /// F-3ba5e5c04c: un programa bloqueado sin parar no llena la cola de los demás, ni los de
+    /// otros usuarios ni los otros suyos.
+    #[test]
+    fn un_programa_solo_no_llena_la_cola_de_los_demas() {
+        let (context, receiver) = context(16);
+        for seconds in 0..100 {
+            deliver(&context, || {
+                Some(from(r"\ruidoso.exe", "S-1-5-21-1", seconds))
+            });
+        }
+        deliver(&context, || Some(from(r"\otro.exe", "S-1-5-21-1", 200)));
+        deliver(&context, || Some(from(r"\ajeno.exe", "S-1-5-21-2", 201)));
+        let got = waiting(&context, &receiver);
+        assert!(got.contains(&200) && got.contains(&201), "{got:?}");
+        assert!(got.contains(&0), "lo suyo también llega: {got:?}");
+        assert_eq!(context.lost.load(Ordering::Relaxed), 102 - got.len() as u64);
+        // Al recoger lo que esperaba, vuelve a tener sitio.
+        deliver(&context, || Some(from(r"\ruidoso.exe", "S-1-5-21-1", 300)));
+        assert_eq!(waiting(&context, &receiver), [300]);
+    }
+
+    /// Revisión de la rama: el mismo programa (el de Windows, por ejemplo) lo ejecutan varios usuarios,
+    /// y uno no gasta con él la parte de los demás.
+    #[test]
+    fn un_usuario_no_gasta_la_parte_de_otro_en_un_programa_comun() {
+        let (context, receiver) = context(16);
+        for seconds in 0..100 {
+            deliver(&context, || {
+                Some(from(r"\\curl.exe", "S-1-5-21-1", seconds))
+            });
+        }
+        deliver(&context, || Some(from(r"\\curl.exe", "S-1-5-21-2", 200)));
+        assert!(waiting(&context, &receiver).contains(&200));
+    }
+
+    /// F-3ba5e5c04c: tampoco un usuario con muchas copias de su programa, cada una con su ruta.
+    #[test]
+    fn un_usuario_con_muchos_programas_no_llena_la_cola() {
+        let (context, receiver) = context(16);
+        for seconds in 0..100 {
+            let app = format!(r"\copia{seconds}.exe");
+            deliver(&context, || Some(from(&app, "S-1-5-21-1", seconds)));
+        }
+        deliver(&context, || Some(from(r"\ajeno.exe", "S-1-5-18", 200)));
+        assert!(waiting(&context, &receiver).contains(&200));
+    }
+
+    /// F-3ba5e5c04c: el tope de bytes tampoco lo agota uno solo con una ruta muy larga.
+    #[test]
+    fn un_programa_solo_no_agota_los_bytes_de_la_cola() {
+        let (context, receiver) = context(DEFAULT_CHANNEL_CAPACITY);
+        let long = "\\".to_owned() + &"\u{4E00}".repeat(32_000);
+        for seconds in 0..1000 {
+            deliver(&context, || Some(from(&long, "S-1-5-21-1", seconds)));
+        }
+        // Con una ruta igual de larga: que no quepa por casualidad en el hueco que quede.
+        let other = long.replace('\u{4E00}', "\u{4E8C}");
+        deliver(&context, || Some(from(&other, "S-1-5-21-2", 2000)));
+        assert!(waiting(&context, &receiver).contains(&2000));
     }
 
     /// Si ya nadie escucha (la suscripción se está cerrando), no es una pérdida.

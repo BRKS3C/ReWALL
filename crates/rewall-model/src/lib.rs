@@ -41,7 +41,7 @@ mod wfp_reason;
 pub mod work;
 
 pub use action::{ActionStrength, ActionType, FilterAction};
-pub use condition::{Condition, ConditionValue, MatchType};
+pub use condition::{Condition, ConditionValue, MatchType, utf16le_to_string};
 pub use event::{Direction, EventCollectionStatus, NetEvent, NetEventKind, UtcTime};
 pub use flags::Flags;
 pub use folder_problem::FolderProblem;

@@ -134,6 +134,7 @@ struct Pc {
     asked: Arc<Mutex<Vec<String>>>,
     clock: Clock,
     takes: Arc<Mutex<Duration>>,
+    unheld: Arc<AtomicBool>,
 }
 
 impl Pc {
@@ -183,6 +184,10 @@ impl SystemProbe for Pc {
 }
 
 impl Sources for Pc {
+    fn ui_unheld(&self) -> bool {
+        self.unheld.load(Ordering::Relaxed)
+    }
+
     fn snapshot(&self) -> Result<WfpSnapshot, WfpReason> {
         Ok(snapshot())
     }
@@ -412,6 +417,7 @@ impl World {
             asked: Arc::default(),
             clock: clock.clone(),
             takes: Arc::default(),
+            unheld: Arc::default(),
         };
         let disk = Disk::default();
         let history = History::open(Ok(Arc::new(disk.clone())), Box::new(epoch));
@@ -557,6 +563,7 @@ fn full(path: &str) -> Diagnosis {
         asked: Arc::default(),
         clock,
         takes: Arc::default(),
+        unheld: Arc::default(),
     };
     explain_program(&snapshot(), &Query::outbound_tcp(path), &pc)
 }
@@ -1061,4 +1068,22 @@ fn un_estado_a_medias_no_se_sirve_a_otros() {
     assert_ne!(complete(&world), whole, "se quedó a medias");
     *world.pc.takes.lock().unwrap() = Duration::ZERO;
     assert_eq!(complete(&world), whole);
+}
+
+/// F-76ce55b268: `status` dice, a cualquiera, que el servicio no tiene cogida la interfaz, y deja de decirlo
+/// en cuanto la coge, aunque el resto del informe salga de la caché.
+#[test]
+fn status_dice_si_la_interfaz_no_esta_cogida() {
+    let world = World::new();
+    let mut app = world.connect(ME);
+    let mut unheld = || {
+        let Response::Status(status) = app.ask(&QueryRequest::Status) else {
+            panic!("status");
+        };
+        status.ui_unheld
+    };
+    world.pc.unheld.store(true, Ordering::Relaxed);
+    assert!(unheld());
+    world.pc.unheld.store(false, Ordering::Relaxed);
+    assert!(!unheld());
 }

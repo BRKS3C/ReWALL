@@ -1,9 +1,13 @@
 //! Lo que la interfaz hace consigo misma al arrancar.
 
+use std::fs::File;
 use std::os::windows::ffi::OsStringExt as _;
-use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HLOCAL, LocalFree};
+use rewall_model::KnownFolder;
+use rewall_model::identity::INSTALL_FOLDER;
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, SE_KERNEL_OBJECT, SetEntriesInAclW,
     SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
@@ -12,16 +16,22 @@ use windows::Win32::Security::{
     ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
     SECURITY_MAX_SID_SIZE, WinLocalSystemSid,
 };
+use windows::Win32::Storage::FileSystem::{
+    FILE_STANDARD_INFO, FileStandardInfo, GetFileInformationByHandleEx,
+};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, SetProcessWorkingSetSize,
 };
 use windows::core::{HSTRING, PWSTR};
 
+use crate::pipe::UI_PROGRAM;
+use crate::registry;
 use crate::token::Token;
 
-/// El archivo que se está ejecutando, sin los enlaces por los que se lanzara.
-pub fn own_image() -> std::io::Result<std::path::PathBuf> {
+/// El archivo que se está ejecutando, sin los enlaces simbólicos ni *junctions* por los que se lanzara. De un
+/// enlace duro da su nombre: para lanzar, [`window_program`].
+fn own_image() -> std::io::Result<std::path::PathBuf> {
     // La ruta más larga que admite Windows.
     let mut path = vec![0u16; 32_768];
     let mut length = path.len() as u32;
@@ -37,6 +47,47 @@ pub fn own_image() -> std::io::Result<std::path::PathBuf> {
     }?;
     path.truncate(length as usize);
     Ok(std::ffi::OsString::from_wide(&path).into())
+}
+
+/// Qué ejecutar para abrir otro proceso de la interfaz: la instalada, se haya lanzado esta como se haya
+/// lanzado (I96). Sin instalación, el archivo que está en marcha, si no tiene más nombres.
+pub fn window_program() -> std::io::Result<PathBuf> {
+    // Del registro y no de la variable de entorno, que la puede cambiar el usuario.
+    let installed = registry::program_files(KnownFolder::ProgramFiles)
+        .ok()
+        .flatten()
+        .map(|folder| folder.join(INSTALL_FOLDER).join(UI_PROGRAM));
+    launch_program(&own_image()?, installed.as_deref())
+}
+
+/// Un enlace duro es el mismo archivo con otro nombre, quizá en la carpeta de otro, que puede cambiar
+/// después lo que haya con él: con más de un nombre no se sabe cuál se está lanzando.
+fn launch_program(image: &Path, installed: Option<&Path>) -> std::io::Result<PathBuf> {
+    if let Some(installed) = installed.filter(|installed| installed.is_file()) {
+        return Ok(installed.to_owned());
+    }
+    if names(image)? > 1 {
+        return Err(std::io::Error::other(
+            "el ejecutable tiene más de un nombre",
+        ));
+    }
+    Ok(image.to_owned())
+}
+
+/// Cuántos nombres (enlaces duros) tiene un archivo.
+fn names(path: &Path) -> std::io::Result<u32> {
+    let file = File::open(path)?;
+    let mut info = FILE_STANDARD_INFO::default();
+    // SAFETY: el handle vive mientras `file`; `info` es nuestro y se pasa su tamaño.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileStandardInfo,
+            (&raw mut info).cast(),
+            u32::try_from(size_of::<FILE_STANDARD_INFO>()).unwrap_or(0),
+        )
+    }?;
+    Ok(info.NumberOfLinks)
 }
 
 /// Devuelve a Windows la memoria que este proceso no está usando: enseñar un aviso o el menú carga DLL
@@ -277,6 +328,37 @@ mod tests {
         let expected = expected.display().to_string();
         let expected = expected.trim_start_matches(r"\\?\");
         assert_eq!(image.to_lowercase(), expected.to_lowercase());
+    }
+
+    /// F-82b5d67a56: un enlace duro en la carpeta de otro es el mismo archivo con otro nombre, que su dueño
+    /// puede cambiar después: ese nombre no se lanza.
+    #[test]
+    fn no_se_lanza_el_nombre_de_un_enlace_duro() {
+        let dir = std::env::temp_dir().join(format!("ReWALL-test-hard-{}", std::process::id()));
+        let (real, other) = (dir.join("real"), dir.join("otra"));
+        std::fs::create_dir_all(&real).expect("se crea");
+        std::fs::create_dir_all(&other).expect("se crea");
+        let installed = real.join("rewall-ui.exe");
+        let link = other.join("rewall-ui.exe");
+        std::fs::write(&installed, b"interfaz").expect("se escribe");
+        std::fs::hard_link(&installed, &link).expect("se enlaza");
+        let missing = dir.join("no-esta.exe");
+
+        // Con ReWALL instalado, se lanza el instalado, se haya lanzado este como se haya lanzado.
+        let through_link = launch_program(&link, Some(&installed));
+        let direct = launch_program(&installed, Some(&installed));
+        // Sin instalación, un archivo con más de un nombre no se lanza.
+        let without = launch_program(&link, None);
+        let gone = launch_program(&link, Some(&missing));
+        std::fs::remove_file(&link).expect("se quita");
+        let single = launch_program(&installed, None);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(through_link.ok().as_ref(), Some(&installed));
+        assert_eq!(direct.ok().as_ref(), Some(&installed));
+        assert!(without.is_err(), "{without:?}");
+        assert!(gone.is_err(), "{gone:?}");
+        assert_eq!(single.ok().as_ref(), Some(&installed));
     }
 
     #[test]

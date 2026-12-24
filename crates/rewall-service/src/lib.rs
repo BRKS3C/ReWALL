@@ -58,6 +58,9 @@ pub fn main() -> ExitCode {
 }
 
 fn serve(host: &Host) -> Result<(), u32> {
+    // Antes de decir que ha arrancado: quien instala suelta `rewall-ui.exe` en cuanto lo oye (I56). Sin saber
+    // dónde está instalado, el pipe se atiende igual, pero nadie puede cambiar nada.
+    let installation = Installation::of_this_program().ok();
     // También sin WFP: el servicio sigue intentándolo, y mientras tanto puede decir qué pasa.
     host.ready();
     let system = LiveSystem::new(host);
@@ -75,13 +78,11 @@ fn serve(host: &Host) -> Result<(), u32> {
     let server = Server::new(
         Arc::clone(&desk),
         hub,
-        LiveSources,
+        LiveSources::new(installation.as_ref()),
         system.protected(),
         Instant::now,
     );
-    // Sin saber dónde está instalado, el pipe se atiende igual, pero nadie puede cambiar nada. Si no se
-    // puede crear su hilo, se sigue vigilando.
-    let installation = Installation::of_this_program().ok();
+    // Si no se puede crear su hilo, se sigue vigilando.
     let endpoint = Endpoint::of_service(host.name());
     let pipe = server::listen(Arc::new(server), endpoint, installation);
     watch(&system, &mut Watched(Arc::clone(&desk)));

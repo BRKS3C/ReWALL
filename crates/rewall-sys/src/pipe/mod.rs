@@ -43,7 +43,7 @@ pub use server::{
     Connection, MAX_CLIENTS, MAX_CLIENTS_PER_USER, MESSAGE_LIMIT, PipeServer, Stopper,
 };
 pub use stream::PipeIo;
-pub use verify::{Installation, UI_PROGRAM, VerifiedUi};
+pub use verify::{Installation, UI_PROGRAM, UiHold, VerifiedUi};
 
 #[cfg(test)]
 mod tests;

@@ -1573,12 +1573,12 @@ fn un_app_id_raro_no_rompe_nada() {
     let mut after_zero = utf16le("abc");
     after_zero.extend(utf16le("def"));
     assert_eq!(app_id(&mut after_zero).as_deref(), Some("abc"));
-    // Un sustituto suelto (0xD800) se cambia por `�`.
+    // Un sustituto suelto (0xD800) se cambia por `?`.
     let mut lone: Vec<u8> = [0x61u16, 0xD800, 0x62, 0]
         .into_iter()
         .flat_map(u16::to_le_bytes)
         .collect();
-    assert_eq!(app_id(&mut lone).as_deref(), Some("a\u{FFFD}b"));
+    assert_eq!(app_id(&mut lone).as_deref(), Some("a?b"));
     // Vacío, solo un cero o sin datos: no hay programa.
     assert_eq!(app_id(&mut []), None);
     assert_eq!(app_id(&mut [0, 0]), None);
@@ -1589,6 +1589,28 @@ fn un_app_id_raro_no_rompe_nada() {
         data: null_mut(),
     };
     assert_eq!(convert_event(&e).app_id, None);
+}
+
+/// F-201e20371f: NTFS admite un sustituto suelto en un nombre. Cambiado por `�`, que también vale en un
+/// nombre, la ruta era la de **otro archivo** (puesto al lado), y el diagnóstico enseñaba su editor y su firma.
+/// Tiene que quedar una ruta que no pueda ser la de ninguno, y la misma que da el filtro de ese programa.
+#[test]
+fn un_app_id_mal_formado_no_nombra_otro_archivo() {
+    let mut blob: Vec<u8> = r"\device\harddiskvolume3\x\a"
+        .encode_utf16()
+        .chain([0xD800])
+        .chain(".exe\0".encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let filtro = ConditionValue::Blob(blob.clone()).blob_as_utf16();
+    let mut e = zeroed_event();
+    e.header.flags = api::FWPM_NET_EVENT_FLAG_APP_ID_SET;
+    e.header.appId = byte_blob(&mut blob);
+    let app_id = convert_event(&e).app_id.expect("hay programa");
+    assert!(!app_id.contains('\u{FFFD}'), "{app_id}");
+    // Windows no admite `?` en un nombre: no hay archivo que se pueda confundir con este.
+    assert!(app_id.ends_with(r"\a?.exe"), "{app_id}");
+    assert_eq!(filtro, Some(app_id));
 }
 
 /// Lo que se copia de un evento se cobra de su presupuesto antes de copiarlo.
@@ -1648,5 +1670,55 @@ fn sin_administrador_los_eventos_dan_acceso_denegado() {
             let error = error.expect("sin administrador no se debería poder");
             assert!(error.is_access_denied(), "{error}");
         }
+    }
+}
+
+/// X-11f2cdb088: un nombre o una descripción enormes (los escribe otro producto, P3) se recortan
+/// al copiarlos. Enteros pasaban del tope de un texto del protocolo y dejaban sin `status` ni
+/// `explain` por el pipe.
+#[test]
+fn un_texto_enorme_de_wfp_se_recorta() {
+    // Muy por debajo del tope del protocolo: un informe lleva muchos nombres.
+    let most = rewall_ipc::MAX_TEXT_BYTES / 8;
+    let mut name = wide(&format!("Enorme {}", "\u{4E00}".repeat(100_000)));
+    let mut description = wide(&"d".repeat(100_000));
+    let mut service = wide(&"s".repeat(100_000));
+    let p = FWPM_PROVIDER0 {
+        displayData: FWPM_DISPLAY_DATA0 {
+            name: pwstr(&mut name),
+            description: pwstr(&mut description),
+        },
+        serviceName: pwstr(&mut service),
+        ..FWPM_PROVIDER0::default()
+    };
+    // SAFETY: punteros a datos vivos del test.
+    let model = unsafe { convert::provider(&p, &mut Budget::new(64 * 1024)) }
+        .expect("solo se cobra lo que se copia");
+    let service = model.service_name.expect("hay servicio");
+    for text in [&model.name, &model.description, &service] {
+        assert!(text.len() <= most, "{} bytes", text.len());
+    }
+    assert!(
+        model.name.starts_with("Enorme \u{4E00}"),
+        "{:.20}",
+        model.name
+    );
+    // Se nota que está cortado.
+    assert!(model.name.ends_with('…'));
+
+    // El corte no parte un par de sustitutos (no inventa un `�`), caiga donde caiga.
+    for lead in ["", "a"] {
+        let mut name = wide(&format!("{lead}{}", "\u{1F600}".repeat(50_000)));
+        let s = FWPM_SUBLAYER0 {
+            displayData: FWPM_DISPLAY_DATA0 {
+                name: pwstr(&mut name),
+                description: PWSTR::null(),
+            },
+            ..FWPM_SUBLAYER0::default()
+        };
+        // SAFETY: igual que arriba.
+        let model = unsafe { convert::sublayer(&s, &mut budget()) }.expect("cabe");
+        assert!(model.name.len() <= most);
+        assert!(!model.name.contains('\u{FFFD}'));
     }
 }

@@ -76,6 +76,10 @@ pub trait Client {
 
 /// Lo que se le pregunta al sistema para contestar.
 pub trait Sources: Send + Sync {
+    /// Si no se tiene cogida `rewall-ui.exe` (ver `Installation`).
+    fn ui_unheld(&self) -> bool {
+        false
+    }
     fn snapshot(&self) -> Result<WfpSnapshot, WfpReason>;
     fn events(&self) -> EventCollection;
     fn probe(&self) -> &dyn SystemProbe;
@@ -261,6 +265,8 @@ impl<S: Sources> Server<S> {
             }
         };
         report.history = Some(self.desk().status());
+        // Fuera de la caché: cambia en cuanto se coge.
+        report.ui_unheld = self.sources.ui_unheld();
         if !admin {
             let Some(redacted) = privacy::status(report, &self.installed) else {
                 return Response::Refused(Refusal::Failed);

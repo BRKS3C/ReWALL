@@ -798,6 +798,33 @@ fn acaparar_el_archivo_de_la_interfaz_no_impide_un_cambio() {
     drop(held);
 }
 
+/// F-76ce55b268: si otro la tiene abierta en exclusiva cuando arranca el servicio, se vuelve a intentar
+/// hasta tenerla. Si no, quien la acapara puede volver a hacerlo cuando quiera.
+#[test]
+fn una_interfaz_acaparada_al_arrancar_se_coge_en_cuanto_se_suelta() {
+    let install = Install::new("tarde");
+    let exclusive = || {
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(install.ui())
+    };
+    let first = exclusive().expect("nadie la tiene todavía");
+    let installation = Installation::for_tests(&install.folder()).expect("se lee");
+    let hold = installation.ui_hold();
+    assert!(!hold.is_held());
+    drop(first);
+    let deadline = Instant::now() + PLENTY;
+    while exclusive().is_ok() {
+        assert!(Instant::now() < deadline, "la instalación no la ha cogido");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(hold.is_held());
+    drop(installation);
+    assert!(!hold.is_held());
+    assert!(exclusive().is_ok(), "al soltar la instalación se suelta");
+}
+
 /// El servicio va firmado y lo que hay en la carpeta de instalación no.
 #[test]
 fn una_interfaz_sin_la_firma_del_servicio_no_vale() {

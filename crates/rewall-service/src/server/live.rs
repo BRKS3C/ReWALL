@@ -8,7 +8,7 @@ use rewall_diag::EventCollection;
 use rewall_ipc::{ChangeRequest, UnverifiedChange};
 use rewall_model::{SystemProbe, WfpReason, WfpSnapshot};
 use rewall_sys::LiveProbe;
-use rewall_sys::pipe::{Connection, Endpoint, Installation, PipeIo, PipeServer, Stopper};
+use rewall_sys::pipe::{Connection, Endpoint, Installation, PipeIo, PipeServer, Stopper, UiHold};
 use rewall_sys::wfp::Engine;
 
 use super::{Client, Server, Sources};
@@ -17,9 +17,24 @@ use super::{Client, Server, Sources};
 const RETRY: Duration = Duration::from_secs(10);
 
 /// WFP y el sistema de este PC.
-pub struct LiveSources;
+pub struct LiveSources {
+    /// `None` si no se sabe dónde está instalado ReWALL.
+    ui: Option<UiHold>,
+}
+
+impl LiveSources {
+    pub fn new(installation: Option<&Installation>) -> Self {
+        Self {
+            ui: installation.map(Installation::ui_hold),
+        }
+    }
+}
 
 impl Sources for LiveSources {
+    fn ui_unheld(&self) -> bool {
+        self.ui.as_ref().is_some_and(|ui| !ui.is_held())
+    }
+
     fn snapshot(&self) -> Result<WfpSnapshot, WfpReason> {
         Ok(Engine::open()?.snapshot()?)
     }

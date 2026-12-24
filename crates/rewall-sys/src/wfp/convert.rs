@@ -15,6 +15,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use rewall_model::{
     ActionType, Condition, ConditionValue, Direction, Filter, FilterAction, Flags, Guid, Key,
     LayerInfo, MatchType, NetEvent, NetEventKind, Provider, RequestedWeight, SubLayer, UtcTime,
+    utf16le_to_string,
 };
 use windows::Wdk::System::SystemServices::RtlValidRelativeSecurityDescriptor;
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
@@ -87,7 +88,19 @@ unsafe fn key_opt(p: *const GUID) -> Option<Key> {
     unsafe { p.as_ref() }.map(key)
 }
 
-/// Copia una cadena de WFP; vacía si es nula. Los UTF-16 mal formados se cambian por `�`.
+/// Lo más que se copia de un nombre o una descripción, en unidades UTF-16: ninguno de verdad llega,
+/// y lo que se cuenta de ellos tiene que caber holgado en el protocolo (`rewall_ipc::MAX_TEXT_BYTES`):
+/// los escribe otro producto, y uno enorme dejaba sin `status` ni `explain` por el pipe.
+const MAX_LABEL_UNITS: usize = 1024;
+
+/// Copia unidades UTF-16; las mal formadas se cambian por `�`.
+fn lossy(wide: &[u16], budget: &mut Budget) -> Converted<String> {
+    // En UTF-8, cada unidad UTF-16 ocupa como mucho 3 bytes.
+    budget.take(wide.len().saturating_mul(3))?;
+    Ok(String::from_utf16_lossy(wide))
+}
+
+/// Copia una cadena de WFP entera; vacía si es nula. Los UTF-16 mal formados se cambian por `�`.
 ///
 /// # Safety
 /// `p` es nulo o apunta a una cadena UTF-16 terminada en cero que sigue viva.
@@ -96,10 +109,34 @@ unsafe fn text(p: PWSTR, budget: &mut Budget) -> Converted<String> {
         return Ok(String::new());
     }
     // SAFETY: lo garantiza quien llama. `as_wide` solo busca el cero final: no copia nada.
+    lossy(unsafe { p.as_wide() }, budget)
+}
+
+/// Como [`text`], para un nombre o una descripción que se enseñan: como mucho
+/// [`MAX_LABEL_UNITS`], con `…` si se corta.
+///
+/// # Safety
+/// Como en [`text`].
+unsafe fn label(p: PWSTR, budget: &mut Budget) -> Converted<String> {
+    if p.is_null() {
+        return Ok(String::new());
+    }
+    // SAFETY: lo garantiza quien llama. `as_wide` solo busca el cero final: no copia nada.
     let wide = unsafe { p.as_wide() };
-    // En UTF-8, cada unidad UTF-16 ocupa como mucho 3 bytes.
-    budget.take(wide.len().saturating_mul(3))?;
-    Ok(String::from_utf16_lossy(wide))
+    let Some(mut kept) = wide
+        .get(..MAX_LABEL_UNITS)
+        .filter(|_| wide.len() > MAX_LABEL_UNITS)
+    else {
+        return lossy(wide, budget);
+    };
+    // Sin partir un par de sustitutos.
+    if let [rest @ .., 0xD800..=0xDBFF] = kept {
+        kept = rest;
+    }
+    let mut text = lossy(kept, budget)?;
+    budget.take('…'.len_utf8())?;
+    text.push('…');
+    Ok(text)
 }
 
 /// Copia un valor al que apunta WFP.
@@ -396,11 +433,11 @@ fn action(a: &FWPM_ACTION0) -> FilterAction {
 pub(super) unsafe fn provider(p: &FWPM_PROVIDER0, budget: &mut Budget) -> Converted<Provider> {
     budget.take_items::<Provider>(1)?;
     // SAFETY (los tres bloques): lo garantiza quien llama.
-    let service = unsafe { text(p.serviceName, budget) }?;
+    let service = unsafe { label(p.serviceName, budget) }?;
     Ok(Provider {
         key: key(&p.providerKey),
-        name: unsafe { text(p.displayData.name, budget) }?,
-        description: unsafe { text(p.displayData.description, budget) }?,
+        name: unsafe { label(p.displayData.name, budget) }?,
+        description: unsafe { label(p.displayData.description, budget) }?,
         flags: Flags::new(p.flags),
         service_name: (!service.is_empty()).then_some(service),
     })
@@ -413,8 +450,8 @@ pub(super) unsafe fn sublayer(s: &FWPM_SUBLAYER0, budget: &mut Budget) -> Conver
     // SAFETY (los tres bloques): lo garantiza quien llama.
     Ok(SubLayer {
         key: key(&s.subLayerKey),
-        name: unsafe { text(s.displayData.name, budget) }?,
-        description: unsafe { text(s.displayData.description, budget) }?,
+        name: unsafe { label(s.displayData.name, budget) }?,
+        description: unsafe { label(s.displayData.description, budget) }?,
         flags: Flags::new(s.flags),
         provider_key: unsafe { key_opt(s.providerKey) },
         weight: s.weight,
@@ -429,7 +466,7 @@ pub(super) unsafe fn layer(l: &FWPM_LAYER0, budget: &mut Budget) -> Converted<La
         key: key(&l.layerKey),
         layer_id: l.layerId,
         // SAFETY: lo garantiza quien llama.
-        name: unsafe { text(l.displayData.name, budget) }?,
+        name: unsafe { label(l.displayData.name, budget) }?,
     })
 }
 
@@ -455,8 +492,8 @@ pub(super) unsafe fn filter(f: &FWPM_FILTER0, budget: &mut Budget) -> Converted<
     Ok(Filter {
         filter_id: f.filterId,
         key: key(&f.filterKey),
-        name: unsafe { text(f.displayData.name, budget) }?,
-        description: unsafe { text(f.displayData.description, budget) }?,
+        name: unsafe { label(f.displayData.name, budget) }?,
+        description: unsafe { label(f.displayData.description, budget) }?,
         flags: Flags::new(f.flags.0),
         provider_key: unsafe { key_opt(f.providerKey) },
         layer_key: key(&f.layerKey),
@@ -468,9 +505,8 @@ pub(super) unsafe fn filter(f: &FWPM_FILTER0, budget: &mut Budget) -> Converted<
     })
 }
 
-/// El texto UTF-16LE de un *blob* (el `appId` de un evento): hasta el primer cero, con los
-/// UTF-16 mal formados cambiados por `�`. `None` si no tiene datos o queda vacío. Si el blob
-/// tiene un número impar de bytes, el último no cuenta.
+/// El texto UTF-16LE de un *blob* (el `appId` de un evento), como lo lee el modelo en los filtros
+/// ([`utf16le_to_string`]). `None` si no tiene datos o queda vacío.
 ///
 /// # Safety
 /// Como en [`blob_bytes`].
@@ -479,15 +515,7 @@ unsafe fn blob_utf16(b: &FWP_BYTE_BLOB, budget: &mut Budget) -> Converted<Option
     let bytes = unsafe { blob_bytes(b) };
     // En UTF-8, cada unidad UTF-16 (2 bytes) ocupa como mucho 3 bytes.
     budget.take((bytes.len() / 2).saturating_mul(3))?;
-    // Se lee byte a byte: los datos del blob no tienen por qué estar alineados a 2.
-    let (pairs, _odd) = bytes.as_chunks::<2>();
-    let units = pairs
-        .iter()
-        .map(|&pair| u16::from_le_bytes(pair))
-        .take_while(|&unit| unit != 0);
-    let text: String = char::decode_utf16(units)
-        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect();
+    let text = utf16le_to_string(bytes);
     Ok((!text.is_empty()).then_some(text))
 }
 
