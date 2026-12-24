@@ -991,3 +991,45 @@ fn a_quien_no_se_confirma_quien_es_no_se_le_contesta() {
     assert!(read_response(&mut app.end).is_err(), "no contesta");
     app.closed();
 }
+
+/// F-b9149bca4d: que la interfaz de otro usuario recoja un aviso del sistema no lo da por entregado a los demás.
+#[test]
+fn un_aviso_del_sistema_que_recoge_otro_sigue_pendiente_para_mi() {
+    let world = World::new();
+    let mut theirs = world.connect_as(OTHER, false, true);
+    theirs.subscribe();
+    let id = world.block(SYSTEM, r"\device\harddiskvolume2\windows\system32\svc.exe");
+    world.tick();
+    assert_eq!(id_of(&theirs.notice()), id);
+
+    let mut mine = world.connect_as(ME, false, true);
+    mine.subscribe();
+    assert_eq!(id_of(&mine.notice()), id);
+    // Y a quien ya lo recibió no le llega otra vez.
+    theirs.closed();
+    let mut again = world.connect_as(OTHER, false, true);
+    again.subscribe();
+    again.hears_nothing();
+}
+
+/// F-b9149bca4d: lo que mi interfaz no llegó a leer vuelve a quedar pendiente, aunque la de otro lo recibiera.
+/// Y lo de programa desconocido, igual entre administradores.
+#[test]
+fn lo_de_varios_que_no_llegue_a_leer_vuelve_aunque_otro_lo_recibiera() {
+    for to in [Owner::System, Owner::Unknown] {
+        let hub = Hub::default();
+        let theirs = hub.subscribe(OTHER, true, true);
+        let mine = hub.subscribe(ME, true, true);
+        hub.post(Delivery {
+            to: to.clone(),
+            alert: Alert::Many {
+                blocks: Vec::new(),
+                more: 3,
+            },
+        });
+        hub.unsubscribe(mine);
+        let again = hub.subscribe(ME, true, true);
+        assert!(hub.next(again, Duration::ZERO).is_some(), "{to:?}");
+        assert!(hub.next(theirs, Duration::ZERO).is_some(), "{to:?}");
+    }
+}

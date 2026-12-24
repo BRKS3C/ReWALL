@@ -4,6 +4,8 @@
 //!   desconocido, solo al administrador.
 //! - **Sin la interfaz conectada queda pendiente.** Otro programa del mismo usuario que se suscriba
 //!   recibe una copia, pero no se lo quita a la interfaz.
+//! - **Lo que va a varios usuarios** (lo del sistema y lo desconocido) queda pendiente siempre, apuntando
+//!   quién lo ha recibido: que lo recoja uno no se lo quita a los demás.
 //! - **Aquí solo se guardan números de bloqueos**: la explicación se lee del historial al mandarlo, con lo
 //!   que lleve entonces. Así un cliente que no lee no ocupa casi nada.
 //! - **Todo con tope, por usuario**: ninguno echa lo pendiente de otro.
@@ -23,7 +25,7 @@ const MAX_QUEUED: usize = 64;
 const MAX_PENDING: usize = 16;
 /// Los dueños con algo pendiente: de sobra para las cuentas de un PC.
 const MAX_OWNERS: usize = 64;
-/// Los usuarios que ya han recogido un aviso del sistema.
+/// Los usuarios que ya han recogido un aviso de los que van a varios.
 const MAX_SEEN: usize = 64;
 
 /// Un aviso, por los números de sus bloqueos.
@@ -73,7 +75,7 @@ struct Waiting {
     item: Item,
     /// Cuándo llegó, para saber qué dueño lleva más sin novedades.
     order: u64,
-    /// De los del sistema: los usuarios cuya interfaz ya lo ha recogido.
+    /// De los que van a varios: los usuarios cuya interfaz ya lo ha recogido.
     seen: Vec<String>,
 }
 
@@ -86,13 +88,18 @@ struct State {
     pending: BTreeMap<Owner, VecDeque<Waiting>>,
 }
 
+/// Si es de varios usuarios: cada uno tiene que recibirlo.
+fn shared(to: &Owner) -> bool {
+    matches!(to, Owner::System | Owner::Unknown)
+}
+
 impl State {
-    fn keep(&mut self, to: Owner, item: Item) {
+    fn keep(&mut self, to: Owner, item: Item, seen: Vec<String>) {
         self.order += 1;
         let waiting = Waiting {
             item,
             order: self.order,
-            seen: Vec::new(),
+            seen,
         };
         push(self.pending.entry(to).or_default(), waiting, MAX_PENDING);
         while self.pending.len() > MAX_OWNERS {
@@ -141,7 +148,7 @@ impl Hub {
         };
         let to = delivery.to;
         let mut state = self.lock();
-        let mut shown = false;
+        let mut shown = Vec::new();
         for seat in state.seats.values_mut() {
             if seat.receives(&to) {
                 let queued = Queued {
@@ -149,12 +156,17 @@ impl Hub {
                     item: item.clone(),
                 };
                 push(&mut seat.queue, queued, MAX_QUEUED);
-                shown |= seat.ui;
+                if seat.ui {
+                    shown.push(seat.user.clone());
+                }
             }
         }
         // Una cuenta que sube no es un aviso: si nadie vio el original, saldrá ya con ella.
-        if !shown && !matches!(item, Item::Update(_)) {
-            state.keep(to, item);
+        if !matches!(item, Item::Update(_)) && (shared(&to) || shown.is_empty()) {
+            shown.sort();
+            shown.dedup();
+            shown.truncate(MAX_SEEN);
+            state.keep(to, item, shown);
         }
         drop(state);
         self.changed.notify_all();
@@ -165,32 +177,28 @@ impl Hub {
     pub(super) fn subscribe(&self, user: &str, admin: bool, ui: bool) -> u64 {
         let mut state = self.lock();
         let mut queue = VecDeque::new();
-        let mine = [
-            Some(Owner::User(user.to_owned())),
-            admin.then_some(Owner::Unknown),
-        ];
-        for owner in mine.into_iter().flatten() {
-            let queued = |w: &Waiting| Queued {
-                to: owner.clone(),
-                item: w.item.clone(),
-            };
-            if ui {
-                if let Some(waiting) = state.pending.remove(&owner) {
-                    queue.extend(waiting.iter().map(queued));
-                }
-            } else if let Some(waiting) = state.pending.get(&owner) {
-                queue.extend(waiting.iter().map(queued));
+        let mine = Owner::User(user.to_owned());
+        let queued = |to: &Owner, waiting: &Waiting| Queued {
+            to: to.clone(),
+            item: waiting.item.clone(),
+        };
+        if ui {
+            if let Some(waiting) = state.pending.remove(&mine) {
+                queue.extend(waiting.iter().map(|w| queued(&mine, w)));
             }
+        } else if let Some(waiting) = state.pending.get(&mine) {
+            queue.extend(waiting.iter().map(|w| queued(&mine, w)));
         }
-        if let Some(system) = state.pending.get_mut(&Owner::System) {
-            for waiting in system {
+        let several = [admin.then_some(Owner::Unknown), Some(Owner::System)];
+        for owner in several.into_iter().flatten() {
+            let Some(pending) = state.pending.get_mut(&owner) else {
+                continue;
+            };
+            for waiting in pending {
                 if waiting.seen.iter().any(|seen| seen == user) {
                     continue;
                 }
-                queue.push_back(Queued {
-                    to: Owner::System,
-                    item: waiting.item.clone(),
-                });
+                queue.push_back(queued(&owner, waiting));
                 if ui && waiting.seen.len() < MAX_SEEN {
                     waiting.seen.push(user.to_owned());
                 }
@@ -243,17 +251,24 @@ impl Hub {
         }
         for queued in gone.queue {
             // Una cuenta al día no es un aviso: no se guarda.
-            let update = matches!(queued.item, Item::Update(_));
-            let other = state.seats.values().any(|s| s.ui && s.receives(&queued.to));
-            if update || other {
+            if matches!(queued.item, Item::Update(_)) {
                 continue;
             }
-            if queued.to != Owner::System {
-                state.keep(queued.to, queued.item);
+            let several = shared(&queued.to);
+            // Si lo tiene otra interfaz, ya lo recibirá; de lo que va a varios, solo vale la del mismo usuario.
+            let other = state
+                .seats
+                .values()
+                .any(|s| s.ui && s.receives(&queued.to) && (!several || s.user == gone.user));
+            if other {
                 continue;
             }
-            // Los del sistema siguen pendientes: solo hay que olvidar que este usuario lo recogió.
-            for waiting in state.pending.entry(Owner::System).or_default() {
+            if !several {
+                state.keep(queued.to, queued.item, Vec::new());
+                continue;
+            }
+            // Sigue pendiente: solo hay que olvidar que este usuario lo recogió.
+            for waiting in state.pending.entry(queued.to).or_default() {
                 if waiting.item == queued.item {
                     waiting.seen.retain(|seen| *seen != gone.user);
                 }
