@@ -17,7 +17,9 @@
 //!   de `CurrentUser\Root`, un almacén que cambia cualquier programa de la cuenta (hallazgo
 //!   F-49de038701). Si la verificación sale bien, cada cadena del firmante tiene que acabar en
 //!   un certificado del almacén `Root` de la máquina (`LocalMachine\Root`, que también trae las
-//!   raíces de terceros de `AuthRoot`); si no, la firma no es válida.
+//!   raíces de terceros de `AuthRoot`); si no, la firma no es válida. Lo mismo las de sus
+//!   **contrafirmas** (los sellos de tiempo), que deciden con qué fecha se mira la del firmante
+//!   (F-49de038701).
 //!
 //! - **Desde el handle**: el archivo ya está abierto sin seguir enlaces (`files.rs`), y
 //!   `WinVerifyTrust` y `CryptCATAdminCalcHashFromFileHandle2` lo leen de ese handle (`hFile`,
@@ -45,12 +47,12 @@ use windows::Win32::Security::Cryptography::Catalog::{
     CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
 };
 use windows::Win32::Security::Cryptography::{
-    BCRYPT_SHA256_ALGORITHM, CERT_CONTEXT, CERT_FIND_EXISTING, CERT_INFO,
+    BCRYPT_SHA256_ALGORITHM, CERT_CHAIN_CONTEXT, CERT_CONTEXT, CERT_FIND_EXISTING, CERT_INFO,
     CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
-    CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
-    CERT_SYSTEM_STORE_LOCAL_MACHINE, CertCloseStore, CertFindCertificateInStore,
-    CertFreeCertificateContext, CertGetNameStringW, CertOpenStore, HCERTSTORE, PKCS_7_ASN_ENCODING,
-    X509_ASN_ENCODING,
+    CERT_SIMPLE_CHAIN, CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W,
+    CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_LOCAL_MACHINE, CertCloseStore,
+    CertFindCertificateInStore, CertFreeCertificateContext, CertGetNameStringW, CertOpenStore,
+    HCERTSTORE, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
 };
 use windows::Win32::Security::WinTrust::{
     DRIVER_ACTION_VERIFY, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA,
@@ -133,10 +135,13 @@ struct TrustState<'a> {
 const MAX_CHAINS: usize = 16;
 const MAX_ELEMENTS: usize = 32;
 
+/// Lo más que se mira de contrafirmas del firmante (normalmente, una).
+const MAX_COUNTERSIGNERS: usize = 8;
+
 impl TrustState<'_> {
-    /// Las cadenas que construyó Windows para el primer firmante, cada una del certificado a
-    /// aquel en el que confía: la primera, del que firma a su raíz. Viven lo que el estado.
-    fn signer_chains(&self) -> Option<Vec<Vec<&CERT_CONTEXT>>> {
+    /// Los contextos de cadena que construyó Windows para el primer firmante (el primero) y para
+    /// cada una de sus contrafirmas. `None` si falta alguno. Viven lo que el estado.
+    fn chain_contexts(&self) -> Option<Vec<&CERT_CHAIN_CONTEXT>> {
         let state = self.data.hWVTStateData;
         if state.is_invalid() {
             return None;
@@ -153,16 +158,35 @@ impl TrustState<'_> {
             return None;
         }
         // SAFETY: `signer` no es nulo y pertenece al estado, que sigue abierto.
-        let context = unsafe { (*signer).pChainContext };
-        if context.is_null() {
-            return None;
+        let signer = unsafe { &*signer };
+        let count = usize::try_from(signer.csCounterSigners).ok()?;
+        let counters = match count {
+            0 => &[][..],
+            _ if signer.pasCounterSigners.is_null() || count > MAX_COUNTERSIGNERS => return None,
+            // SAFETY: `pasCounterSigners` tiene `csCounterSigners` estructuras del mismo estado.
+            _ => unsafe { std::slice::from_raw_parts(signer.pasCounterSigners, count) },
+        };
+        std::iter::once(signer)
+            .chain(counters)
+            // SAFETY: si no es nulo, es el contexto de cadena de ese firmante, que vive lo que
+            // el estado.
+            .map(|signer| unsafe { signer.pChainContext.as_ref() })
+            .collect()
+    }
+
+    /// Las cadenas de todos esos contextos, cada una del certificado a aquel en el que confía: la
+    /// primera, del que firma a su raíz.
+    fn chains<'a>(
+        &'a self,
+        contexts: &[&'a CERT_CHAIN_CONTEXT],
+    ) -> Option<Vec<Vec<&'a CERT_CONTEXT>>> {
+        let mut all: Vec<&CERT_SIMPLE_CHAIN> = Vec::new();
+        for context in contexts {
+            // SAFETY: `rgpChain` tiene `cChain` punteros a cadenas simples del mismo estado.
+            let chains = unsafe { pointers(context.rgpChain, context.cChain, MAX_CHAINS) }?;
+            all.extend(chains);
         }
-        // SAFETY: la cadena es del firmante, no es nula y vive lo que el estado.
-        let context = unsafe { &*context };
-        // SAFETY: `rgpChain` tiene `cChain` punteros a cadenas simples del mismo estado.
-        let chains = unsafe { pointers(context.rgpChain, context.cChain, MAX_CHAINS) }?;
-        chains
-            .into_iter()
+        all.into_iter()
             .map(|chain| {
                 // SAFETY: `rgpElement` tiene `cElement` punteros a elementos del mismo estado.
                 let elements = unsafe { pointers(chain.rgpElement, chain.cElement, MAX_ELEMENTS) }?;
@@ -246,9 +270,10 @@ fn verify(choice: WINTRUST_DATA_UNION_CHOICE, subject: WINTRUST_DATA_0, roots: &
     match classify(status) {
         Ok(()) => {
             let signer = signer_name(state.data.hWVTStateData);
-            // Windows también acepta las raíces del usuario (F-49de038701): cada cadena tiene
-            // que acabar en una del equipo.
-            match state.signer_chains() {
+            // Windows también acepta las raíces del usuario (F-49de038701): cada cadena, también
+            // las de los sellos de tiempo, tiene que acabar en una del equipo.
+            let contexts = state.chain_contexts();
+            match contexts.and_then(|contexts| state.chains(&contexts)) {
                 None => Outcome::Error(SignatureReason::NoChain),
                 Some(chains) if chains.iter().all(|chain| roots.contains_root_of(chain)) => {
                     Outcome::Signed {
@@ -394,6 +419,36 @@ impl Roots {
         // SAFETY: Windows dio este contexto para nosotros; se libera una vez.
         let _ = unsafe { CertFreeCertificateContext(Some(found)) };
         true
+    }
+
+    /// Un equipo que solo confía en la raíz del equipo cuyo nombre lleva `subject`.
+    #[cfg(test)]
+    fn only(subject: PCWSTR) -> Self {
+        use windows::Win32::Security::Cryptography::{
+            CERT_FIND_SUBJECT_STR_W, CERT_STORE_ADD_ALWAYS, CertAddCertificateContextToStore,
+        };
+        let machine = Self::machine().expect("el almacén del equipo");
+        let only = Self::empty();
+        // SAFETY: el almacén está abierto y `subject` termina en cero.
+        let found = unsafe {
+            CertFindCertificateInStore(
+                machine.0,
+                X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                0,
+                CERT_FIND_SUBJECT_STR_W,
+                Some(subject.0.cast()),
+                None,
+            )
+        };
+        assert!(!found.is_null(), "la raíz está en el equipo");
+        // SAFETY: el almacén en memoria y el certificado son válidos.
+        unsafe {
+            CertAddCertificateContextToStore(Some(only.0), found, CERT_STORE_ADD_ALWAYS, None)
+        }
+        .expect("se copia la raíz");
+        // SAFETY: Windows dio este contexto para nosotros; se libera una vez.
+        let _ = unsafe { CertFreeCertificateContext(Some(found)) };
+        only
     }
 
     /// Un almacén vacío, en memoria: un equipo que no confía en ninguna raíz.
@@ -1017,6 +1072,18 @@ mod tests {
         let name = missing_name();
         let signature = signature_with(PCWSTR(name.as_ptr()), file.file(), &Roots::empty());
         assert_root_not_trusted("cmd.exe", &signature, SignatureSource::Catalog);
+    }
+
+    /// Hallazgo `F-49de038701`: la fecha con la que se da por buena una firma sale de su sello de
+    /// tiempo (la contrafirma), así que la raíz de este también tiene que ser del equipo. La firma
+    /// de `curl.exe` acaba en la raíz de Microsoft de 2011, y su sello en la de 2010.
+    #[test]
+    fn un_sello_de_tiempo_cuya_raiz_no_es_del_equipo_no_vale() {
+        let file = open_windows_file(r"System32\curl.exe");
+        let name = missing_name();
+        let roots = Roots::only(w!("Microsoft Root Certificate Authority 2011"));
+        let signature = signature_with(PCWSTR(name.as_ptr()), file.file(), &roots);
+        assert_root_not_trusted("curl.exe", &signature, SignatureSource::Embedded);
     }
 
     #[test]
