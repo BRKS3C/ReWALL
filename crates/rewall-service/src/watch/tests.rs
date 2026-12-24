@@ -221,6 +221,13 @@ impl System for Pc {
         self
     }
 
+    fn identifier(&self) -> Box<dyn Identifier + '_> {
+        Box::new(PcIdentifier {
+            pc: self,
+            asked: None,
+        })
+    }
+
     fn protected(&self) -> Protected {
         self.protected.clone()
     }
@@ -243,6 +250,36 @@ impl System for Pc {
         self.clock
             .set(until.min(self.stop_at).max(self.clock.get()));
         stop
+    }
+}
+
+/// Lee aparte: el que vigila sigue mientras, y la respuesta está cuando pasa lo que se tarda.
+struct PcIdentifier<'a> {
+    pc: &'a Pc,
+    /// Cuándo estará.
+    asked: Option<(Duration, Request)>,
+}
+
+impl Identifier for PcIdentifier<'_> {
+    fn start(&mut self, request: Request) {
+        assert!(self.asked.is_none(), "una cada vez");
+        let slow = self.pc.slow.is_some_and(|slow| request.nt_path == slow);
+        let takes = if slow {
+            self.pc.identify_takes
+        } else {
+            Duration::ZERO
+        };
+        self.asked = Some((self.pc.clock.get() + takes, request));
+    }
+
+    fn finished(&mut self, limit: Duration) -> Option<Identified> {
+        let now = self.pc.clock.get();
+        let (at, request) = self.asked.take_if(|(at, _)| *at <= now + limit)?;
+        self.pc.clock.set(at.max(now));
+        self.pc.aside.set(true);
+        let done = identify(self.pc, &request);
+        self.pc.aside.set(false);
+        Some(done)
     }
 }
 
@@ -1228,4 +1265,21 @@ fn lo_que_se_repite_desde_otro_archivo_se_vuelve_a_explicar() {
     let seen = pc.run();
     assert_eq!(seen.signers(), [Some("v0"), Some("v1")]);
     assert_eq!(seen.repeats, [(1, clock_at(secs(20)))]);
+}
+
+/// F-ba7b69b7d6: leer un programa grande no deja de recibir los descartes de los demás.
+#[test]
+fn mientras_se_lee_un_programa_se_sigue_recibiendo() {
+    let mut pc = Pc::new(secs(90))
+        .with_filter(200, "breve", secs(5), secs(10))
+        .with_drops([
+            (secs(5), event_at(secs(5), OLD_FILTER, FLOOD, 1)),
+            (secs(6), event_at(secs(6), 200, JAVA, 443)),
+        ]);
+    pc.slow = Some(FLOOD);
+    pc.identify_takes = secs(30);
+    let seen = pc.run();
+    assert_eq!(pc.times("preguntar"), [secs(6)]);
+    assert_eq!(seen.filters(), [Some("de siempre"), Some("breve")]);
+    assert_eq!(seen.signers(), [Some("v0"), Some("v0")]);
 }

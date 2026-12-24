@@ -2,6 +2,7 @@
 //! descartó: en la misma ruta se puede poner otro antes de que le toque explicarse (F-b8df06e5cd).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rewall_diag::{changed_file, identity_since};
 use rewall_model::{
@@ -27,6 +28,17 @@ pub struct Identified {
     /// Su ruta normal. `None` si no tiene o no se pudo traducir.
     path: Option<PathBuf>,
     identity: Result<Option<ProgramIdentity>, ProbeError>,
+    /// Lo que se ha tardado, que cuenta en el tope de trabajo.
+    pub took: Duration,
+}
+
+/// Quien lee las identidades aparte, para que el que vigila siga recibiendo mientras: un programa puede ser de
+/// cientos de MiB, y hay que resumirlo entero (F-ba7b69b7d6).
+pub trait Identifier {
+    /// Empieza con una. Hasta que [`Self::finished`] la da, no se pide otra.
+    fn start(&mut self, request: Request);
+    /// La que se pidió, esperando como mucho `limit`. `None` si aún no está.
+    fn finished(&mut self, limit: Duration) -> Option<Identified>;
 }
 
 pub fn identify(probe: &dyn SystemProbe, request: &Request) -> Identified {
@@ -39,6 +51,7 @@ pub fn identify(probe: &dyn SystemProbe, request: &Request) -> Identified {
         nt_path: request.nt_path.clone(),
         path,
         identity,
+        took: Duration::ZERO,
     }
 }
 

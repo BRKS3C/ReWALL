@@ -2,7 +2,8 @@
 //! que caduque lo que dice de él WFP (R13).
 //!
 //! - **Recibir va antes que explicar.** Explicar tarda (hay que mirar el programa y su firma) y la cola de
-//!   la suscripción tiene tope: lo que se recibe espera su turno en [`Waiting`], por turnos entre programas.
+//!   la suscripción tiene tope: lo que se recibe espera su turno en [`Waiting`], por turnos entre programas, y
+//!   la identidad se lee aparte ([`Identifier`]) mientras se sigue recibiendo.
 //! - **De un filtro solo se dice que ya no existe si WFP lo ha dicho después del descarte** ([`State`]).
 //! - **El trabajo tiene tope** ([`Effort`]): cualquiera puede provocar descartes sin parar.
 //! - **Si WFP deja de responder**, se vuelve a empezar con esperas crecientes. Windows no avisa de que una
@@ -32,7 +33,7 @@ use rewall_sys::wfp::{EventSource, Next};
 
 use effort::Effort;
 use identify::Prepared;
-pub use identify::{Identified, Request, identify};
+pub use identify::{Identified, Identifier, Request, identify};
 pub use live::LiveSystem;
 use state::State;
 use waiting::Waiting;
@@ -50,6 +51,12 @@ const POLL: Duration = Duration::from_millis(500);
 /// Los descartes que se reciben seguidos antes de explicar uno: casi siempre, todos los que esperan.
 const IN_A_ROW: u32 = 1024;
 
+/// Lo que se espera una identidad nada más pedirla (casi siempre ya se sabe), lo que se deja de esperar
+/// descartes mientras se lee una y lo que se le da al acabarse la sesión.
+const QUICK: Duration = Duration::from_millis(2);
+const WHILE_READING: Duration = Duration::from_millis(20);
+const LAST_READ: Duration = Duration::from_secs(2);
+
 /// Cada cuánto, como mucho, se vuelve a mirar el archivo de un grupo que se repite.
 const RECHECK: Duration = Duration::from_secs(1);
 
@@ -64,6 +71,7 @@ const LAST_RETRY: Duration = Duration::from_secs(60);
 pub trait System {
     fn connect(&self) -> Result<Box<dyn Wfp + '_>, WfpReason>;
     fn probe(&self) -> &dyn SystemProbe;
+    fn identifier(&self) -> Box<dyn Identifier + '_>;
     /// Las carpetas de los programas instalados, para los turnos de explicar.
     fn protected(&self) -> Protected {
         Protected::default()
@@ -177,6 +185,9 @@ struct Session<'w> {
     saved: HashMap<u64, BlockId>,
     /// Con qué archivo estaba la ruta de cada grupo al recibir su primer descarte.
     files: HashMap<u64, Looked>,
+    identifier: Box<dyn Identifier + 'w>,
+    /// El grupo cuya identidad se está leyendo, con su número.
+    identifying: Option<(u64, DropGroup)>,
 }
 
 /// El archivo de un grupo, y cuándo se miró por última vez.
@@ -203,6 +214,8 @@ impl Watcher<'_> {
             waiting: Waiting::protecting(self.system.protected()),
             saved: HashMap::new(),
             files: HashMap::new(),
+            identifier: self.system.identifier(),
+            identifying: None,
         };
         self.health.problem = None;
         let lost_before = self.health.lost;
@@ -210,7 +223,8 @@ impl Watcher<'_> {
         if end.is_err() {
             self.explain_what_is_known(&mut session);
         }
-        self.unexplained(session.waiting.len());
+        let reading = usize::from(session.identifying.is_some());
+        self.unexplained(session.waiting.len() + reading);
         self.health.lost = lost_before.saturating_add(session.events.lost());
         end
     }
@@ -237,7 +251,9 @@ impl Watcher<'_> {
                 self.keep_collecting(session.wfp)?;
                 check_at = now + CHECK_EVERY;
             }
-            let wait = if session.waiting.len() == 0 {
+            let wait = if session.identifying.is_some() {
+                WHILE_READING
+            } else if session.waiting.len() == 0 {
                 POLL
             } else {
                 self.effort.rest(now).min(POLL)
@@ -352,8 +368,13 @@ impl Watcher<'_> {
         stamp
     }
 
-    /// Explica el grupo al que le toca, si queda tiempo de trabajo. Sin ninguno, suelta lo que ya no vale.
+    /// Explica el grupo al que le toca, si queda tiempo de trabajo: primero pide su identidad y, cuando está, lo
+    /// explica. Sin ninguno, suelta lo que ya no vale.
     fn explain_next(&mut self, session: &mut Session) -> Result<(), WfpReason> {
+        self.explain_identified(session, Duration::ZERO);
+        if session.identifying.is_some() {
+            return Ok(());
+        }
         let now = self.system.now();
         let Some(next) = session.waiting.peek() else {
             session.state.forget_if_old(now);
@@ -371,29 +392,57 @@ impl Watcher<'_> {
             read?;
         }
         if let Some((number, group)) = session.waiting.pop() {
-            self.explain(session, number, &group);
+            self.identify(session, number, group);
+            self.explain_identified(session, QUICK);
         }
         Ok(())
     }
 
-    fn explain(&mut self, session: &mut Session, number: u64, group: &DropGroup) {
+    /// Pide la identidad del grupo. Sin programa, no hay que leer nada.
+    fn identify(&mut self, session: &mut Session, number: u64, group: DropGroup) {
+        let Some(app) = &group.key.app_id else {
+            self.explain(session, number, &group, None);
+            return;
+        };
+        session.identifier.start(Request {
+            nt_path: app.clone(),
+            since: group.first_seen,
+            seen: session.files.get(&number).and_then(|looked| looked.stamp),
+        });
+        session.identifying = Some((number, group));
+    }
+
+    /// Explica el grupo cuya identidad se pidió, si llega antes de `limit`.
+    fn explain_identified(&mut self, session: &mut Session, limit: Duration) {
+        if session.identifying.is_none() {
+            return;
+        }
+        let Some(done) = session.identifier.finished(limit) else {
+            return;
+        };
+        if let Some((number, group)) = session.identifying.take() {
+            let now = self.system.now();
+            let from = now.checked_sub(done.took).unwrap_or(now);
+            self.effort.worked(from, now);
+            self.explain(session, number, &group, Some(&done));
+        }
+    }
+
+    fn explain(
+        &mut self,
+        session: &mut Session,
+        number: u64,
+        group: &DropGroup,
+        done: Option<&Identified>,
+    ) {
         let start = self.system.now();
         // Con lo que haya sumado mientras esperaba.
         let group = session.groups.by_number(number).unwrap_or(group);
         let probe = self.probe.at(start);
         let snapshot = session.state.snapshot();
-        let diagnosis = match &group.key.app_id {
-            Some(app) => {
-                let request = Request {
-                    nt_path: app.clone(),
-                    since: group.first_seen,
-                    seen: session.files.get(&number).and_then(|looked| looked.stamp),
-                };
-                let done = identify(probe, &request);
-                let prepared = Prepared {
-                    inner: probe,
-                    done: &done,
-                };
+        let diagnosis = match done {
+            Some(done) => {
+                let prepared = Prepared { inner: probe, done };
                 explain_event(snapshot, &group.latest, &prepared)
             }
             None => explain_event(snapshot, &group.latest, probe),
@@ -411,12 +460,15 @@ impl Watcher<'_> {
 
     /// WFP ya no responde. Se explica lo que se pueda con lo que se sabe: con la sesión siguiente no se podrá.
     fn explain_what_is_known(&mut self, session: &mut Session) {
-        while self.effort.rest(self.system.now()).is_zero()
+        self.explain_identified(session, LAST_READ);
+        while session.identifying.is_none()
+            && self.effort.rest(self.system.now()).is_zero()
             && !self.system.wait_stop(Duration::ZERO)
             && let Some((number, group)) = session.waiting.pop()
         {
             if session.state.knows(&group) {
-                self.explain(session, number, &group);
+                self.identify(session, number, group);
+                self.explain_identified(session, LAST_READ);
             } else {
                 self.unexplained(1);
             }
