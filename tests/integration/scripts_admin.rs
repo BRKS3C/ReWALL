@@ -1,0 +1,261 @@
+//! Los scripts que se ejecutan como administrador (`tests/admin/`, `scripts/claude-admin/`), probados
+//! sin elevar en carpetas de `%TEMP%`. Otra cuenta local se imita dando permisos al grupo Usuarios.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// El grupo Usuarios, por su SID: cualquier cuenta local.
+const USERS: &str = "*S-1-5-32-545";
+
+/// Una carpeta nueva de `%TEMP%` que se borra al soltarla.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "ReWALL-test-scripts-{name}-{}-{next}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("carpeta de %TEMP%");
+        Self(path)
+    }
+
+    fn dir(&self, relative: &str) -> PathBuf {
+        let path = self.0.join(relative);
+        std::fs::create_dir_all(&path).expect("subcarpeta");
+        path
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // No sigue enlaces ni junctions.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("la raíz del repositorio")
+        .to_path_buf()
+}
+
+fn powershell() -> Command {
+    let root = std::env::var("SystemRoot").expect("SystemRoot");
+    let mut command = Command::new(format!(
+        r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ));
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+    ]);
+    command
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// Da a `sid` los permisos `rights` (sintaxis de icacls) sobre `path`.
+fn grant(path: &Path, sid: &str, rights: &str) {
+    let output = Command::new("icacls")
+        .arg(path)
+        .arg("/grant")
+        .arg(format!("{sid}:{rights}"))
+        .output()
+        .expect("icacls");
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+/// Lo que `comprobar-carpetas-cargo.ps1` dice de `repo`, mirando hacia arriba solo hasta `stop_at`.
+fn check(repo: &Path, stop_at: &Path, extra: &[&str]) -> Output {
+    powershell()
+        .arg("-File")
+        .arg(self::repo().join(r"tests\admin\comprobar-carpetas-cargo.ps1"))
+        .arg("-Path")
+        .arg(repo)
+        .arg("-StopAt")
+        .arg(stop_at)
+        .args(extra)
+        .output()
+        .expect("powershell")
+}
+
+#[track_caller]
+fn assert_refused(output: &Output, about: &str) {
+    let text = text(output);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(text.contains("INSEGURO:"), "{text}");
+    assert!(text.contains(about), "no nombra {about}: {text}");
+}
+
+/// X-543924027b: con un `.cargo` de una carpeta superior en el que otra cuenta puede escribir, el
+/// script de los tests de administrador no llega a lanzar cargo.
+#[test]
+fn regresion_no_lanza_cargo_como_administrador_con_configuracion_ajena_por_encima() {
+    let folder = Folder::new("cargo");
+    let tests_admin = folder.dir(r"padre\repo\tests\admin");
+    for entry in std::fs::read_dir(repo().join(r"tests\admin")).expect("tests/admin") {
+        let path = entry.expect("entrada").path();
+        if path.extension().is_some_and(|extension| extension == "ps1") {
+            std::fs::copy(&path, tests_admin.join(path.file_name().expect("nombre")))
+                .expect("copia del script");
+        }
+    }
+    let config = folder.dir(r"padre\.cargo");
+    std::fs::write(
+        config.join("config.toml"),
+        "[build]\nrustc-wrapper = 'x'\n",
+    )
+    .expect("config");
+    grant(&config, USERS, "(OI)(CI)M");
+
+    // Un cargo de mentira, el primero del PATH: apunta que lo han llamado.
+    let bin = folder.dir("bin");
+    let called = folder.0.join("cargo-llamado");
+    std::fs::write(
+        bin.join("cargo.cmd"),
+        format!("@echo llamado > \"{}\"\r\n", called.display()),
+    )
+    .expect("cargo de mentira");
+    let mut path = OsString::from(bin);
+    path.push(";");
+    path.push(std::env::var_os("PATH").expect("PATH"));
+
+    let output = powershell()
+        .arg("-File")
+        .arg(tests_admin.join("run-admin-tests.ps1"))
+        .env("PATH", path)
+        .output()
+        .expect("powershell");
+
+    assert!(!called.exists(), "ha lanzado cargo: {}", text(&output));
+    assert_refused(&output, r"padre\.cargo");
+}
+
+#[test]
+fn unas_carpetas_que_solo_escribe_el_usuario_se_aceptan() {
+    let folder = Folder::new("limpia");
+    let repo = folder.dir(r"a\repo");
+    folder.dir(r"a\.cargo");
+
+    let output = check(&repo, &folder.0, &[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+}
+
+#[test]
+fn otra_cuenta_que_puede_crear_archivos_por_encima_se_rechaza() {
+    let folder = Folder::new("archivos");
+    let parent = folder.dir("padre");
+    let repo = folder.dir(r"padre\repo");
+    grant(&parent, USERS, "(WD)");
+
+    assert_refused(&check(&repo, &folder.0, &[]), "padre");
+}
+
+/// Como `C:\`, que deja crear carpetas a cualquier cuenta: el `.cargo` que falta se crea antes,
+/// protegido, para que nadie más pueda crearlo.
+#[test]
+fn donde_otra_cuenta_puede_crear_carpetas_se_crea_un_cargo_protegido() {
+    let folder = Folder::new("crear");
+    let parent = folder.dir("padre");
+    let repo = folder.dir(r"padre\repo");
+    grant(&parent, USERS, "(AD)");
+
+    let output = check(&repo, &folder.0, &[]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let cargo = parent.join(".cargo");
+    assert!(cargo.is_dir(), "{}", text(&output));
+    let acl = powershell()
+        .arg("-Command")
+        .arg(
+            "$a = Get-Acl -LiteralPath $env:CARPETA; $a.AreAccessRulesProtected; \
+             $a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | \
+             ForEach-Object { '{0} {1}' -f $_.IdentityReference.Value, [int]$_.FileSystemRights }",
+        )
+        .env("CARPETA", &cargo)
+        .output()
+        .expect("powershell");
+    let lines: Vec<String> = String::from_utf8_lossy(&acl.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(lines.first().map(String::as_str), Some("True"), "{lines:?}");
+    let mut accounts: Vec<&str> = lines[1..]
+        .iter()
+        .filter_map(|line| line.split(' ').next())
+        .collect();
+    accounts.sort_unstable();
+    accounts.dedup();
+    assert_eq!(
+        accounts,
+        ["S-1-5-18", "S-1-5-32-544", "S-1-5-32-545"],
+        "{lines:?}"
+    );
+    // Usuarios, solo leer y ejecutar (0x1200a9).
+    assert!(lines.contains(&"S-1-5-32-545 1179817".to_owned()), "{lines:?}");
+}
+
+#[test]
+fn un_config_toml_que_otra_cuenta_puede_cambiar_se_rechaza() {
+    let folder = Folder::new("config");
+    let repo = folder.dir(r"padre\repo");
+    let config = folder.dir(r"padre\.cargo").join("config.toml");
+    std::fs::write(&config, "").expect("config");
+    grant(&config, USERS, "(M)");
+
+    assert_refused(&check(&repo, &folder.0, &[]), "config.toml");
+}
+
+/// rustup obedece igual `rust-toolchain.toml`, que puede señalar un cargo cualquiera.
+#[test]
+fn un_rust_toolchain_que_otra_cuenta_puede_cambiar_se_rechaza() {
+    let folder = Folder::new("toolchain");
+    let repo = folder.dir(r"padre\repo");
+    let toolchain = folder.0.join(r"padre\rust-toolchain.toml");
+    std::fs::write(&toolchain, "").expect("rust-toolchain.toml");
+    grant(&toolchain, USERS, "(M)");
+
+    assert_refused(&check(&repo, &folder.0, &[]), "rust-toolchain.toml");
+}
+
+#[test]
+fn un_cargo_que_es_un_enlace_se_rechaza() {
+    let folder = Folder::new("enlace");
+    let repo = folder.dir(r"padre\repo");
+    let target = folder.dir("destino");
+    let link = folder.0.join(r"padre\.cargo");
+    let made = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([&link, &target])
+        .output()
+        .expect("mklink");
+    assert!(made.status.success(), "{}", text(&made));
+
+    assert_refused(&check(&repo, &folder.0, &[]), ".cargo");
+}
+
+/// El dueño puede volver a darse permisos: no basta con que hoy nadie más pueda escribir.
+#[test]
+fn una_carpeta_de_otra_cuenta_se_rechaza() {
+    let folder = Folder::new("dueno");
+    let repo = folder.dir("repo");
+
+    // Como si el usuario fuera otro: la carpeta, que es del que lanza el test, ya es ajena.
+    let output = check(&repo, &folder.0, &["-UserSid", "S-1-5-21-1-2-3-1001"]);
+
+    assert_refused(&output, "dueno");
+}

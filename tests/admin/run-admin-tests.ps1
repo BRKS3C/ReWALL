@@ -3,6 +3,8 @@
 # Se lanza desde una consola normal con la tarea \Claude\AdminRunner (tests/README.md):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\ClaudeAdmin\Invoke-Admin.ps1 -Script tests\admin\run-admin-tests.ps1 -TimeoutSec 1800
 #
+# 0. comprobar-carpetas-cargo.ps1: si otra cuenta puede escribir la configuracion de cargo o rustup de
+#    una carpeta de arriba, no se lanza nada y sale con 1. Puede crear C:\.cargo, vacia y protegida.
 # 1. cargo build -p rewall-cli -p rewall-service -p rewall-ui (el test de why --watch lanza rewall.exe
 #    y los del servicio instalan los tres) y
 #    cargo test -p rewall-tests --features admin-tests -- --test-threads=1 --nocapture
@@ -35,6 +37,14 @@ $ErrorActionPreference = 'Continue'
 # Raiz del repositorio: dos niveles por encima de tests\admin.
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $repo
+
+# cargo se ejecuta aqui como administrador y obedece la configuracion de todas las carpetas de arriba:
+# antes de nada, se comprueba que nadie mas puede escribirla ni crearla.
+& (Join-Path $PSScriptRoot 'comprobar-carpetas-cargo.ps1') -Path $repo
+if ($LASTEXITCODE -ne 0) {
+    Write-Output 'NO SE LANZA cargo: otra cuenta podria ejecutar codigo como administrador.'
+    exit 1
+}
 New-Item -ItemType Directory -Force (Join-Path $repo 'target') | Out-Null
 $log = Join-Path $repo 'target\admin-tests.log'
 
