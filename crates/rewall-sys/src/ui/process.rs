@@ -12,14 +12,11 @@ use windows::Win32::Security::{
     ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
     SECURITY_MAX_SID_SIZE, WinLocalSystemSid,
 };
-use windows::Win32::System::LibraryLoader::{
-    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories, SetDllDirectoryW,
-};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, SetProcessWorkingSetSize,
 };
-use windows::core::{HSTRING, PWSTR, w};
+use windows::core::{HSTRING, PWSTR};
 
 use crate::token::Token;
 
@@ -40,20 +37,6 @@ pub fn own_image() -> std::io::Result<std::path::PathBuf> {
     }?;
     path.truncate(length as usize);
     Ok(std::ffi::OsString::from_wide(&path).into())
-}
-
-/// Desde ahora, las DLL que se carguen salen solo de System32: ni de la carpeta del programa ni de la actual.
-///
-/// La interfaz vale para pedir cambios al servicio se lance desde donde se lance (D26), también a través de
-/// un enlace cuya carpeta controle otro. Las que importa directamente las resuelve Windows antes de llegar
-/// aquí: para ellas, el programa se enlaza con `/DEPENDENTLOADFLAG:0x800` (`rewall-ui/build.rs`).
-pub fn restrict_dll_search() -> std::io::Result<()> {
-    // SAFETY: una bandera fija y un texto vacío terminado en cero.
-    unsafe {
-        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)?;
-        SetDllDirectoryW(w!(""))?;
-    }
-    Ok(())
 }
 
 /// Devuelve a Windows la memoria que este proceso no está usando: enseñar un aviso o el menú carga DLL

@@ -114,6 +114,17 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Historial
 
+### 2026-12-24 — Prompt 34d: scripts de administrador y carga de DLL
+
+- Arreglados `X-543924027b` (el alto), `F-a6a5e5ce42`, `F-f90ef1d926` y `F-ee89dbc977`, y un hallazgo
+  bajo de la revisión del cambio. Rama `fix/auditoria-admin-dll`, fusionada.
+- `check.ps1` (892 tests) y 81 de administrador en verde, sin restos. Informe
+  `tests/reports/2026-12-24-fix-auditoria-admin-dll.md`.
+- En este PC se ha creado `C:\.cargo` (vacía, protegida). El ejecutor **instalado** sigue como estaba:
+  pendiente de que el usuario decida si se actualiza.
+- `THREAT-MODEL.md`: I103–I106 e I78 con `(assumed)`, para que el usuario los revise.
+- Siguiente: `prompts/34e-arreglos-identidad-vigilancia.md`.
+
 ### 2026-12-24 — Prompt 34c: reparto de los hallazgos en prompts de arreglo
 
 - Los 47 identificadores (46 hallazgos y 1 primitiva) están en 8 prompts, `34d` a `34k`, agrupados por

@@ -186,6 +186,13 @@ try {
             $p = Get-AclProblems $path
             Write-Check ('B: permisos y dueno de ' + $f) ($p.Count -eq 0) ($p -join '; ')
         }
+        # Quien puede leer audit.log puede abrirlo sin compartir la escritura y parar el ejecutor.
+        $log = Join-Path $dirB 'audit.log'
+        if (Test-Path -LiteralPath $log) {
+            $readers = @((Get-Acl -LiteralPath $log).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
+                Where-Object { @($SidSystem, $SidAdmins) -notcontains $_.IdentityReference.Value })
+            Write-Check 'B: audit.log, solo SYSTEM y Administradores' ($readers.Count -eq 0) (($readers | ForEach-Object { $_.IdentityReference.Value + ' (' + $_.FileSystemRights + ')' }) -join '; ')
+        }
         foreach ($f in $copied) {
             $path = Join-Path $dirB $f
             if (-not (Test-Path -LiteralPath $path)) { continue }

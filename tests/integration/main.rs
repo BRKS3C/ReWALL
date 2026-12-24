@@ -11,6 +11,7 @@ mod ipc_amwall;
 mod live_probe;
 mod logo;
 mod netsh_amwall;
+mod scripts_admin;
 mod textos;
 
 use rewall_model::{Guid, Key, layer, wellknown};

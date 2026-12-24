@@ -54,3 +54,51 @@ fn arranca_en_un_windows_limpio() {
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_rewall"));
     assert_eq!(pe::Pe::read(program).redistributables(), [""; 0]);
 }
+
+/// F-a6a5e5ce42: las DLL que importa salen solo de System32, también con otras en su carpeta.
+#[test]
+fn regresion_las_dll_que_importa_solo_salen_de_system32() {
+    let pe = pe::Pe::read(std::path::Path::new(env!("CARGO_BIN_EXE_rewall")));
+    let (config, _) = pe.directory(10).expect("configuración de carga");
+    // `DependentLoadFlags` de `IMAGE_LOAD_CONFIG_DIRECTORY64`: `LOAD_LIBRARY_SEARCH_SYSTEM32`.
+    assert_eq!(pe::u16_at(&pe.bytes, config + 0x4E), 0x800);
+}
+
+/// Una carpeta que se borra al soltarla.
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// F-a6a5e5ce42: se ejecuta elevado, así que una DLL dejada a su lado no se puede cargar nunca.
+#[test]
+fn regresion_una_dll_al_lado_de_rewall_no_se_carga() {
+    let folder =
+        Folder(std::env::temp_dir().join(format!("ReWALL-test-dll-cli-{}", std::process::id())));
+    std::fs::create_dir_all(&folder.0).expect("carpeta");
+    let copy = folder.0.join("rewall.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_rewall"), &copy).expect("copia");
+    // Cada DLL que importa, y algunas que Windows carga por su cuenta, como basura: si se cargara
+    // una, el programa no arrancaría o la orden fallaría.
+    let mut planted = pe::Pe::read(&copy).imports();
+    planted.extend(["version.dll", "cryptsp.dll", "crypt32.dll"].map(str::to_owned));
+    for name in &planted {
+        let name = name.to_ascii_lowercase();
+        // Los nombres `api-ms-*` no son archivos: los resuelve Windows.
+        if !name.starts_with("api-ms-") {
+            std::fs::write(folder.0.join(name), b"no es una DLL").expect("DLL de mentira");
+        }
+    }
+    for args in [&["--help"][..], &["status"]] {
+        let wanted = rewall(args).status.code();
+        let status = Command::new(&copy)
+            .args(args)
+            .output()
+            .expect("copia")
+            .status;
+        assert_eq!(status.code(), wanted, "{args:?} con {planted:?}");
+    }
+}

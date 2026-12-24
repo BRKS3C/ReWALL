@@ -1,4 +1,6 @@
+# `/DEPENDENTLOADFLAG:0x800`: las DLL que importa un programa salen solo de System32, no de su carpeta
+# (se ejecutan elevados). Lo comprueban los tests `las_dll_que_importa_solo_salen_de_system32`.
 # R41: los `.exe` publicados arrancan en un Windows recién instalado, que no trae las DLL de Visual C++: su
 # biblioteca de C va dentro. Lo comprueban los tests `arranca_en_un_windows_limpio`.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

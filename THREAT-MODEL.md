@@ -322,12 +322,15 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   diagnóstico (`render.rs`) y el informe de `rewall status` (`status.rs`).
 
 ### S4 CLI `rewall`
-- paths: `crates/rewall-cli/src/**`
+- paths: `crates/rewall-cli/src/**`, `.cargo/config.toml`
 - reached by: P5 (consola de administrador); con `--state`, cualquier usuario (prompt 13)
 - input: los argumentos de la línea de órdenes; la copia de `--state` (P2); el `PATH` y
   "App Paths" de `HKCU` (P2) y de `HKLM`; los objetos de WFP (P3) y los descartes recientes o en
   el momento (P1, P3), que sirven también para encontrar el programa por su nombre.
 - invariants:
+  - I103 (assumed) `rewall.exe`, que se ejecuta elevado, solo carga DLL de System32, las importadas y las
+    que se carguen después. Enforced: `.cargo/config.toml` (`/DEPENDENTLOADFLAG:0x800`),
+    `crates/rewall-cli/src/main.rs` `main`, `crates/rewall-sys/src/dll.rs` `restrict_dll_search`.
   - I18 Sin `unsafe`. Enforced: `crates/rewall-cli/src/main.rs` y
     `crates/rewall-cli/src/lib.rs` `#![forbid(unsafe_code)]`.
   - I34 Todo texto de fuera que se escribe en la consola pasa por `rewall_diag::display_text`
@@ -380,6 +383,15 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I43 Los certificados de prueba solo firman archivos dentro de su carpeta de `%TEMP%`, sin
     enlaces, y sus claves se borran antes de confiar en las raíces de prueba. Enforced:
     `tests/admin/certificados-de-prueba.ps1` `Assert-TestDir`, `Assert-TestFile`, acción `Crear`.
+  - I104 (assumed) No se autoriza una carpeta de scripts en la que (o en una de arriba) pueda escribir
+    otra cuenta, ni crearla, ni heredar escritura lo que se cree dentro. Enforced:
+    `scripts/claude-admin/install.ps1` `Get-RootProblem`.
+  - I105 (assumed) Un trabajo que no se puede anotar en `audit.log` no se ejecuta, y solo SYSTEM y
+    Administradores abren `audit.log`. Enforced: `scripts/claude-admin/runner.ps1` `Write-Audit`,
+    `scripts/claude-admin/install.ps1`.
+  - I106 (assumed) Los tests de administrador no lanzan cargo si otra cuenta puede escribir o crear la
+    configuración de cargo o de rustup de la carpeta del repositorio o de una de arriba. Enforced:
+    `tests/admin/comprobar-carpetas-cargo.ps1`, `tests/admin/run-admin-tests.ps1`.
 - sinks: `powershell.exe -File` elevado, `icacls` y la escritura en `C:\ProgramData`.
 
 ### S6 Protocolo del named pipe (prompt 21) (assumed)
@@ -570,7 +582,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 - invariants:
   - I78 (assumed) Solo carga DLL de System32, las importadas y las que se carguen después, y lleva el
     manifiesto dentro. Enforced: `crates/rewall-ui/build.rs` (`/DEPENDENTLOADFLAG:0x800`,
-    `/MANIFEST:EMBED`), `crates/rewall-sys/src/ui/process.rs` `restrict_dll_search`.
+    `/MANIFEST:EMBED`), `crates/rewall-sys/src/dll.rs` `restrict_dll_search`.
   - I79 (assumed) Al icono y a su menú solo llega cuántos bloqueos trae un aviso: ningún texto de fuera.
     Enforced: `crates/rewall-ui/src/state.rs` `blocks_in`, `crates/rewall-ui/src/view.rs` `view`. Los textos
     de fuera van a los avisos (S13).

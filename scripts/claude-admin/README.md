@@ -12,7 +12,8 @@ de UAC en ReWALL y ProDOCS.
 - **Salida**: `%LOCALAPPDATA%\ClaudeAdmin\results\<id>.out`, `.err` y `.done` (código de
   salida).
 - **Auditoría**: `audit.log`, en esta carpeta. Solo los administradores pueden modificar esta
-  carpeta.
+  carpeta, y solo ellos pueden leer `audit.log`. Si no se puede anotar un trabajo, no se
+  ejecuta.
 - **Riesgo**: cualquier programa que se ejecute con este usuario podría escribir un script en
   esas carpetas y lanzar la tarea, y obtendría administrador sin aviso.
 - **Desinstalar** (como administrador):

@@ -1048,12 +1048,18 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   - Desinstalar (como administrador, por ejemplo con un último trabajo):
     `Unregister-ScheduledTask -TaskPath '\Claude\' -TaskName 'AdminRunner' -Confirm:$false` y
     borrar `C:\ProgramData\ClaudeAdmin`.
+  - Desde el prompt 34d, el `install.ps1` de la copia se niega si otra cuenta puede escribir en una
+    raíz de `-RepoRoots` o en una carpeta de arriba, deja `audit.log` solo para SYSTEM y
+    Administradores (para leerlo, un trabajo de la tarea) y `runner.ps1` no ejecuta lo que no puede
+    anotar. **Lo instalado en este PC aún no se ha actualizado.**
+  - `run-admin-tests.ps1` comprueba antes (`comprobar-carpetas-cargo.ps1`) que nadie más pueda
+    escribir la configuración de cargo de las carpetas de arriba, y por eso en este PC existe
+    `C:\.cargo`, vacía y protegida: cualquier cuenta podía crearla. No borrarla.
   - Hay una copia de `install.ps1`, `runner.ps1`, `Invoke-Admin.ps1` y `README.md` en
     `scripts\claude-admin\`, para reinstalarlo en un PC nuevo (receta "Restaurar el proyecto
     en un PC nuevo"). Si se cambia el ejecutor de `C:\ProgramData\ClaudeAdmin`, hay que
     actualizar la copia, con su revisión de seguridad.
-  - `runner.ps1`, `Invoke-Admin.ps1` y `README.md` de la copia son idénticos byte a byte a
-    los instalados. **`install.ps1` no**: el de la copia está corregido (2026-12-20). El
+  - `Invoke-Admin.ps1` de la copia es idéntico byte a byte al instalado. **`install.ps1` no**: el de la copia está corregido (2026-12-20). El
     instalado reutilizaba la carpeta si ya existía, y en `C:\ProgramData` cualquier cuenta
     puede crearla antes y darse permisos que `icacls /grant:r` no quita. El instalado ya no
     se usa para nada; para reinstalar, siempre el de la copia.

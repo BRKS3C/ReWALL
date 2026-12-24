@@ -14,7 +14,7 @@ use rewall_ui::args::{self, Start};
 
 fn main() -> ExitCode {
     // Antes que nada: desde aquí, las DLL salen solo de System32.
-    if rewall_sys::ui::restrict_dll_search().is_err() {
+    if rewall_sys::restrict_dll_search().is_err() {
         return ExitCode::FAILURE;
     }
     match args::start(std::env::args_os().skip(1)) {
