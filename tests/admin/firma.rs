@@ -14,6 +14,10 @@
 //!   PCA 2026), siempre con el mismo DN y la misma raíz (comprobado con 363 pares de System32).
 //! - **Raíces del usuario** (hallazgo `F-49de038701`): una firma cuya raíz solo está en el almacén
 //!   del usuario no es válida, aunque Windows la aceptara.
+//! - **Caducidad** (hallazgo `X-b6b8fb1f95`): un certificado caducado y sin sello de tiempo no
+//!   vale, aunque los ajustes de WinTrust del usuario digan que se ignore. Sin certificados de
+//!   prueba: se quita el sello a una copia de un programa de Windows. Cambia `State` en `HKCU`
+//!   un momento y lo deja como estaba.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -296,4 +300,162 @@ fn los_certificados_de_prueba_se_quitan_al_acabar() {
     drop(signatures);
     let (ok, out) = run_script("Comprobar", None);
     assert!(ok, "al acabar no queda ninguno: {out}");
+}
+
+/// Donde WinTrust guarda, por usuario, qué comprobaciones de firma se saltan.
+const TRUST_STATE: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\WinTrust\Trust Providers\Software Publishing";
+
+/// Los ajustes de WinTrust del usuario ignorando la caducidad, hasta soltarlo.
+struct IgnoreExpiry {
+    before: Option<String>,
+}
+
+impl IgnoreExpiry {
+    fn new() -> Self {
+        let before = trust_state();
+        // Los valores por defecto (0x23C00) con `WTPF_IGNOREEXPIRATION` (0x100).
+        let guard = Self { before };
+        set_trust_state("0x23d00");
+        guard
+    }
+}
+
+impl Drop for IgnoreExpiry {
+    fn drop(&mut self) {
+        match &self.before {
+            Some(value) => set_trust_state(value),
+            None => {
+                reg(&["delete", TRUST_STATE, "/v", "State", "/f"]);
+            }
+        }
+        if trust_state() != self.before && !std::thread::panicking() {
+            panic!(
+                "no se restauró State en {TRUST_STATE}: era {:?}",
+                self.before
+            );
+        }
+    }
+}
+
+fn reg(args: &[&str]) -> std::process::Output {
+    Command::new("reg")
+        .args(args)
+        .output()
+        .expect("se ejecuta reg.exe")
+}
+
+/// El valor `State` (`0x23c00`), si lo hay.
+fn trust_state() -> Option<String> {
+    let output = reg(&["query", TRUST_STATE, "/v", "State"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split_whitespace()
+        .find(|word| word.starts_with("0x"))
+        .map(str::to_owned)
+}
+
+fn set_trust_state(value: &str) {
+    let done = reg(&[
+        "add",
+        TRUST_STATE,
+        "/v",
+        "State",
+        "/t",
+        "REG_DWORD",
+        "/d",
+        value,
+        "/f",
+    ]);
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// Deja sin reconocer el sello de tiempo de la firma incrustada: cambia el identificador de sus
+/// atributos en la tabla de certificados del PE, que la firma no cubre.
+fn strip_timestamp(path: &Path) {
+    let mut bytes = std::fs::read(path).expect("se lee la copia");
+    let word = |bytes: &[u8], at: usize| {
+        u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes")) as usize
+    };
+    let optional = word(&bytes, 0x3C) + 24;
+    let directories = optional + if bytes[optional + 1] == 2 { 112 } else { 96 };
+    let (start, size) = (
+        word(&bytes, directories + 32),
+        word(&bytes, directories + 36),
+    );
+    // Sello RFC 3161 (1.3.6.1.4.1.311.3.3.1) y contrafirma clásica (1.2.840.113549.1.9.6).
+    let oids: [&[u8]; 2] = [
+        &[
+            0x06, 0x0A, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x03, 0x03, 0x01,
+        ],
+        &[
+            0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x06,
+        ],
+    ];
+    for oid in oids {
+        for at in start..(start + size).saturating_sub(oid.len()) {
+            if bytes[at..].starts_with(oid) {
+                bytes[at + oid.len() - 1] = 0x7F;
+            }
+        }
+    }
+    std::fs::write(path, bytes).expect("se escribe la copia");
+}
+
+/// `CERT_E_EXPIRED`: lo que dice Windows de un certificado caducado.
+fn is_expired(signature: &Signature) -> bool {
+    matches!(signature, Signature::Invalid { reason, .. } if reason.to_string().contains("0x800B0101"))
+}
+
+/// Una copia, sin sello de tiempo, de un programa de System32 cuyo certificado ya caducó.
+fn expired_without_timestamp(dir: &Path) -> PathBuf {
+    let mut programs: Vec<PathBuf> = std::fs::read_dir(system32())
+        .expect("se lee System32")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        })
+        .collect();
+    programs.sort();
+    // MpSigStub (de Defender) suele llevar uno caducado: primero.
+    programs.sort_by_key(|path| !path.ends_with("MpSigStub.exe"));
+    let copy = dir.join("x.exe");
+    for program in programs {
+        if std::fs::metadata(&program).map_or(true, |m| m.len() > 16 << 20)
+            || std::fs::copy(&program, &copy).is_err()
+        {
+            continue;
+        }
+        strip_timestamp(&copy);
+        if is_expired(&signature(&copy)) {
+            return copy;
+        }
+    }
+    panic!("no hay en System32 ningún programa con un certificado caducado");
+}
+
+#[test]
+fn un_certificado_caducado_no_vale_aunque_el_usuario_ignore_la_caducidad() {
+    require_admin();
+    let dir = TempDir::new("caducado");
+    let copy = expired_without_timestamp(dir.path());
+    let ignore = IgnoreExpiry::new();
+    // Windows, con esos ajustes, la da por buena.
+    let script = format!(
+        "(Get-AuthenticodeSignature -LiteralPath '{}').Status",
+        copy.display()
+    );
+    let windows = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .expect("se lanza PowerShell");
+    let with_ignore = signature(&copy);
+    drop(ignore);
+    assert_eq!(
+        String::from_utf8_lossy(&windows.stdout).trim(),
+        "Valid",
+        "los ajustes no hacen efecto: el test no prueba nada"
+    );
+    assert!(is_expired(&with_ignore), "{with_ignore:?}");
 }
