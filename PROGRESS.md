@@ -107,10 +107,10 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   - en Windows 10 fallan 9 tests unitarios y 1 de administrador que dan por hecho este PC (lista en el informe):
     ¿se hacen portables? Cambiar lo que esperan necesita su aprobación;
   - la máquina virtual (14 GB) y la ISO (6 GB) siguen en `C:\VMs`, y VirtualBox instalado.
-- **Auditoría completa de la fase 2, a medias** (prompt 34, cortada antes del límite de uso): hecho el plan
-  (33 unidades), lanzados los revisores y consultado OSV (7 avisos, todos «sin mantenimiento»). Salida en
-  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\`. Aún sin fusionar ni comprobar: no hay
-  resultados que contar.
+- **Auditoría completa de la fase 2, a medias** (prompt 34, cortada antes del límite de uso): las 33 unidades
+  revisadas y fusionadas, y OSV consultado (7 avisos, todos «sin mantenimiento»). Salen 42 hallazgos
+  **sin comprobar** (1 alto, 7 medios, 34 bajos): aún pueden caer o cambiar de gravedad. Salida en
+  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\`.
 - **Siguiente paso**: `prompts/34b-auditoria-continuar.md`. Ya está todo aprobado.
 
 ## Historial
