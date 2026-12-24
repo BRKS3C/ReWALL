@@ -57,7 +57,8 @@ pub const DEFAULT_CHANNEL_CAPACITY: usize = 4096;
 /// prompt 12: sin él, 4096 eventos de hasta [`MAX_EVENT_BYTES`] llegaban a 1 GiB).
 pub const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 
-/// Un programa (su `appId`) no ocupa más de 1/4 del canal, ni en eventos ni en bytes.
+/// Un programa de un usuario (su `appId` y su SID) no ocupa más de 1/4 del canal, ni en eventos ni
+/// en bytes. Es de cada usuario: el mismo programa lo pueden ejecutar varios.
 const APP_PART: usize = 4;
 
 /// Un usuario (su SID), con todos sus programas, no más de la mitad: copiar un programa a otra
@@ -283,10 +284,11 @@ impl Context {
     }
 
     fn slot(&self, event: &NetEvent) -> Slot {
-        let key = |text: &Option<String>| text.as_ref().map(|text| self.hasher.hash_one(text));
+        let user = event.user_sid.as_ref();
+        let app = event.app_id.as_ref();
         Slot {
-            app: key(&event.app_id),
-            user: key(&event.user_sid),
+            app: app.map(|app| self.hasher.hash_one((user, app))),
+            user: user.map(|user| self.hasher.hash_one(user)),
             bytes: event_bytes(event),
         }
     }
@@ -588,6 +590,20 @@ mod tests {
         // Al recoger lo que esperaba, vuelve a tener sitio.
         deliver(&context, || Some(from(r"\ruidoso.exe", "S-1-5-21-1", 300)));
         assert_eq!(waiting(&context, &receiver), [300]);
+    }
+
+    /// Revisión de la rama: el mismo programa (el de Windows, por ejemplo) lo ejecutan varios usuarios,
+    /// y uno no gasta con él la parte de los demás.
+    #[test]
+    fn un_usuario_no_gasta_la_parte_de_otro_en_un_programa_comun() {
+        let (context, receiver) = context(16);
+        for seconds in 0..100 {
+            deliver(&context, || {
+                Some(from(r"\\curl.exe", "S-1-5-21-1", seconds))
+            });
+        }
+        deliver(&context, || Some(from(r"\\curl.exe", "S-1-5-21-2", 200)));
+        assert!(waiting(&context, &receiver).contains(&200));
     }
 
     /// F-3ba5e5c04c: tampoco un usuario con muchas copias de su programa, cada una con su ruta.
