@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-23
 - **Rama**: `feat/servicio-pipe`
-- **Commit probado**: `9f7634f`
+- **Commit probado**: `1fa6260`
 - **Qué cambia**: el servicio atiende el named pipe; `rewall log` es nuevo, y `status` y `why` preguntan al
   servicio si está en marcha, sin administrador.
 

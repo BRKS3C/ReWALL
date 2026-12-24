@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-23
 - **Rama**: `feat/fase2-aceptacion`
-- **Commit probado**: `5493be7`
+- **Commit probado**: `60fe229`
 - **Qué cambia**: la biblioteca de C va dentro de los `.exe` (en un Windows recién instalado no arrancaban) y
   la miniatura de la lluvia se ve sin OpenGL. El resto es la aceptación de CA7 a CA13 (prompt 33).
 
