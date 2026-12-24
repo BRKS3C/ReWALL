@@ -110,11 +110,21 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   y 1 primitiva, **sin arreglar**. Resumen en `tests/reports/2026-12-24-auditoria-fase2.md`; detalle en
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
 - **Arreglos**: repartidos en prompts (34c). Hechos el 34d (scripts de administrador y carga de DLL, con el
-  alto) y el 34e (identidad del programa bloqueado y vigilancia); quedan `prompts/34f` a `34k`. **Para el usuario**: el ejecutor instalado en
-  `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I106 de `THREAT-MODEL.md` por revisar.
-- **Siguiente paso**: `prompts/34f-arreglos-servicio-pipe.md`.
+  alto), el 34e (identidad del programa bloqueado y vigilancia) y el 34f (servicio y clientes del pipe); quedan
+  `prompts/34g` a `34k`. **Para el usuario**: el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin
+  actualizar, e I103–I107 (y los cambios de I63 e I90) de `THREAT-MODEL.md` por revisar.
+- **Siguiente paso**: `prompts/34g-arreglos-sys-archivos.md`.
 
 ## Historial
+
+### 2026-12-24 — Prompt 34f: el servicio y los clientes del pipe
+
+- Arreglados `F-03678ca73a`, `F-b9149bca4d`, `F-076b4a793b`, `X-86d6b17711`, `F-b67d5bcbe4`, `F-ad527ec911` y
+  `F-8652ff186a`, y tres fallos bajos que la revisión encontró en los propios arreglos. Rama
+  `fix/auditoria-servicio-pipe`, fusionada.
+- `check.ps1` (919 tests) y los de administrador (81 y 122) en verde, sin restos. Informe
+  `tests/reports/2026-12-24-fix-auditoria-servicio-pipe.md`.
+- Siguiente: `prompts/34g-arreglos-sys-archivos.md`.
 
 ### 2026-12-24 — Prompt 34e: identidad del programa bloqueado y vigilancia del servicio
 
