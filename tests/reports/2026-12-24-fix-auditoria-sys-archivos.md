@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-24
 - **Rama**: `fix/auditoria-sys-archivos`
-- **Commit probado**: `671234a`
+- **Commit probado**: `741fe7a`
 - **Qué cambia**: prompt 34g. Resuelve seis hallazgos de la auditoría de la fase 2 en `rewall-sys`: archivos,
   firma y registro. El detalle de cada uno está en el `FINAL-REPORT.md` de la auditoría, que no se sube.
 
