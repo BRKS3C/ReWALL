@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use rewall_diag::app_id_key;
 use rewall_model::{
-    KnownFolder, ProbeError, ProbeReason, ProbeSubject, ProgramIdentity, ServiceState, SystemProbe,
-    UninstallEntry,
+    FileStamp, KnownFolder, ProbeError, ProbeReason, ProbeSubject, ProgramIdentity, ServiceState,
+    SystemProbe, UninstallEntry,
 };
 
 /// Lo que puede gastar de golpe un usuario, con todas sus conexiones: explicar un programa o el estado
@@ -148,5 +148,10 @@ impl SystemProbe for Timed<'_> {
     fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
         self.in_time(ProbeSubject::AnyIdentity)?;
         self.inner.program_identity(path)
+    }
+
+    fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        self.in_time(ProbeSubject::AnyIdentity)?;
+        self.inner.file_stamp(path)
     }
 }

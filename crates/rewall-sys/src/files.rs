@@ -46,7 +46,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 
-use rewall_model::{ProbeError, ProbeReason, ProbeSubject};
+use rewall_model::{FileStamp, ProbeError, ProbeReason, ProbeSubject, UtcTime};
 use windows::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows::Wdk::Storage::FileSystem::{
     FILE_COMPLETE_IF_OPLOCKED, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_NO_RECALL,
@@ -63,14 +63,16 @@ use windows::Win32::Foundation::{
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_CASE_SENSITIVE_INFO,
-    FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ,
-    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, FileCaseSensitiveInfo,
-    FileDispositionInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW,
-    GetFileInformationByHandleEx, GetFileSizeEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
-    ReadFile, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
+    FILE_CASE_SENSITIVE_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
+    FILE_GENERIC_READ, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS, FILE_NAME_NORMALIZED,
+    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileBasicInfo,
+    FileCaseSensitiveInfo, FileDispositionInfo, FileIdInfo, FileStandardInfo,
+    GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW, GetFileInformationByHandleEx, GetFileSizeEx,
+    GetFinalPathNameByHandleW, OPEN_EXISTING, ReadFile, SYNCHRONIZE, SetFileInformationByHandle,
+    VOLUME_NAME_DOS,
 };
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
@@ -642,6 +644,58 @@ pub(crate) fn file_exists(path: &Path) -> Result<bool, ProbeError> {
         Err(OpenError::NotFound) => Ok(false),
         // Un enlace, acceso denegado, unidad sin disco…: no se sabe.
         Err(error) => Err(probe_error(what, error)),
+    }
+}
+
+/// Con qué archivo está la ruta ([`FileStamp`]), sin leerlo: se abre sin seguir enlaces y solo para mirar sus
+/// atributos, así que nadie que lo tenga abierto lo impide.
+pub(crate) fn file_stamp(path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+    let what = ProbeSubject::Identity {
+        path: short(&path.to_string_lossy()),
+    };
+    let local = LocalPath::new(path, &what)?;
+    let opened = match local.open_no_follow(FILE_READ_ATTRIBUTES, Want::File) {
+        Ok(opened) => opened,
+        Err(OpenError::NotFound) => return Ok(None),
+        Err(error) => return Err(probe_error(what, error)),
+    };
+    match stamp_of(opened.file()) {
+        Ok(stamp) => Ok(Some(stamp)),
+        Err(error) => Err(probe_error(what, OpenError::from_windows(&error))),
+    }
+}
+
+fn stamp_of(file: &OwnedHandle) -> windows::core::Result<FileStamp> {
+    let mut basic = FILE_BASIC_INFO::default();
+    query(file, FileBasicInfo, &mut basic)?;
+    let mut standard = FILE_STANDARD_INFO::default();
+    query(file, FileStandardInfo, &mut standard)?;
+    // Hay sistemas de archivos sin identificador: quedan las horas y el tamaño.
+    let mut id = FILE_ID_INFO::default();
+    if query(file, FileIdInfo, &mut id).is_err() {
+        id = FILE_ID_INFO::default();
+    }
+    let time = |ticks: i64| UtcTime::from_filetime(u64::try_from(ticks).unwrap_or(0));
+    Ok(FileStamp {
+        volume: id.VolumeSerialNumber,
+        id: u128::from_le_bytes(id.FileId.Identifier),
+        size: u64::try_from(standard.EndOfFile).unwrap_or(0),
+        created: time(basic.CreationTime),
+        changed: time(basic.ChangeTime),
+    })
+}
+
+/// `GetFileInformationByHandleEx` de la clase `class`, cuyo resultado es un `T`.
+fn query<T>(
+    file: &OwnedHandle,
+    class: FILE_INFO_BY_HANDLE_CLASS,
+    value: &mut T,
+) -> windows::core::Result<()> {
+    let size = u32::try_from(std::mem::size_of::<T>()).unwrap_or(0);
+    // SAFETY: el handle es válido mientras viva `file`; `value` es nuestro, del tipo que pide `class` (lo
+    // eligen juntos las tres llamadas de `stamp_of`), y se pasa su tamaño.
+    unsafe {
+        GetFileInformationByHandleEx(file.raw(), class, std::ptr::from_mut(value).cast(), size)
     }
 }
 
@@ -1329,5 +1383,37 @@ pub(crate) mod tests {
                 .to_string()
                 .contains("mayúsculas")
         );
+    }
+
+    /// La huella de un archivo ([`FileStamp`]): no cambia sola, y sí al escribirlo, al poner otro en su ruta y
+    /// al renombrar a ella uno que ya existía (auditoría de la fase 2, F-b8df06e5cd).
+    #[test]
+    fn la_huella_cambia_al_tocar_el_archivo_o_poner_otro() {
+        let tree = TempTree::new("huella");
+        let stamp = |path: &Path| file_stamp(path).expect("se mira").expect("existe");
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(50));
+        let first = stamp(&tree.file);
+        assert_eq!(stamp(&tree.file), first);
+        wait();
+        std::fs::write(&tree.file, b"otro contenido").expect("se escribe");
+        let written = stamp(&tree.file);
+        assert!(written.changed > first.changed, "{written:?}");
+
+        // Uno preparado antes, con sus horas de entonces, renombrado a la ruta.
+        let ready = tree.file.with_file_name("preparado.exe");
+        std::fs::write(&ready, b"otro contenido").expect("se escribe");
+        let before = stamp(&ready);
+        wait();
+        let now = UtcTime::from_system_time(std::time::SystemTime::now());
+        wait();
+        std::fs::rename(&ready, &tree.file).expect("se renombra");
+        let renamed = stamp(&tree.file);
+        assert_ne!(renamed.id, written.id);
+        assert_eq!(renamed.id, before.id);
+        assert!(!before.changed_after(now));
+        assert!(renamed.changed_after(now), "{renamed:?} {now:?}");
+
+        std::fs::remove_file(&tree.file).expect("se borra");
+        assert_eq!(file_stamp(&tree.file).expect("se mira"), None);
     }
 }

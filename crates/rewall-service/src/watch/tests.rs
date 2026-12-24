@@ -326,6 +326,12 @@ impl Drop for PcEvents {
 }
 
 impl SystemProbe for Pc {
+    fn file_stamp(
+        &self,
+        _: &std::path::Path,
+    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+        Ok(None)
+    }
     fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
         Ok(true)
     }

@@ -145,6 +145,12 @@ impl Pc {
 }
 
 impl SystemProbe for Pc {
+    fn file_stamp(
+        &self,
+        _: &std::path::Path,
+    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+        Ok(None)
+    }
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
         self.note(&path.to_string_lossy());
         Ok(true)

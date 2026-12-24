@@ -27,6 +27,12 @@ const DEFAULT_APPS: &[&str] = &[
 struct Nothing;
 
 impl SystemProbe for Nothing {
+    fn file_stamp(
+        &self,
+        _: &std::path::Path,
+    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+        Ok(None)
+    }
     fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
         Ok(false)
     }

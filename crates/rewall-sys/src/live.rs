@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use rewall_model::{
-    KnownFolder, ProbeError, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry,
+    FileStamp, KnownFolder, ProbeError, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry,
 };
 
 use crate::{appid, files, identity, paths, registry, services};
@@ -57,6 +57,10 @@ impl SystemProbe for LiveProbe {
 
     fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
         identity::program_identity(path)
+    }
+
+    fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        files::file_stamp(path)
     }
 }
 

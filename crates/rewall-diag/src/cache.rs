@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use rewall_model::probe::{Signature, VersionInfo};
 use rewall_model::{
-    KnownFolder, ProbeError, ProbeReason, ProbeSubject, ProgramIdentity, ServiceState,
+    FileStamp, KnownFolder, ProbeError, ProbeReason, ProbeSubject, ProgramIdentity, ServiceState,
     SignatureReason, SystemProbe, UninstallEntry, UnreadableDrive,
 };
 
@@ -42,6 +42,9 @@ pub const CACHE_TTL: Duration = Duration::from_secs(60);
 
 type Answer<T> = Result<T, ProbeError>;
 
+/// Una identidad guardada, con la huella del archivo del que se leyó.
+type Identified = (Option<FileStamp>, Answer<Option<ProgramIdentity>>);
+
 /// Una sonda que pregunta a otra y recuerda sus respuestas.
 pub struct CachedProbe<'a> {
     inner: &'a dyn SystemProbe,
@@ -50,7 +53,7 @@ pub struct CachedProbe<'a> {
     services: RefCell<HashMap<String, Answer<ServiceState>>>,
     uninstall: RefCell<Option<Answer<Vec<UninstallEntry>>>>,
     folders: RefCell<HashMap<KnownFolder, Answer<Option<PathBuf>>>>,
-    identities: RefCell<HashMap<PathBuf, Answer<Option<ProgramIdentity>>>>,
+    identities: RefCell<HashMap<PathBuf, Identified>>,
     /// Bytes que ocupan las respuestas guardadas en los mapas ([`Bytes`]).
     bytes: Cell<usize>,
     /// Respuestas que no se guardaron por no caber.
@@ -90,16 +93,30 @@ impl<'a> CachedProbe<'a> {
             return value.clone();
         }
         let value = ask();
-        let cost = entry_bytes(&key, &value);
-        let total = self.bytes.get().saturating_add(cost);
+        self.store(map, key, value.clone());
+        value
+    }
+
+    /// Guarda una respuesta, o cambia la que había, si cabe en el mapa y en el tope de bytes.
+    fn store<K: Eq + Hash + Bytes, V: Bytes>(
+        &self,
+        map: &RefCell<HashMap<K, V>>,
+        key: K,
+        value: V,
+    ) {
         let mut map = map.borrow_mut();
-        if map.len() < MAX_ENTRIES && total <= MAX_CACHED_BYTES {
-            map.insert(key, value.clone());
+        let old = map.get(&key).map(|old| entry_bytes(&key, old));
+        let total = self
+            .bytes
+            .get()
+            .saturating_sub(old.unwrap_or(0))
+            .saturating_add(entry_bytes(&key, &value));
+        if (old.is_some() || map.len() < MAX_ENTRIES) && total <= MAX_CACHED_BYTES {
+            map.insert(key, value);
             self.bytes.set(total);
         } else {
             self.not_stored.set(self.not_stored.get().saturating_add(1));
         }
-        value
     }
 }
 
@@ -185,6 +202,12 @@ impl Bytes for ServiceState {
 impl<T: Bytes> Bytes for Option<T> {
     fn heap_bytes(&self) -> usize {
         self.as_ref().map_or(0, Bytes::heap_bytes)
+    }
+}
+
+impl Bytes for Identified {
+    fn heap_bytes(&self) -> usize {
+        self.1.heap_bytes()
     }
 }
 
@@ -304,6 +327,10 @@ impl Bytes for ProgramIdentity {
 }
 
 impl SystemProbe for CachedProbe<'_> {
+    /// Siempre se pregunta: es lo que dice si lo guardado sigue valiendo.
+    fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        self.inner.file_stamp(path)
+    }
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
         self.remember(&self.files, path.to_path_buf(), || {
             self.inner.file_exists(path)
@@ -340,9 +367,26 @@ impl SystemProbe for CachedProbe<'_> {
     }
 
     fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
-        self.remember(&self.identities, path.to_path_buf(), || {
-            self.inner.program_identity(path)
-        })
+        // Lo guardado es de un archivo, no de una ruta: vale mientras en ella siga ese. Sin poder saberlo, no
+        // se usa ni se guarda.
+        let Ok(stamp) = self.inner.file_stamp(path) else {
+            return self.inner.program_identity(path);
+        };
+        if let Some((of, answer)) = self.identities.borrow().get(path)
+            && *of == stamp
+        {
+            return answer.clone();
+        }
+        let answer = self.inner.program_identity(path);
+        // Si ha cambiado mientras se leía, no se sabe de cuál es.
+        if self.inner.file_stamp(path) == Ok(stamp) {
+            self.store(
+                &self.identities,
+                path.to_path_buf(),
+                (stamp, answer.clone()),
+            );
+        }
+        answer
     }
 }
 
@@ -361,6 +405,9 @@ impl Unchecked {
 }
 
 impl SystemProbe for Unchecked {
+    fn file_stamp(&self, _: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        Err(self.error(ProbeSubject::AnyIdentity))
+    }
     fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
         Err(self.error(ProbeSubject::AnyExists))
     }
@@ -393,6 +440,12 @@ mod tests {
     }
 
     impl SystemProbe for Counter {
+        fn file_stamp(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+            Ok(None)
+        }
         fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
             self.calls.set(self.calls.get() + 1);
             Ok(true)
@@ -471,6 +524,12 @@ mod tests {
     struct Echo;
 
     impl SystemProbe for Echo {
+        fn file_stamp(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+            Ok(None)
+        }
         fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
             Ok(true)
         }
@@ -548,7 +607,7 @@ mod tests {
             .identities
             .borrow()
             .iter()
-            .map(|(k, v)| {
+            .map(|(k, (_, v))| {
                 path(k)
                     + match v {
                         Ok(Some(id)) => {
@@ -629,6 +688,12 @@ mod tests {
     struct Scm;
 
     impl SystemProbe for Scm {
+        fn file_stamp(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+            Ok(None)
+        }
         fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
             Ok(false)
         }
@@ -682,5 +747,60 @@ mod tests {
             cached.service_state("I\u{212A}EEXT").unwrap(),
             ServiceState::Missing
         );
+    }
+
+    /// En la ruta, el archivo `0`: su identidad dice su número.
+    struct Swapped(Cell<u64>);
+
+    impl SystemProbe for Swapped {
+        fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
+            Ok(true)
+        }
+        fn nt_to_dos_path(&self, _: &str) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(None)
+        }
+        fn service_state(&self, _: &str) -> Result<ServiceState, ProbeError> {
+            Ok(ServiceState::Missing)
+        }
+        fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+            Ok(Vec::new())
+        }
+        fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+            Ok(None)
+        }
+        fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+            Ok(Some(ProgramIdentity {
+                version: Some(rewall_model::probe::VersionInfo {
+                    version: Some(self.0.get().to_string()),
+                    ..Default::default()
+                }),
+                signature: Signature::Unsigned {
+                    catalog_checked: true,
+                },
+            }))
+        }
+        fn file_stamp(&self, _: &Path) -> Result<Option<FileStamp>, ProbeError> {
+            Ok(Some(FileStamp {
+                volume: 1,
+                id: u128::from(self.0.get()),
+                size: 1,
+                created: rewall_model::UtcTime(1),
+                changed: rewall_model::UtcTime(1),
+            }))
+        }
+    }
+
+    /// F-2924274510: la identidad guardada es la de un archivo, no la de una ruta.
+    #[test]
+    fn la_identidad_guardada_no_vale_para_otro_archivo_en_la_misma_ruta() {
+        let pc = Swapped(Cell::new(1));
+        let cached = CachedProbe::new(&pc);
+        let version = || {
+            let identity = cached.program_identity(Path::new(r"C:\x.exe"));
+            identity.unwrap().unwrap().version.unwrap().version.unwrap()
+        };
+        assert_eq!(version(), "1");
+        pc.0.set(2);
+        assert_eq!(version(), "2");
     }
 }

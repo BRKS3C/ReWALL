@@ -461,6 +461,12 @@ mod tests {
     }
 
     impl SystemProbe for Counting {
+        fn file_stamp(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+            Ok(None)
+        }
         fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
             Ok(false)
         }

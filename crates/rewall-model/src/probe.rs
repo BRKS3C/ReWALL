@@ -9,7 +9,27 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ProbeError, SignatureReason};
+use crate::{ProbeError, SignatureReason, UtcTime};
+
+/// Con qué archivo está una ruta en este momento. Cambia si en ella hay otro, o si al que había lo han tocado
+/// (escrito, renombrado o cambiados sus atributos). Solo sirve para comparar: no se guarda ni se envía.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FileStamp {
+    /// El volumen y el identificador del archivo en él.
+    pub volume: u64,
+    pub id: u128,
+    pub size: u64,
+    pub created: UtcTime,
+    /// La última vez que cambió algo de él, también su nombre.
+    pub changed: UtcTime,
+}
+
+impl FileStamp {
+    /// Si se creó o cambió después de `time`: lo que hay ahora puede no ser lo que había entonces.
+    pub fn changed_after(&self, time: UtcTime) -> bool {
+        self.created > time || self.changed > time
+    }
+}
 
 /// Tipo de arranque de un servicio (`SERVICE_*_START`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -187,6 +207,10 @@ pub trait SystemProbe {
     /// de unidades locales (`C:\…`); con cualquier otra, `ProbeError` sin consultarla. La firma
     /// se comprueba sin conexiones de red.
     fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError>;
+
+    /// Con qué archivo está esta ruta normal ([`FileStamp`]), sin leerlo. `Ok(None)` si no existe. Como
+    /// [`Self::program_identity`], solo acepta rutas de unidades locales.
+    fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError>;
 }
 
 #[cfg(test)]
@@ -198,6 +222,12 @@ mod tests {
     struct Fake;
 
     impl SystemProbe for Fake {
+        fn file_stamp(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<Option<crate::FileStamp>, crate::ProbeError> {
+            Ok(None)
+        }
         fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
             Ok(path.ends_with("amwall.exe"))
         }

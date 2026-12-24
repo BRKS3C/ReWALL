@@ -143,6 +143,12 @@ pub(crate) struct CountingProbe {
 }
 
 impl SystemProbe for CountingProbe {
+    fn file_stamp(
+        &self,
+        _: &std::path::Path,
+    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+        Ok(None)
+    }
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
         AfterUninstall.file_exists(path)
     }

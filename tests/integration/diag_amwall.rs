@@ -89,6 +89,12 @@ fn curl_identity() -> ProgramIdentity {
 pub(crate) struct AfterUninstall;
 
 impl SystemProbe for AfterUninstall {
+    fn file_stamp(
+        &self,
+        _: &std::path::Path,
+    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
+        Ok(None)
+    }
     fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
         let path = path.to_string_lossy().to_lowercase();
         Ok(EXISTING.iter().any(|file| {
