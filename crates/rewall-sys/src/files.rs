@@ -794,8 +794,10 @@ fn directory_names(bytes: &[u8]) -> Vec<OsString> {
         let name = length.and_then(|length| entry.get(start..start.checked_add(length)?));
         let Some(name) = name else { break };
         let name: Vec<u16> = name
-            .chunks_exact(2)
-            .map(|unit| u16::from_ne_bytes([unit[0], unit[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&unit| u16::from_ne_bytes(unit))
             .collect();
         let dot = u16::from(b'.');
         if name != [dot] && name != [dot, dot] {
