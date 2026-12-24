@@ -109,8 +109,10 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Auditoría completa de la fase 2, hecha** (prompts 34 y 34b): 46 hallazgos (1 alto, 7 medios, 38 bajos)
   y 1 primitiva, **sin arreglar**. Resumen en `tests/reports/2026-12-24-auditoria-fase2.md`; detalle en
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
-- **Arreglos**: repartidos en `prompts/34d` a `34k` (prompt 34c); `34d` va primero porque tiene el alto.
-- **Siguiente paso**: `prompts/34d-arreglos-admin-dll.md`.
+- **Arreglos**: repartidos en prompts (34c). Hecho el 34d (scripts de administrador y carga de DLL, con el
+  alto); quedan `prompts/34e` a `34k`. **Para el usuario**: el ejecutor instalado en
+  `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I106 de `THREAT-MODEL.md` por revisar.
+- **Siguiente paso**: `prompts/34e-arreglos-identidad-vigilancia.md`.
 
 ## Historial
 
