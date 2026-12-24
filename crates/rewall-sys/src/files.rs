@@ -189,7 +189,7 @@ pub(crate) enum Want {
 /// programas pueden leerlos, escribirlos, renombrarlos y borrarlos mientras ReWALL los mira. No
 /// hace falta impedirlo, porque nada vuelve a abrir la ruta por su nombre: lo que se lee, se lee
 /// del handle.
-const SHARE_ALL: FILE_SHARE_MODE =
+pub(crate) const SHARE_ALL: FILE_SHARE_MODE =
     FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
 
 /// Un elemento cuyo contenido se va a leer se abre sin `FILE_SHARE_WRITE`: mientras ReWALL lo
@@ -608,6 +608,12 @@ impl OwnedHandle {
     }
 }
 
+impl std::os::windows::io::AsRawHandle for OwnedHandle {
+    fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
+        self.0.0
+    }
+}
+
 impl From<OwnedHandle> for std::os::windows::io::OwnedHandle {
     fn from(handle: OwnedHandle) -> Self {
         let handle = std::mem::ManuallyDrop::new(handle);
@@ -735,7 +741,7 @@ pub(crate) fn remove_from_folder(folder: &Path, names: &[&str]) -> Result<bool, 
 }
 
 /// Marca para borrar al cerrarlo lo que se abrió, que no sea una carpeta con algo dentro.
-fn delete_on_close(handle: &OwnedHandle) -> Result<bool, OpenError> {
+pub(crate) fn delete_on_close(handle: &OwnedHandle) -> Result<bool, OpenError> {
     let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: el handle es válido mientras viva `handle` y se abrió con `DELETE`; `info` es nuestra y se pasa
     // su tamaño.

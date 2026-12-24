@@ -83,9 +83,8 @@ impl Slot {
         queue.arrived += 1;
         let place = (ahead, queue.arrived);
         queue.waiting.insert(place, user.to_owned());
-        let mine = |queue: &Queue| {
-            queue.running.is_none() && queue.waiting.keys().next() == Some(&place)
-        };
+        let mine =
+            |queue: &Queue| queue.running.is_none() && queue.waiting.keys().next() == Some(&place);
         let (mut queue, _) = self
             .changed
             .wait_timeout_while(queue, limit, |queue| !mine(queue))

@@ -1,7 +1,7 @@
 //! De quién es un objeto de Windows y quién puede usarlo.
 
 use std::mem::size_of;
-use std::os::windows::io::OwnedHandle;
+use std::os::windows::io::AsRawHandle;
 
 use windows::Win32::Foundation::{
     ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_SECURITY_DESCR, HLOCAL, LocalFree,
@@ -72,7 +72,7 @@ impl Drop for SecurityDescriptor {
 
 /// Lo que pide `what` del descriptor de seguridad de un objeto abierto con `READ_CONTROL`. En palabras de 8
 /// bytes, por su alineación.
-fn read(object: &OwnedHandle, what: OBJECT_SECURITY_INFORMATION) -> Result<Vec<u64>> {
+fn read(object: &impl AsRawHandle, what: OBJECT_SECURITY_INFORMATION) -> Result<Vec<u64>> {
     let mut buffer = vec![0u64; 64];
     loop {
         let bytes = buffer.len() * size_of::<u64>();
@@ -104,7 +104,7 @@ fn read(object: &OwnedHandle, what: OBJECT_SECURITY_INFORMATION) -> Result<Vec<u
 
 /// El dueño de un objeto abierto con `READ_CONTROL`, como SID. Nadie puede crear un objeto a nombre de otro
 /// sin ser administrador.
-pub(crate) fn owner(object: &OwnedHandle) -> Result<String> {
+pub(crate) fn owner(object: &impl AsRawHandle) -> Result<String> {
     let mut buffer = read(object, OWNER_SECURITY_INFORMATION)?;
     let descriptor = PSECURITY_DESCRIPTOR(buffer.as_mut_ptr().cast());
     let mut owner = PSID::default();
@@ -116,7 +116,7 @@ pub(crate) fn owner(object: &OwnedHandle) -> Result<String> {
 }
 
 /// La ACL de un objeto abierto con `READ_CONTROL`, en SDDL (`D:P(A;;FA;;;SY)…`).
-pub(crate) fn dacl(object: &OwnedHandle) -> Result<String> {
+pub(crate) fn dacl(object: &impl AsRawHandle) -> Result<String> {
     let mut buffer = read(object, DACL_SECURITY_INFORMATION)?;
     let mut text = LocalString(PWSTR::null());
     // SAFETY: `buffer` tiene el descriptor que acaba de escribir Windows; `text` es una salida válida que se

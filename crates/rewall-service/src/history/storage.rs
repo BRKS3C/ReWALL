@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rewall_model::{FolderProblem, ProbeReason, WindowsCode, WindowsError};
-use rewall_sys::{FolderOwner, PrivateFolder, folder_owner, program_data};
+use rewall_sys::{FolderOwner, HeldFolder, PrivateFolder, program_data};
 
 use super::file_number;
 use crate::alerts::STATE_FILE;
@@ -49,39 +49,62 @@ pub(crate) fn of_service(service: &str) -> Result<Arc<dyn Storage>, FolderProble
 /// se queda vacía. Lo demás no se toca, y no impide desinstalar.
 pub(crate) fn remove(
     folder: &Path,
-    insist: impl FnOnce(&mut dyn FnMut() -> io::Result<bool>) -> io::Result<bool>,
+    insist: impl Fn(&mut dyn FnMut() -> io::Result<bool>) -> io::Result<bool>,
 ) -> Result<bool, ProbeReason> {
-    let removed = match folder_owner(folder)? {
-        FolderOwner::Missing | FolderOwner::Other => return Ok(false),
-        // La abre una vez y no sigue enlaces.
-        FolderOwner::Rewall => insist(&mut || match fs::remove_dir_all(folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(true),
-        }),
-        FolderOwner::System => insist(&mut || remove_files(folder)),
-    };
-    removed.map_err(|error| disk_reason(&error))
+    // Recién parado el servicio, puede tardar en soltarla.
+    let mut held = Ok(None);
+    let _ = insist(&mut || {
+        held = HeldFolder::open(folder);
+        match held {
+            Ok(_) => Ok(true),
+            Err(_) => Err(io::ErrorKind::Other.into()),
+        }
+    });
+    let Some(held) = held? else { return Ok(false) };
+    // De quién es la que se ha abierto, que es la que se borra.
+    let owner = held.owner()?;
+    remove_held(held, owner, insist).map_err(|error| disk_reason(&error))
 }
 
-/// Borra los archivos del historial que haya en `folder`, y la carpeta si se queda vacía. `false` si no era suya:
-/// no había ninguno y tiene otras cosas.
-fn remove_files(folder: &Path) -> io::Result<bool> {
+fn remove_held(
+    held: HeldFolder,
+    owner: FolderOwner,
+    insist: impl Fn(&mut dyn FnMut() -> io::Result<bool>) -> io::Result<bool>,
+) -> io::Result<bool> {
+    match owner {
+        FolderOwner::Missing | FolderOwner::Other => Ok(false),
+        // En esta solo mandan SYSTEM y los administradores. `remove_dir_all` la abre una vez y no sigue enlaces.
+        FolderOwner::Rewall => {
+            let folder = held.path().to_owned();
+            drop(held);
+            insist(&mut || match fs::remove_dir_all(&folder) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(true),
+            })
+        }
+        // Retenida durante todos los intentos (F-b67d5bcbe4).
+        FolderOwner::System => insist(&mut || remove_files(&held)),
+    }
+}
+
+/// Borra los archivos del historial que haya en la carpeta, y ella si se queda vacía. `false` si no era suya: no
+/// había ninguno y tiene otras cosas.
+///
+/// La ruta solo se usa para saber los nombres: cada archivo se borra relativo a la carpeta abierta.
+fn remove_files(folder: &HeldFolder) -> io::Result<bool> {
     let (mut ours, mut others) = (false, false);
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let is_ours = name
+    for entry in fs::read_dir(folder.path())? {
+        let name = entry?.file_name();
+        let name = name
             .to_str()
-            .is_some_and(|name| name == NEW || name == STATE_FILE || file_number(name).is_some());
-        if is_ours && entry.file_type()?.is_file() {
-            fs::remove_file(entry.path())?;
-            ours = true;
-        } else {
-            others = true;
+            .filter(|name| *name == NEW || *name == STATE_FILE || file_number(name).is_some());
+        match name {
+            Some(name) if folder.remove_file(name)? => ours = true,
+            _ => others = true,
         }
     }
     if !others {
-        fs::remove_dir(folder)?;
+        folder.remove_if_empty()?;
     }
     Ok(ours || !others)
 }
@@ -177,6 +200,9 @@ pub(super) fn disk_reason(error: &io::Error) -> ProbeReason {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::os::windows::fs::OpenOptionsExt as _;
+
     use super::*;
 
     /// Desinstalar borra también lo que guardan los avisos.
@@ -187,8 +213,52 @@ mod tests {
         for name in ["history-1.jsonl", crate::alerts::STATE_FILE] {
             fs::write(folder.join(name), b"x").expect("se escribe");
         }
-        assert!(remove_files(&folder).expect("se borra"));
+        assert!(remove_files(&held(&folder)).expect("se borra"));
         assert!(!folder.exists(), "no queda nada");
+    }
+
+    /// F-b67d5bcbe4: en una carpeta que podría ser de otro, ni cambiándola por un enlace entre un intento y
+    /// otro se borra nada de fuera.
+    #[test]
+    fn si_cambian_la_carpeta_entre_intentos_no_borra_nada_de_fuera() {
+        let root = std::env::temp_dir().join(format!("ReWALL-cambiada-{}", std::process::id()));
+        let (folder, outside) = (root.join("ReWALL"), root.join("de-otro"));
+        for folder in [&folder, &outside] {
+            fs::create_dir_all(folder).expect("se crea");
+            fs::write(folder.join("history-1.jsonl"), b"x").expect("se escribe");
+        }
+        // En uso: se puede leer, no borrar.
+        let in_use = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(folder.join("history-1.jsonl"))
+            .expect("se abre");
+        let in_use = RefCell::new(Some(in_use));
+        let removed = remove_held(held(&folder), FolderOwner::System, |attempt| {
+            assert!(attempt().is_err(), "está en uso");
+            in_use.take();
+            if fs::rename(&folder, root.join("apartada")).is_ok() {
+                junction(&folder, &outside);
+            }
+            attempt()
+        });
+        assert!(outside.join("history-1.jsonl").exists(), "no es suyo");
+        assert!(removed.expect("se borra"));
+        assert!(!folder.exists());
+        fs::remove_dir_all(&root).expect("se limpia");
+    }
+
+    fn held(folder: &Path) -> HeldFolder {
+        HeldFolder::open(folder).expect("se abre").expect("existe")
+    }
+
+    fn junction(link: &Path, target: &Path) {
+        let done = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .expect("se ejecuta mklink");
+        assert!(done.status.success(), "no se crea el enlace");
     }
 
     /// En una carpeta que podría ser de otro programa.
@@ -211,9 +281,12 @@ mod tests {
             file(name);
         }
         fs::create_dir(folder.join("history-3.jsonl")).expect("se crea");
-        assert!(remove_files(&folder).expect("se borra"), "había historial");
+        assert!(
+            remove_files(&held(&folder)).expect("se borra"),
+            "había historial"
+        );
         assert_eq!(left(), [others[0], "history-3.jsonl", others[1], others[2]]);
-        assert!(!remove_files(&folder).expect("no falla"), "ya no");
+        assert!(!remove_files(&held(&folder)).expect("no falla"), "ya no");
         assert_eq!(left().len(), 4);
 
         for name in others {
@@ -221,7 +294,7 @@ mod tests {
         }
         fs::remove_dir(folder.join("history-3.jsonl")).expect("se quita");
         file("history-1.jsonl");
-        assert!(remove_files(&folder).expect("se borra"));
+        assert!(remove_files(&held(&folder)).expect("se borra"));
         assert!(!folder.exists(), "vacía, también ella");
     }
 }
