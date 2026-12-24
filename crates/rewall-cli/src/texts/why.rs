@@ -526,22 +526,23 @@ pub(crate) fn not_explained(
     }
 }
 
-/// Descartes de un filtro que no estaba en la foto y que no se ha podido releer a tiempo.
+/// Descartes de un filtro que no estaba en la foto y que no se han podido mirar a tiempo: no se ha
+/// podido releer, o había demasiados esperando.
 pub(crate) fn unknown_filter_summary(lang: Lang, count: u64) -> String {
     match count {
         1 => tr!(
             lang,
             "1 descarte sin explicar: su filtro no estaba en lo leído de WFP y no se ha podido \
-             volver a mirar. rewall why --last lo explica.",
+             mirar a tiempo. rewall why --last lo explica.",
             "1 drop left unexplained: its filter was not in what was read from WFP and it could not \
-             be read again. rewall why --last explains it."
+             be looked up in time. rewall why --last explains it."
         ),
         _ => tr!(
             lang,
             "{count} descartes sin explicar: su filtro no estaba en lo leído de WFP y no se ha \
-             podido volver a mirar. rewall why --last los explica.",
+             podido mirar a tiempo. rewall why --last los explica.",
             "{count} drops left unexplained: their filter was not in what was read from WFP and it \
-             could not be read again. rewall why --last explains them."
+             could not be looked up in time. rewall why --last explains them."
         ),
     }
 }

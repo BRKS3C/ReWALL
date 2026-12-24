@@ -73,7 +73,7 @@ fn quote(arg: &str) -> Option<String> {
         matches!(
             c,
             '$' | '`' | '%' | '"' | '\u{201C}' | '\u{201D}' | '\u{201E}'
-        ) || (!c.is_control() && display_text(c.encode_utf8(&mut [0; 4])) != c.to_string())
+        ) || (c >= ' ' && display_text(c.encode_utf8(&mut [0; 4])) != c.to_string())
     };
     if arg.contains(interpreted) {
         return None;
@@ -1179,7 +1179,9 @@ mod tests {
     /// nombraría otro archivo: no se ofrece.
     #[test]
     fn no_se_sugiere_una_orden_que_nombre_otro_archivo() {
-        for blank in ['\u{2800}', '\u{3164}', '\u{202E}', '\u{2028}'] {
+        for blank in [
+            '\u{2800}', '\u{3164}', '\u{202E}', '\u{2028}', '\u{7F}', '\u{85}', '\u{9B}',
+        ] {
             let path = format!("\\device\\harddiskvolume2\\a{blank}b\\java.exe");
             let text = ambiguous_text(Lang::Es, "java.exe", &[candidate(&path)], 0);
             assert!(
