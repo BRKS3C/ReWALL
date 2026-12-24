@@ -110,13 +110,22 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   y 1 primitiva, **sin arreglar**. Resumen en `tests/reports/2026-12-24-auditoria-fase2.md`; detalle en
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
 - **Arreglos**: repartidos en prompts (34c). Hechos el 34d (scripts de administrador y carga de DLL, con el
-  alto), el 34e (identidad del programa bloqueado y vigilancia) y el 34f (servicio y clientes del pipe); quedan
-  `prompts/34h` a `34k`. El 34g (archivos, firma y registro) también está hecho.
+  alto), el 34e (identidad del programa bloqueado y vigilancia), el 34f (servicio y clientes del pipe), el 34g
+  (archivos, firma y registro) y el 34h (WFP, named pipe y procesos); quedan `prompts/34i` a `34k`.
   **Para el usuario**: el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I108
-  (y los cambios de I23, I42, I63 e I90) de `THREAT-MODEL.md` por revisar.
-- **Siguiente paso**: `prompts/34h-arreglos-sys-wfp-pipe.md`.
+  (y los cambios de I23, I42, I56, I63, I90 e I96) de `THREAT-MODEL.md` por revisar.
+- **Siguiente paso**: `prompts/34i-arreglos-cli-consola.md`.
 
 ## Historial
+
+### 2026-12-24 — Prompt 34h: WFP, named pipe y procesos
+
+- Arreglados `X-11f2cdb088`, `F-3ba5e5c04c`, `F-76ce55b268`, `F-82b5d67a56` y `F-201e20371f`, y un fallo bajo que
+  la revisión encontró en el arreglo de la cola. Rama `fix/auditoria-sys-wfp-pipe`, fusionada.
+- El usuario aprobó cambiar un test: un `appId` con un sustituto suelto da `a?b`, no `a\u{FFFD}b`.
+- `check.ps1` (936 tests) y los de administrador (83 y 122) en verde, sin restos. Informe
+  `tests/reports/2026-12-24-fix-auditoria-sys-wfp-pipe.md`, con los límites que quedan.
+- Siguiente: `prompts/34i-arreglos-cli-consola.md`.
 
 ### 2026-12-24 — Prompt 34g: archivos, firma y registro
 

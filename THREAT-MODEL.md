@@ -14,6 +14,7 @@ El 2026-12-24 (prompt 34) aprobó tres correcciones: las rutas de S14, el arranq
 (`(assumed)`) y los textos de «System» y P4, que aún daban la interfaz por no escrita.
 Lo del prompt 34f (I107 y los cambios de I63 e I90) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34g (los cambios de I23 e I42 e I108) lleva `(assumed)`: falta que lo revise.
+Lo del prompt 34h (los cambios de I56 e I96) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -475,7 +476,7 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `crates/rewall-sys/src/pipe/client.rs` `PipeClient::connect`, `open` (`SECURITY_IDENTIFICATION`);
     `crates/rewall-sys/src/pipe/endpoint.rs` `Endpoint::check_server`;
     `crates/rewall-sys/src/pipe/security.rs` `is_trusted_owner`.
-  - I56 Nadie impide los cambios abriendo `rewall-ui.exe` en exclusiva: la instalación la tiene abierta
+  - I56 (assumed) Nadie impide los cambios abriendo `rewall-ui.exe` en exclusiva: la instalación la tiene abierta
     desde que la escribe hasta que arranca el servicio, y el servicio la mantiene abierta mientras
     funciona. Si no puede abrirla, sigue intentándolo y `status` lo dice. Enforced:
     `crates/rewall-sys/src/pipe/verify.rs` `Installation` (`held`, `keep_trying`);
