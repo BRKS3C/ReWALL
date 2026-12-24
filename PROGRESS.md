@@ -109,9 +109,16 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Auditoría completa de la fase 2, hecha** (prompts 34 y 34b): 46 hallazgos (1 alto, 7 medios, 38 bajos)
   y 1 primitiva, **sin arreglar**. Resumen en `tests/reports/2026-12-24-auditoria-fase2.md`; detalle en
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
-- **Siguiente paso**: `prompts/34c-planificar-arreglos.md`.
+- **Arreglos**: repartidos en `prompts/34d` a `34k` (prompt 34c); `34d` va primero porque tiene el alto.
+- **Siguiente paso**: `prompts/34d-arreglos-admin-dll.md`.
 
 ## Historial
+
+### 2026-12-24 — Prompt 34c: reparto de los hallazgos en prompts de arreglo
+
+- Los 47 identificadores (46 hallazgos y 1 primitiva) están en 8 prompts, `34d` a `34k`, agrupados por
+  pieza o por causa. Solo llevan identificador y archivo; el detalle se queda en este PC.
+- Solo documentación: no se han ejecutado tests. Siguiente: `prompts/34d-arreglos-admin-dll.md`.
 
 ### 2026-12-24 — Prompt 34b: fin de la auditoría, y sin Windows 10
 
