@@ -459,7 +459,7 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
     cuenta las conexiones ya aceptadas, así que un programa que conecta sin parar compite por los huecos:
     por eso el cliente insiste cuando queda uno. Y el servicio mantiene abierto `rewall-ui.exe`, para que
     nadie lo abra en exclusiva e impida comprobarlo. El rechazo de la red está sin probar en este PC, que
-    tiene SMB deshabilitado: se prueba en la máquina virtual del prompt 33.
+    tiene SMB deshabilitado: se probó en Windows 10, en el prompt 33.
 
 ### Bandeja y ventana (fase 2 y 5)
 
@@ -506,7 +506,7 @@ en inglés, según Windows (prompt 19): el idioma lo da `System::lang`.
   sistema; el menú de la bandeja y la ventana deben seguir el estilo de Windows 11 (Fluent,
   modo claro y oscuro, Mica solo en Windows 11) y no parecer una aplicación Win32 antigua. A eso
   se suman el logo, el estilo oscuro propio y los fondos para elegir (R43, R44).
-  Antes de dar por buena una pantalla, se mira en los dos modos y en Windows 10 y 11.
+  Antes de dar por buena una pantalla, se mira en los dos modos, en Windows 11 (D33).
 
 ### Reglas en WFP (fase 3)
 
@@ -590,7 +590,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-22 | **D10**: el pipe lleva mensajes JSON (`serde_json`) con prefijo de longitud y número de versión | Aprobado por el usuario (prompt 15). Se depura fácil y no añade dependencias |
 | 2026-12-22 | **D18**: la fase 2 incluye una **ventana mínima de solo lectura**: "Por qué" y la lista de bloqueos. Las reglas y el resto de la ventana siguen en las fases 3 a 5 | Decisión del usuario (prompt 15): sin ella, "Ver por qué" no tendría qué abrir hasta la fase 5 |
 | 2026-12-22 | **D19**: por el pipe, cada usuario ve **solo los bloqueos de sus programas y los del sistema**; el administrador elevado, todos. Vale para el historial, los avisos y el estado | Decisión del usuario (prompt 15): en un PC compartido, las rutas de los programas de otro son datos suyos (R32, R41) |
-| 2026-12-22 | **D20**: la fase 2 se prueba también en **Windows 10 22H2, en una máquina virtual** (prompt 33) | Decisión del usuario (prompt 15): R33 y R39 lo piden y este PC es Windows 11 |
+| 2026-12-22 | **D20** (sustituida por D33): la fase 2 se prueba también en **Windows 10 22H2, en una máquina virtual** (prompt 33) | Decisión del usuario (prompt 15): R33 y R39 lo piden y este PC es Windows 11 |
 | 2026-12-22 | **D21**: el historial del servicio guarda 30 días o 10 MB, lo que llegue antes | Aprobado por el usuario con el desglose (prompt 15) |
 | 2026-12-22 | **D1**: la ventana se hace con **Slint**. La bandeja y los avisos siguen en Win32 nativo, en el mismo `rewall-ui.exe`; la ventana es otro proceso, bajo demanda | Decisión del usuario (prompt 17): quiere un diseño muy moderno, con estilo y fondos propios (R43, R44). Medido, mediana de 7: arranque 209 ms (egui 174, Win32 52), RAM 83 MB (66, 29), `.exe` 11,8 MB (5,9 y 0,3), CPU en reposo 0. La bandeja en ese `.exe` ocupa 13 MB, y 17 tras abrir el menú (R35). Se usa con la licencia gratuita, que obliga a citar a Slint en "Acerca de" (prompt 32) |
 | 2026-12-22 | **D23**: el menú de la bandeja es **propio, con acrílico** y aspecto de Windows 11, no el nativo | Recomendación del prompt 17, coherente con el diseño moderno que pide el usuario; él no se pronunció sobre el menú, así que se le confirma con las capturas del prompt 30. El nativo se ve más antiguo y su modo oscuro usa funciones sin documentar; a cambio, al propio hay que darle accesibilidad |
@@ -604,6 +604,7 @@ usuario aprobó con el plan y solo falta comprobar dicen "Aprobada".
 | 2026-12-23 | **D30**: con Windows en claro, la ventana usa la **variante clara del tema propio** (mismo dibujo, verde `#007A41`), no el aspecto de Windows | R39 pide claro y oscuro y D25 solo describía el oscuro. Elegido por Claude en el prompt 32 y **aprobado por el usuario** con las capturas |
 | 2026-12-23 | **D31**: la página «Apariencia» elige fondo y tema. Tema **Como Windows** (de fábrica: el propio, claro u oscuro según Windows, D30), **Claro**, **Oscuro** y **Modo hacker** (fósforo verde sobre negro, todo en letra de máquina). Con el fondo «El de Windows» los colores son los de Windows 11 y, donde exista, **Mica**. Los ajustes van en `%LOCALAPPDATA%\ReWALL\settings.json` de cada usuario y desinstalar los quita de todos los perfiles. Las celdas de `muro` y el sol de `rejilla` son el escudo del logo (D24). Nombres visibles: «Liso», «Radar de puertos», «El de Windows» | Delegado por el usuario (prompt 32b: «decide lo que veas mejor»). Falta su visto bueno al aspecto |
 | 2026-12-23 | **D32**: la biblioteca de C va **dentro** de los `.exe` (`crt-static`, `.cargo/config.toml`) | En un Windows recién instalado no arrancaban sin el redistribuible de Visual C++ (R41). Encontrado en la aceptación (prompt 33) |
+| 2026-12-24 | **D33**: **no se prueba más en Windows 10**; todas las pruebas, solo en Windows 11. ReWALL se sigue haciendo para Windows 10 22H2 y 11 (R33), pero lo de Windows 10 queda sin verificar desde esta fecha | Decisión del usuario (2026-12-24). Se borraron VirtualBox, la máquina virtual y la ISO |
 
 ## Fases
 

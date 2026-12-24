@@ -159,6 +159,13 @@ se hace**, no solo al final de la sesión.
    ir directos a `main`, porque no hay nada que testear.
 8. **Se adapta el programa a los tests, no los tests al programa** (ver abajo).
 
+### Las pruebas, solo en Windows 11
+
+Decisión del usuario (2026-12-24): **ReWALL ya no se prueba en Windows 10**. Todos los tests,
+pruebas y aceptaciones se hacen solo en Windows 11 (este PC). No se preparan máquinas virtuales
+de Windows 10 ni se piden comprobaciones allí, aunque un prompt, un requisito o un documento
+antiguo las mencionen.
+
 ### Se adapta el programa a los tests, no los tests al programa
 
 Decisión del usuario (2026-12-19), aquí y en ProDOCS: para que los tests y las pruebas de
@@ -348,8 +355,8 @@ fallo y devuelve su código de salida).
 ## Entorno
 
 - **Equipo**: Windows 11 Pro, Ryzen 5 5600 y 32 GB de RAM.
-- **Windows 10**: máquina virtual `ReWALL-Win10` en VirtualBox, con `scripts/vm/vm.sh` (receta en
-  `SKILLS.md`, "Windows 10 en máquina virtual").
+- **Windows 10**: no se prueba (ver "Las pruebas, solo en Windows 11"). No hay VirtualBox ni
+  máquina virtual.
 - **Herramientas**: Rust 1.100.1 (stable, MSVC), Visual Studio 2022 Build Tools (MSVC 14.44),
   git y gh (cuenta `BRKS3C`). Shells: PowerShell 5.1 y Git Bash.
 - **Trampas conocidas** (detalle en el `SKILLS.md` de ProDOCS):

@@ -1736,32 +1736,6 @@ Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra e
   `[NullString]::Value`.
 - **Comprobado**: 2026-12-22 (prompt 17).
 
-## Windows 10 en máquina virtual
-
-### Windows 10 en máquina virtual (D20)
-- **Cuándo**: probar en Windows 10 22H2 (CA12, auditoría, fases siguientes).
-- **Qué hay**: VirtualBox 7.2 (instalado sin controladores de red) y la máquina `ReWALL-Win10` en `C:\VMs`,
-  Windows 10 Pro 22H2 en inglés, sin 3D (no hay OpenGL), instantánea `base-33`. Usuario `tester`
-  (inicia sesión solo) y `Administrator` activado; la contraseña, en `C:\VMs\ReWALL-Win10\password.txt`. La
-  ISO oficial, en `C:\VMs\descargas`.
-- **Cómo**: `source scripts/vm/vm.sh`; `vmstart`, `vmrun '<cmd>'`, `vmjob admin|user script.ps1`, `vmshot`,
-  `vmstop`. Volver a como quedó: `"$VBOX" snapshot ReWALL-Win10 restore base-33` (apagada).
-  - Los tests: compilar aquí (`cargo test --workspace --no-run` y con `--features admin-tests`), meter
-    `target\debug`, `crates`, `tests` y `assets` en un `tar`, copiarlo y descomprimirlo en
-    `C:\Users\zJuanlx\Desktop\A\VM\ReWALL`, la misma ruta que aquí (`env!("CARGO_MANIFEST_DIR")`). Cada
-    ejecutable, desde la carpeta de su crate.
-- **Ojo**:
-  - Sin la función `HypervisorPlatform` de Windows activada, VirtualBox no arranca máquinas con VBS puesto (en
-    este PC ya está).
-  - `guestcontrol` corre en la sesión 0: lo que necesite escritorio, con `vmjob` (tareas `job-admin` y
-    `job-user`, creadas con `Register-ScheduledTask`).
-  - Las comillas dobles se pierden en `cmd /c` por `guestcontrol`: escribir un `.ps1` y copiarlo.
-  - `*>` de PowerShell 5.1 escribe UTF-16. `copyfrom` no acorta un archivo que ya existe: borrarlo antes.
-  - `FindWindow` con `$null` desde PowerShell no encuentra nada: `[NullString]::Value`.
-  - El aviso se ve en el centro de actividades (`keyboardputscancode e0 5b 1e 9e e0 db`); para pulsar, un
-    `mouse_event` desde la sesión del usuario (VirtualBox no mueve el ratón).
-- **Comprobado**: 2026-12-23 (prompt 33).
-
 ## Git y GitHub
 
 ### Restaurar el proyecto en un PC nuevo

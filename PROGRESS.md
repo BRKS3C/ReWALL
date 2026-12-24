@@ -102,11 +102,10 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   Medido: CPU 0 en reposo y 89–103 MB con la ventana abierta. **Para que lo mire el usuario**: el aspecto
   (capturas en `Escritorio\ReWALL-capturas`; delegó el visto bueno) e I99–I102 de `THREAT-MODEL.md`, con
   `(assumed)`.
-- **Para que lo mire el usuario** (prompt 33):
-  - el visto bueno del aspecto: capturas en `Escritorio\ReWALL-capturas` (con las de Windows 10);
-  - en Windows 10 fallan 9 tests unitarios y 1 de administrador que dan por hecho este PC (lista en el informe):
-    ¿se hacen portables? Cambiar lo que esperan necesita su aprobación;
-  - la máquina virtual (14 GB) y la ISO (6 GB) siguen en `C:\VMs`, y VirtualBox instalado.
+- **Windows 10** (D33, 2026-12-24): ya no se prueba. Borrados VirtualBox, la máquina virtual, la ISO
+  (`C:\VMs`, 20 GB) y `scripts/vm/`. Los tests que allí fallaban dejan de ser algo pendiente.
+- **Para que lo mire el usuario** (prompt 33): el visto bueno del aspecto, con las capturas en
+  `Escritorio\ReWALL-capturas`.
 - **Auditoría completa de la fase 2, a medias** (prompt 34, cortada antes del límite de uso): las 33 unidades
   revisadas y fusionadas, y OSV consultado (7 avisos, todos «sin mantenimiento»). Salen 42 hallazgos
   **sin comprobar** (1 alto, 7 medios, 34 bajos): aún pueden caer o cambiar de gravedad. Salida en
