@@ -82,6 +82,8 @@ pub trait System {
     /// Apunta que la recogida de eventos estaba apagada, para dejarla así al desinstalar.
     fn note_collection_was_off(&self) -> Result<(), ServiceError>;
     fn now(&self) -> Instant;
+    /// La hora del reloj, la misma con la que WFP fecha los descartes.
+    fn utc_now(&self) -> UtcTime;
     /// Espera como mucho `limit` a que Windows pida parar. `true` si ya lo ha pedido.
     fn wait_stop(&self, limit: Duration) -> bool;
 }
@@ -189,7 +191,7 @@ struct Session<'w> {
     /// Con qué archivo estaba la ruta de cada grupo al recibir su primer descarte.
     files: HashMap<u64, Seen>,
     /// Lo último que se miró de cada programa, y cuándo, por un resumen de su ruta, que puede ser larguísima.
-    looked: HashMap<u64, (Instant, Seen)>,
+    looked: HashMap<u64, (Instant, UtcTime, Seen)>,
     hasher: RandomState,
     identifier: Box<dyn Identifier + 'w>,
     /// El grupo cuya identidad se está leyendo, con su número.
@@ -307,7 +309,7 @@ impl Watcher<'_> {
                 if let Some(number) = session.groups.number(i)
                     && let Some(id) = session.saved.get(&number).copied()
                 {
-                    if self.is_other_file(session, number, again.app_id.as_deref()) {
+                    if self.is_other_file(session, number, again.app_id.as_deref(), time) {
                         // Lo de ahora no es de lo que ya se explicó: es un grupo nuevo (X-ab048f6883).
                         session.saved.remove(&number);
                         session.files.remove(&number);
@@ -326,7 +328,7 @@ impl Watcher<'_> {
                 if let (Some(group), Some(number)) = (group, session.groups.number(i)) {
                     let group = group.clone();
                     // Ahora: en la ruta puede haber otro archivo cuando le toque explicarse.
-                    let seen = self.look_at(session, group.key.app_id.as_deref());
+                    let seen = self.look_at(session, group.key.app_id.as_deref(), time);
                     if session.files.len() >= 2 * MAX_GROUPS {
                         let groups = &session.groups;
                         session.files.retain(|n, _| groups.by_number(*n).is_some());
@@ -345,20 +347,28 @@ impl Watcher<'_> {
     }
 
     /// Si la ruta del grupo ya no tiene el archivo de su primer descarte.
-    fn is_other_file(&mut self, session: &mut Session, number: u64, app: Option<&str>) -> bool {
+    fn is_other_file(
+        &mut self,
+        session: &mut Session,
+        number: u64,
+        app: Option<&str>,
+        time: UtcTime,
+    ) -> bool {
         let Some(before) = session.files.get(&number).copied() else {
             return false;
         };
-        self.look_at(session, app) != before
+        self.look_at(session, app, time) != before
     }
 
-    /// Con qué archivo está la ruta NT `app`, o lo que se miró hace menos de [`RECHECK`]. Lo hace quien recibe,
-    /// que no espera su turno: no se cobra al trabajo de explicar, o una inundación lo dejaría sin hacer.
-    fn look_at(&mut self, session: &mut Session, app: Option<&str>) -> Seen {
+    /// Con qué archivo está la ruta NT `app`, para un descarte de la hora `drop`. Vale lo que se miró después de
+    /// él y hace menos de [`RECHECK`]: WFP los entrega por lotes, así que una inundación hace una mirada por lote.
+    /// Lo hace quien recibe, que no espera su turno: no se cobra al trabajo de explicar, o lo dejaría sin hacer.
+    fn look_at(&mut self, session: &mut Session, app: Option<&str>, drop: UtcTime) -> Seen {
         let app = app?;
         let key = session.hasher.hash_one(app);
         let now = self.system.now();
-        if let Some((at, seen)) = session.looked.get(&key)
+        if let Some((at, clock, seen)) = session.looked.get(&key)
+            && *clock > drop
             && now.saturating_duration_since(*at) < RECHECK
         {
             return *seen;
@@ -369,7 +379,8 @@ impl Watcher<'_> {
         if session.looked.len() >= MAX_LOOKED {
             session.looked.clear();
         }
-        session.looked.insert(key, (now, seen));
+        let clock = self.system.utc_now();
+        session.looked.insert(key, (now, clock, seen));
         seen
     }
 

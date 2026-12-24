@@ -1,9 +1,9 @@
 //! El sistema de verdad: WFP, el reloj y el servicio de Windows.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use rewall_model::{Filter, SystemProbe, WfpReason, WfpSnapshot};
+use rewall_model::{Filter, SystemProbe, UtcTime, WfpReason, WfpSnapshot};
 use rewall_sys::LiveProbe;
 use rewall_sys::service::{Host, ServiceError};
 use rewall_sys::wfp::{self, Engine, EventSource};
@@ -50,6 +50,10 @@ impl System for LiveSystem<'_> {
 
     fn now(&self) -> Instant {
         Instant::now()
+    }
+
+    fn utc_now(&self) -> UtcTime {
+        UtcTime::from_system_time(SystemTime::now())
     }
 
     fn wait_stop(&self, limit: Duration) -> bool {
@@ -137,7 +141,7 @@ impl Wfp for Engine {
 
 #[cfg(test)]
 mod tests {
-    use rewall_model::{SystemProbe, UtcTime};
+    use rewall_model::SystemProbe;
 
     use super::*;
 

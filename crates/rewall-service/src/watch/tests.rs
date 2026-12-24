@@ -64,7 +64,8 @@ fn swap(app: &'static str, at: Duration, changed: UtcTime) -> Swap {
 
 /// La hora del reloj en un momento contado desde que se encendió el PC.
 fn clock_at(at: Duration) -> UtcTime {
-    UtcTime::from_unix_seconds(1_797_613_014 + i64::try_from(at.as_secs()).expect("cabe"))
+    let start = UtcTime::from_unix_seconds(1_797_613_014).0;
+    UtcTime(start + u64::try_from(at.as_nanos() / 100).expect("cabe"))
 }
 
 /// Un descarte del programa, a la hora de ese momento.
@@ -251,6 +252,10 @@ impl System for Pc {
 
     fn now(&self) -> Instant {
         self.start + self.clock.get()
+    }
+
+    fn utc_now(&self) -> UtcTime {
+        clock_at(self.clock.get())
     }
 
     fn wait_stop(&self, limit: Duration) -> bool {
@@ -1343,4 +1348,20 @@ fn sin_ruta_al_leer_aparte_no_se_lee_en_el_hilo_que_recibe() {
     let mut pc = Pc::new(secs(30)).with_drops([(secs(5), event(OLD_FILTER, JAVA, 443))]);
     pc.untranslated_aside = Some(JAVA);
     assert_eq!(pc.run().signers(), [None]);
+}
+
+/// Lo que se miró antes de un descarte no vale para él: en la ruta puede haber ya otro archivo.
+#[test]
+fn lo_mirado_antes_de_un_descarte_no_vale_para_el() {
+    let mut pc = Pc::new(secs(30)).with_drops([
+        (secs(10), event_at(secs(10), OLD_FILTER, JAVA, 443)),
+        (
+            millis(10_500),
+            event_at(millis(10_500), OLD_FILTER, JAVA, 443),
+        ),
+    ]);
+    pc.swaps = vec![swap(JAVA, millis(10_200), clock_at(millis(10_200)))];
+    let seen = pc.run();
+    assert_eq!(seen.signers(), [Some("v0"), Some("v1")]);
+    assert!(seen.repeats.is_empty());
 }
