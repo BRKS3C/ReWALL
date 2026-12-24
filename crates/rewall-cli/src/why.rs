@@ -47,21 +47,47 @@ pub(crate) fn run(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn S
     result.unwrap_or_else(|code| code)
 }
 
-/// Un argumento tal como habría que escribirlo en la consola.
-fn quote(arg: &str) -> String {
-    if arg.is_empty() || arg.contains(char::is_whitespace) {
-        format!("\"{arg}\"")
-    } else {
-        arg.to_owned()
+/// Un argumento tal como habría que escribirlo en la consola, o `None` si no se puede ofrecer
+/// para copiar: PowerShell evalúa `$(…)` y el acento grave incluso entre comillas, `cmd` sustituye
+/// `%…%`, y unas comillas (también las tipográficas) cierran las nuestras. La ruta de un programa la
+/// elige cualquiera (auditoría de la fase 2, F-89d34fceaa).
+fn quote(arg: &str) -> Option<String> {
+    let interpreted = |c| matches!(c, '$' | '`' | '%' | '"' | '\u{201C}' | '\u{201D}' | '\u{201E}');
+    if arg.contains(interpreted) {
+        return None;
     }
+    // Sin comillas, solo lo que ninguna consola toma por otra cosa.
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '\\' | '/' | ':');
+    Some(if !arg.is_empty() && arg.chars().all(plain) {
+        arg.to_owned()
+    } else {
+        format!("\"{arg}\"")
+    })
 }
 
-/// La misma orden con `--details`.
-fn details_command(raw: &[OsString]) -> String {
+/// La misma orden con `--details`, si se puede ofrecer para copiar.
+fn details_command(raw: &[OsString]) -> Option<String> {
     let mut parts = vec!["rewall".to_owned()];
-    parts.extend(raw.iter().map(|a| quote(&a.to_string_lossy())));
+    for arg in raw {
+        parts.push(quote(arg.to_str()?)?);
+    }
     parts.push("--details".to_owned());
-    parts.join(" ")
+    Some(parts.join(" "))
+}
+
+/// Lo que se escribió, para meterlo en una orden sugerida; si no se puede, un hueco, y la nota que
+/// dice por qué.
+fn suggested_program(lang: Lang, arg: &str, notes: &mut Vec<String>) -> String {
+    quote(arg).unwrap_or_else(|| {
+        add_note(notes, texts::not_copyable(lang));
+        texts::program_placeholder(lang).to_owned()
+    })
+}
+
+fn add_note(notes: &mut Vec<String>, note: &str) {
+    if !notes.iter().any(|n| n == note) {
+        notes.push(note.to_owned());
+    }
 }
 
 /// El nombre del ejecutable de una ruta NT.
@@ -144,7 +170,7 @@ fn program(args: &WhyArgs, raw: &[OsString], io: &mut Io<'_>, sys: &dyn System) 
         .filter(|e| classify_event(e, &snapshot).is_relevant())
         .count();
     if recent > 0 {
-        let program = quote(&arg.to_string_lossy());
+        let program = suggested_program(io.lang, &arg.to_string_lossy(), &mut extra_notes);
         extra_notes.push(texts::recent_drops_note(io.lang, recent, &program));
     }
     if let Some(file) = &copy {
@@ -180,6 +206,14 @@ fn program_notes(
             &listed,
             others.len().saturating_sub(listed.len()) + hidden,
         ));
+        // La nota invita a pasar una de esas rutas: que no se copie sin mirar.
+        if others
+            .iter()
+            .take(MAX_OTHERS)
+            .any(|c| quote(&c.display()).is_none())
+        {
+            add_note(&mut notes, texts::not_copyable(lang));
+        }
     }
     notes
 }
@@ -188,7 +222,7 @@ fn print_diagnosis(
     args: &WhyArgs,
     raw: &[OsString],
     diagnosis: &Diagnosis,
-    extra_notes: Vec<String>,
+    mut extra_notes: Vec<String>,
     io: &mut Io<'_>,
 ) -> Result<u8, u8> {
     if args.json {
@@ -198,12 +232,16 @@ fn print_diagnosis(
             io,
         )?;
     } else {
+        let command = details_command(raw);
+        if command.is_none() && !args.details {
+            add_note(&mut extra_notes, texts::not_copyable(io.lang));
+        }
         io.out(&render_text_with(
             diagnosis,
             io.lang,
             &TextOptions {
                 details: args.details,
-                details_command: Some(details_command(raw)),
+                details_command: command,
                 extra_notes,
             },
         ));
@@ -310,7 +348,7 @@ fn program_from_service(
         .map(|entry| entry.count)
         .sum();
     if drops > 0 {
-        let program = quote(&arg.to_string_lossy());
+        let program = suggested_program(io.lang, &arg.to_string_lossy(), &mut notes);
         notes.push(served::blocks_in_history(io.lang, drops, &program));
     }
     notes.push(served::answered(io.lang).to_owned());
@@ -337,11 +375,13 @@ fn ambiguous_text(lang: Lang, name: &str, candidates: &[Candidate], more: usize)
         text.push_str(&format!("  {}\n", texts::more_programs(lang, more)));
     }
     if let Some(first) = candidates.first() {
-        text.push_str(&format!(
-            "{}\n  rewall why {}\n",
-            texts::choose_one(lang),
-            quote(&display_text(&first.display()))
-        ));
+        match quote(&display_text(&first.display())) {
+            Some(path) => text.push_str(&format!(
+                "{}\n  rewall why {path}\n",
+                texts::choose_one(lang)
+            )),
+            None => text.push_str(&format!("{}\n", texts::not_copyable(lang))),
+        }
     }
     text
 }

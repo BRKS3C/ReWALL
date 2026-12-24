@@ -1074,3 +1074,46 @@ fn service_dice_por_que_ha_fallado() {
         assert!(r.err.contains("de otra carpeta"), "{}", r.err);
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Auditoría de la fase 2 (prompt 34i): la consola.
+// ---------------------------------------------------------------------------------------------
+
+/// `F-89d34fceaa`: la carpeta de un programa la nombra cualquiera. Lo que se ofrece copiar no
+/// puede llevar nada que la consola evalúe (`$(…)`, acento grave, `%`, comillas), y todo lo
+/// demás que no sea claramente inocuo va entre comillas (I34).
+#[test]
+fn una_orden_para_copiar_no_lleva_lo_que_la_consola_evaluaria() {
+    for hostile in [
+        r"\device\harddiskvolume2\$(calc)\java.exe",
+        "\\device\\harddiskvolume2\\a`calc\\java.exe",
+        r"\device\harddiskvolume2\%temp%\java.exe",
+        "\\device\\harddiskvolume2\\a\u{201D};calc\\java.exe",
+    ] {
+        let r = rewall(&FakeSystem::default(), &["why", hostile, "--state", STATE]);
+        assert_eq!(r.code, exit::OK, "{}", r.err);
+        let text = flat(&r.out);
+        assert!(!text.contains("rewall why \\device"), "{}", r.out);
+        assert!(!text.contains("rewall why \"\\device"), "{}", r.out);
+        assert!(
+            text.contains("No se ofrece la orden para copiar"),
+            "{}",
+            r.out
+        );
+    }
+
+    let r = rewall(
+        &FakeSystem::default(),
+        &[
+            "why",
+            r"\device\harddiskvolume2\a&calc;x\java.exe",
+            "--state",
+            STATE,
+        ],
+    );
+    assert!(
+        flat(&r.out).contains(r#"rewall why "\device\harddiskvolume2\a&calc;x\java.exe""#),
+        "{}",
+        r.out
+    );
+}
