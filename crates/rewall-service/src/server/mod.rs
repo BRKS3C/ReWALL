@@ -17,6 +17,7 @@ mod limits;
 mod live;
 mod privacy;
 
+use std::cell::Cell;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -252,7 +253,10 @@ impl<S: Sources> Server<S> {
                 let probe = self.timed(deadline, None);
                 let mut report = status_report(&snapshot, &probe, StateSource::Live);
                 report.events = Some(self.sources.events());
-                self.cache().status = Some((now, report.clone()));
+                // Uno a medias solo le vale a quien se quedó sin plazo (F-076b4a793b).
+                if !probe.cut.get() {
+                    self.cache().status = Some((now, report.clone()));
+                }
                 report
             }
         };
@@ -296,6 +300,7 @@ impl<S: Sources> Server<S> {
             now: &*self.now,
             deadline,
             hidden,
+            cut: Cell::new(false),
         }
     }
 

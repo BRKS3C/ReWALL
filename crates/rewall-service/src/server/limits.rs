@@ -1,5 +1,6 @@
 //! Lo que puede costar lo que se le pide al servicio: cualquier programa de la sesión puede preguntar.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -102,6 +103,8 @@ pub(super) struct Timed<'a> {
     pub(super) deadline: Instant,
     /// La clave ([`app_id_key`]) de la ruta que mandó el cliente. No se traduce, así que no se abre.
     pub(super) hidden: Option<String>,
+    /// Si el plazo ha dejado algo sin preguntar: lo que salga no vale para otros.
+    pub(super) cut: Cell<bool>,
 }
 
 impl Timed<'_> {
@@ -109,6 +112,7 @@ impl Timed<'_> {
         if (self.now)() < self.deadline {
             return Ok(());
         }
+        self.cut.set(true);
         Err(ProbeError {
             what,
             reason: ProbeReason::TimeLimit,

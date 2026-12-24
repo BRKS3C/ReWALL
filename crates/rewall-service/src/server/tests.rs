@@ -199,10 +199,17 @@ impl Sources for Pc {
 }
 
 #[derive(Clone)]
-struct Clock(Arc<Mutex<Instant>>);
+struct Clock(Arc<Mutex<Instant>>, Arc<Mutex<VecDeque<Duration>>>);
 
 impl Clock {
+    fn start() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())), Arc::default())
+    }
+
     fn now(&self) -> Instant {
+        if let Some(jump) = self.1.lock().unwrap().pop_front() {
+            self.advance(jump);
+        }
         *self.0.lock().unwrap()
     }
 
@@ -400,7 +407,7 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        let clock = Clock(Arc::new(Mutex::new(Instant::now())));
+        let clock = Clock::start();
         let pc = Pc {
             asked: Arc::default(),
             clock: clock.clone(),
@@ -545,7 +552,7 @@ fn plain(path: &str) -> Diagnosis {
 
 /// El de verdad, del motor, con todo lo ajeno que puede llevar.
 fn full(path: &str) -> Diagnosis {
-    let clock = Clock(Arc::new(Mutex::new(Instant::now())));
+    let clock = Clock::start();
     let pc = Pc {
         asked: Arc::default(),
         clock,
@@ -1032,4 +1039,26 @@ fn lo_de_varios_que_no_llegue_a_leer_vuelve_aunque_otro_lo_recibiera() {
         assert!(hub.next(again, Duration::ZERO).is_some(), "{to:?}");
         assert!(hub.next(theirs, Duration::ZERO).is_some(), "{to:?}");
     }
+}
+
+/// F-076b4a793b: un estado que se quedó sin plazo (aquí, porque esperó su turno) no se guarda para otros.
+#[test]
+fn un_estado_a_medias_no_se_sirve_a_otros() {
+    let complete = |world: &World| {
+        let mut app = world.connect_as(ME, true, false);
+        let Response::Status(report) = app.ask(&QueryRequest::Status) else {
+            panic!("status");
+        };
+        json(&report)
+    };
+    let whole = complete(&World::new());
+
+    let world = World::new();
+    // Casi todo el plazo se va antes de empezar, y cada consulta tarda un poco.
+    let jumps = [0, 0, 4900].map(Duration::from_millis);
+    world.clock.1.lock().unwrap().extend(jumps);
+    *world.pc.takes.lock().unwrap() = Duration::from_millis(200);
+    assert_ne!(complete(&world), whole, "se quedó a medias");
+    *world.pc.takes.lock().unwrap() = Duration::ZERO;
+    assert_eq!(complete(&world), whole);
 }
