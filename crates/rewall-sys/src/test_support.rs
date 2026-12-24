@@ -58,6 +58,7 @@ pub enum Link<'a> {
 /// convierte en uno (tiene que estar vacía) y entonces abre `name` relativo al handle ya
 /// comprobado. Es la carrera del hallazgo `F-cb38444509`, sin depender del reloj. Devuelve por qué
 /// no se abrió, si no se abrió.
+#[allow(clippy::expect_used, reason = "solo lo usan los tests")]
 pub fn open_after_linking(folder: &Path, name: &str, link: Link<'_>) -> Result<(), ProbeReason> {
     let local = LocalPath::new(folder, &ProbeSubject::AnyExists).expect("ruta local");
     let checked = local
@@ -73,6 +74,7 @@ pub fn open_after_linking(folder: &Path, name: &str, link: Link<'_>) -> Result<(
 
 /// Pone el punto de reanálisis sobre una carpeta vacía que ya existe: basta con escribir sus
 /// atributos, así que tenerla abierta no lo impide.
+#[allow(clippy::expect_used, reason = "solo lo usan los tests")]
 fn link_in_place(folder: &Path, link: Link<'_>) {
     if matches!(link, Link::Symlink(_)) {
         // Un administrador lo tiene, apagado. Si no lo tiene, falla al poner el enlace.
@@ -138,6 +140,7 @@ fn link_in_place(folder: &Path, link: Link<'_>) {
 }
 
 /// Enciende `SeCreateSymbolicLinkPrivilege` en este proceso, si su token lo tiene.
+#[allow(clippy::expect_used, reason = "solo lo usan los tests")]
 fn enable_symlink_privilege() {
     let mut token = HANDLE::default();
     // SAFETY: el pseudo-handle de este proceso y una salida válida.
