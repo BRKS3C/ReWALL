@@ -1356,6 +1356,56 @@ pub(crate) mod tests {
         assert!(error.reason.to_string().contains("escribir"), "{error}");
     }
 
+    /// Hallazgo `X-fef995a890`: quien mantiene una vista mapeada con escritura puede cambiar el
+    /// contenido aunque ya no tenga ningún handle abierto, y ReWALL leería la firma de un contenido
+    /// y los textos de otro. Un archivo así no se abre para leerlo.
+    #[test]
+    fn un_archivo_con_una_vista_mapeada_con_escritura_no_se_lee() {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows::Win32::System::Memory::{
+            CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
+        };
+
+        let tree = TempTree::new("leer-vista");
+        let writer = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&tree.file)
+            .expect("se abre para escribir");
+        // SAFETY: el handle vive con `writer`; sin nombre ni seguridad.
+        let section = unsafe {
+            CreateFileMappingW(
+                HANDLE(writer.as_raw_handle()),
+                None,
+                PAGE_READWRITE,
+                0,
+                0,
+                None,
+            )
+        }
+        .expect("se crea la sección");
+        // SAFETY: la sección está abierta; 0 bytes es el archivo entero.
+        let view = unsafe { MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0) };
+        assert!(!view.Value.is_null(), "se mapea la vista");
+        // Solo queda la vista: ni el handle del archivo ni el de la sección.
+        // SAFETY: se abrió arriba y no se usa más.
+        unsafe { CloseHandle(section) }.expect("se cierra la sección");
+        drop(writer);
+
+        let read = read_local_file(&tree.file, 1024).map(|_| ());
+        let opened = local(&tree.file.to_string_lossy())
+            .open_no_follow(FILE_GENERIC_READ, Want::File)
+            .map(|_| ());
+        // SAFETY: la vista la dio MapViewOfFile y solo se quita aquí.
+        unsafe { UnmapViewOfFile(view) }.expect("se quita la vista");
+
+        let error = read.expect_err("puede cambiar mientras se lee");
+        assert!(error.reason.to_string().contains("escribir"), "{error}");
+        assert_eq!(opened, Err(OpenError::InUse));
+        // Sin la vista, sí.
+        assert!(read_local_file(&tree.file, 1024).is_ok());
+    }
+
     #[test]
     fn un_archivo_con_un_oplock_no_cuelga_la_lectura() {
         let tree = TempTree::new("leer-oplock");
