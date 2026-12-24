@@ -420,3 +420,23 @@ fn regresion_no_se_autoriza_una_raiz_que_otra_cuenta_puede_crear() {
 
     assert_root_refused(&folder, &shared.join("repo"), "compartida");
 }
+
+/// Una regla de solo herencia no deja escribir en la carpeta, pero sí en lo que se cree dentro: un
+/// script nuevo nacería modificable por otra cuenta.
+#[test]
+fn regresion_no_se_autoriza_una_raiz_cuyos_archivos_nuevos_podra_cambiar_otra_cuenta() {
+    let folder = Folder::new("heredan");
+    let tests_admin = folder.dir(r"repo\tests\admin");
+    grant(&tests_admin, USERS, "(OI)(CI)(IO)(M)");
+
+    assert_root_refused(&folder, &folder.0.join("repo"), r"tests\admin");
+}
+
+#[test]
+fn un_repositorio_cuyos_archivos_nuevos_podra_cambiar_otra_cuenta_se_rechaza() {
+    let folder = Folder::new("heredan-repo");
+    let repo = folder.dir(r"padre\repo");
+    grant(&repo, USERS, "(OI)(CI)(IO)(M)");
+
+    assert_refused(&check(&repo, &folder.0, &[]), "repo");
+}

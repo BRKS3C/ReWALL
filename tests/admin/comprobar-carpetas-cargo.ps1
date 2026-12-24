@@ -35,24 +35,28 @@ $CreateDirMask = 0x50000004
 $DirSddl = 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
 
 # La primera cuenta ajena a la que la ACL de $path da algo de $mask, o $null. Las reglas de solo
-# herencia no se aplican a la propia carpeta.
-function Get-Stranger([string]$path, [int64]$mask) {
+# herencia no se aplican a la propia carpeta; con -Inherited cuentan ($WriteMask): las tendra lo que
+# se cree dentro.
+function Get-Stranger([string]$path, [int64]$mask, [switch]$Inherited) {
     $rules = (Get-Acl -LiteralPath $path).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
     foreach ($r in $rules) {
         if ($r.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
-        if ($r.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        $inheritOnly = [bool]($r.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly)
+        if ($inheritOnly -and -not $Inherited) { continue }
         $sid = $r.IdentityReference.Value
-        # S-1-3-4, "derechos del propietario": el dueno ya se comprueba.
-        if ($script:trusted -contains $sid -or $sid -eq 'S-1-3-4') { continue }
-        if ([int64]$r.FileSystemRights -band $mask) { return "$sid ($($r.FileSystemRights))" }
+        # S-1-3-4, "derechos del propietario": el dueno ya se comprueba. S-1-3-0, CREATOR OWNER:
+        # solo se hereda, y para quien crea, que es de confianza.
+        if ($script:trusted -contains $sid -or $sid -eq 'S-1-3-4' -or $sid -eq 'S-1-3-0') { continue }
+        $wanted = if ($inheritOnly) { $WriteMask } else { $mask }
+        if ([int64]$r.FileSystemRights -band $wanted) { return "$sid ($($r.FileSystemRights))" }
     }
     return $null
 }
 
-function Get-Problem([string]$path, [int64]$mask) {
+function Get-Problem([string]$path, [int64]$mask, [switch]$Inherited) {
     $owner = (Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
     if ($script:trusted -notcontains $owner) { return "$path : su dueno es otra cuenta ($owner)" }
-    $stranger = Get-Stranger $path $mask
+    $stranger = Get-Stranger $path $mask -Inherited:$Inherited
     if ($stranger) { return "$path : puede escribir $stranger" }
     return $null
 }
@@ -96,8 +100,11 @@ try {
         $UserSid)
 
     $dir = [System.IO.Path]::GetFullPath($Path)
+    # La primera es el repositorio: lo que se escriba dentro (git pull) se compila como administrador.
+    $first = $true
     while ($dir) {
-        $problem = Get-Problem $dir $FolderMask
+        $problem = Get-Problem $dir $FolderMask -Inherited:$first
+        $first = $false
         if (-not $problem) { $problem = Get-CargoProblem $dir }
         foreach ($name in @('rust-toolchain', 'rust-toolchain.toml')) {
             if (-not $problem) { $problem = Get-FileProblem (Join-Path $dir $name) }

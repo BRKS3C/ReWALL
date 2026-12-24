@@ -1,5 +1,7 @@
 //! Cómo se enlaza `rewall-ui.exe`:
 //!
+//! - `/DEPENDENTLOADFLAG:0x800`: las DLL que importa salen solo de System32, también si se lanza a través
+//!   de un enlace cuya carpeta controla otro (D26).
 //! - El manifiesto, dentro: con él, Windows no mira uno ni una carpeta `.local` al lado del programa.
 //! - El icono de `assets/logo/`, como recurso. El `.res` se escribe aquí: es un formato sencillo y así no
 //!   hace falta ninguna dependencia ni `rc.exe`.
@@ -79,6 +81,7 @@ fn main() {
     } else {
         println!("cargo:rustc-link-arg-bins={}", res.display());
     }
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!(
         "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",

@@ -147,7 +147,8 @@ $CreateDirMask = 0x50000004
 
 # Por que otra cuenta podria poner un script en $root (una carpeta desde la que se aceptan), o
 # $null. De confianza: SYSTEM, Administradores, TrustedInstaller y el usuario que instala. Si la
-# raiz aun no existe, en la primera carpeta que si tampoco puede poder crearla otra cuenta.
+# raiz aun no existe, en la primera carpeta que si tampoco puede poder crearla otra cuenta. En esa
+# primera carpeta cuentan tambien las reglas de solo herencia: las tendra lo que se cree dentro.
 function Get-RootProblem([string]$root) {
     $trusted = @($SidSystem, $SidAdmins,
         'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',
@@ -159,6 +160,7 @@ function Get-RootProblem([string]$root) {
         if (-not $dir) { return ($root + ': no existe la unidad') }
         $mask = $FolderMask -bor $CreateDirMask
     }
+    $first = $true
     while ($dir) {
         $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
         if (@('Junction', 'SymbolicLink') -contains $item.LinkType) {
@@ -169,16 +171,20 @@ function Get-RootProblem([string]$root) {
         if ($trusted -notcontains $owner) { return ($dir + ': su dueno es otra cuenta (' + $owner + ')') }
         foreach ($r in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
             if ($r.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
-            if ($r.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+            $inheritOnly = [bool]($r.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly)
+            if ($inheritOnly -and -not $first) { continue }
             $sid = $r.IdentityReference.Value
-            # S-1-3-4, "derechos del propietario": el dueno ya se comprueba.
-            if ($trusted -contains $sid -or $sid -eq 'S-1-3-4') { continue }
-            if ([int64]$r.FileSystemRights -band $mask) {
+            # S-1-3-4, "derechos del propietario": el dueno ya se comprueba. S-1-3-0, CREATOR OWNER:
+            # solo se hereda, y para quien crea, que es de confianza.
+            if ($trusted -contains $sid -or $sid -eq 'S-1-3-4' -or $sid -eq 'S-1-3-0') { continue }
+            $wanted = if ($inheritOnly) { $WriteMask } else { $mask }
+            if ([int64]$r.FileSystemRights -band $wanted) {
                 return ($dir + ': puede escribir ' + $sid + ' (' + $r.FileSystemRights + ')')
             }
         }
         $dir = [System.IO.Path]::GetDirectoryName($dir)
         $mask = $FolderMask
+        $first = $false
     }
     return $null
 }
