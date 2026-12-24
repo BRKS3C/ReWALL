@@ -19,8 +19,9 @@
 | `F-ad527ec911` | El logo de los avisos también dice que la carpeta es de ReWALL | `la_carpeta_con_solo_el_logo_sigue_siendo_de_rewall` |
 | `F-8652ff186a` | Un flujo (`:`) no cuenta como archivo de `System32` | `las_de_este_pc` (caso añadido) |
 
-Cada test de un hallazgo se vio fallar antes de su arreglo y va en el mismo commit. Los de reparto se
-comprobaron quitando el reparto; los dos de `HeldFolder` sobre lo que se borra son de la pieza nueva.
+Cada hallazgo tiene un test que se vio fallar antes de su arreglo (el de `X-86d6b17711`, quitando el
+reparto), y va en el mismo commit. `quien_se_cansa_de_esperar_no_bloquea_a_nadie` y
+`de_lo_retenido_solo_se_borran_archivos` cuidan las piezas nuevas y no se vieron fallar.
 
 ## Comprobaciones
 
