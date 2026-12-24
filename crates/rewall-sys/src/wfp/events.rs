@@ -11,9 +11,9 @@
 //!   *callback* convierte cada evento al modelo y lo manda por un canal acotado en eventos y en
 //!   bytes ([`MAX_QUEUED_BYTES`]), sin esperar al consumidor; lo que no cabe se cuenta en
 //!   [`NetEventSubscription::lost`]. Cada programa y cada usuario tienen solo una parte del canal
-//!   ([`APP_PART`], [`USER_PART`]): uno bloqueado sin parar no hace perder los de los demás. Los eventos se recogen con
-//!   [`NetEventSubscription::recv_timeout`] o [`NetEventSubscription::try_recv`]. Soltar la
-//!   suscripción llama a `FwpmNetEventUnsubscribe0`.
+//!   ([`APP_PART`], [`USER_PART`]): uno bloqueado sin parar no hace perder los de los demás.
+//!   Los eventos se recogen con [`NetEventSubscription::recv_timeout`] o
+//!   [`NetEventSubscription::try_recv`]. Soltar la suscripción llama a `FwpmNetEventUnsubscribe0`.
 //!
 //! Todo exige administrador (o ser uno de los servicios con permiso).
 
