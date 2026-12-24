@@ -21,19 +21,20 @@ mod state;
 mod waiting;
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher as _, RandomState};
 use std::time::{Duration, Instant};
 
 use rewall_diag::{
     Diagnosis, DropGroup, DropGroups, Grouped, RenewedProbe, classify_event, explain_event,
 };
 use rewall_ipc::BlockId;
-use rewall_model::{FileStamp, Filter, NetEvent, SystemProbe, UtcTime, WfpReason, WfpSnapshot};
+use rewall_model::{Filter, NetEvent, SystemProbe, UtcTime, WfpReason, WfpSnapshot};
 use rewall_sys::service::ServiceError;
 use rewall_sys::wfp::{EventSource, Next};
 
 use effort::Effort;
 use identify::Prepared;
-pub use identify::{Identified, Identifier, Request, identify};
+pub use identify::{Identified, Identifier, Request, Seen, identify};
 pub use live::LiveSystem;
 use state::State;
 use waiting::Waiting;
@@ -57,8 +58,10 @@ const QUICK: Duration = Duration::from_millis(2);
 const WHILE_READING: Duration = Duration::from_millis(20);
 const LAST_READ: Duration = Duration::from_secs(2);
 
-/// Cada cuánto, como mucho, se vuelve a mirar el archivo de un grupo que se repite.
+/// Lo que vale lo mirado del archivo de un programa, y de cuántos se recuerda: una inundación de descartes no
+/// hace abrirlo cada vez.
 const RECHECK: Duration = Duration::from_secs(1);
+const MAX_LOOKED: usize = MAX_GROUPS;
 
 /// Cada cuánto se comprueba que WFP responde y que la recogida de eventos sigue encendida.
 const CHECK_EVERY: Duration = Duration::from_secs(30);
@@ -184,16 +187,13 @@ struct Session<'w> {
     /// Con qué número se guardó cada grupo ya explicado.
     saved: HashMap<u64, BlockId>,
     /// Con qué archivo estaba la ruta de cada grupo al recibir su primer descarte.
-    files: HashMap<u64, Looked>,
+    files: HashMap<u64, Seen>,
+    /// Lo último que se miró de cada programa, y cuándo, por un resumen de su ruta, que puede ser larguísima.
+    looked: HashMap<u64, (Instant, Seen)>,
+    hasher: RandomState,
     identifier: Box<dyn Identifier + 'w>,
     /// El grupo cuya identidad se está leyendo, con su número.
     identifying: Option<(u64, DropGroup)>,
-}
-
-/// El archivo de un grupo, y cuándo se miró por última vez.
-struct Looked {
-    stamp: Option<FileStamp>,
-    at: Instant,
 }
 
 impl Watcher<'_> {
@@ -214,6 +214,8 @@ impl Watcher<'_> {
             waiting: Waiting::protecting(self.system.protected()),
             saved: HashMap::new(),
             files: HashMap::new(),
+            looked: HashMap::new(),
+            hasher: RandomState::new(),
             identifier: self.system.identifier(),
             identifying: None,
         };
@@ -324,13 +326,12 @@ impl Watcher<'_> {
                 if let (Some(group), Some(number)) = (group, session.groups.number(i)) {
                     let group = group.clone();
                     // Ahora: en la ruta puede haber otro archivo cuando le toque explicarse.
-                    let stamp = self.stamp_of(group.key.app_id.as_deref());
+                    let seen = self.look_at(session, group.key.app_id.as_deref());
                     if session.files.len() >= 2 * MAX_GROUPS {
                         let groups = &session.groups;
                         session.files.retain(|n, _| groups.by_number(*n).is_some());
                     }
-                    let at = self.system.now();
-                    session.files.insert(number, Looked { stamp, at });
+                    session.files.insert(number, seen);
                     for out in session.waiting.push(number, group) {
                         // Olvidado, si se repite tiene otra oportunidad.
                         session.groups.forget(out);
@@ -345,27 +346,31 @@ impl Watcher<'_> {
 
     /// Si la ruta del grupo ya no tiene el archivo de su primer descarte.
     fn is_other_file(&mut self, session: &mut Session, number: u64, app: Option<&str>) -> bool {
-        let now = self.system.now();
-        let Some(looked) = session.files.get_mut(&number) else {
+        let Some(before) = session.files.get(&number).copied() else {
             return false;
         };
-        if now.saturating_duration_since(looked.at) < RECHECK {
-            return false;
-        }
-        looked.at = now;
-        let before = looked.stamp;
-        self.stamp_of(app) != before
+        self.look_at(session, app) != before
     }
 
-    /// Con qué archivo está la ruta NT `app` en este momento. `None` si no se puede saber.
-    fn stamp_of(&mut self, app: Option<&str>) -> Option<FileStamp> {
-        let start = self.system.now();
-        let probe = self.probe.at(start);
-        let stamp = app
-            .and_then(|app| probe.nt_to_dos_path(app).ok().flatten())
-            .and_then(|path| probe.file_stamp(&path).ok().flatten());
-        self.effort.worked(start, self.system.now());
-        stamp
+    /// Con qué archivo está la ruta NT `app`, o lo que se miró hace menos de [`RECHECK`]. Lo hace quien recibe,
+    /// que no espera su turno: no se cobra al trabajo de explicar, o una inundación lo dejaría sin hacer.
+    fn look_at(&mut self, session: &mut Session, app: Option<&str>) -> Seen {
+        let app = app?;
+        let key = session.hasher.hash_one(app);
+        let now = self.system.now();
+        if let Some((at, seen)) = session.looked.get(&key)
+            && now.saturating_duration_since(*at) < RECHECK
+        {
+            return *seen;
+        }
+        let probe = self.probe.at(now);
+        let path = probe.nt_to_dos_path(app).ok().flatten();
+        let seen = path.and_then(|path| probe.file_stamp(&path).ok());
+        if session.looked.len() >= MAX_LOOKED {
+            session.looked.clear();
+        }
+        session.looked.insert(key, (now, seen));
+        seen
     }
 
     /// Explica el grupo al que le toca, si queda tiempo de trabajo: primero pide su identidad y, cuando está, lo
@@ -407,7 +412,7 @@ impl Watcher<'_> {
         session.identifier.start(Request {
             nt_path: app.clone(),
             since: group.first_seen,
-            seen: session.files.get(&number).and_then(|looked| looked.stamp),
+            seen: session.files.get(&number).copied().flatten(),
         });
         session.identifying = Some((number, group));
     }

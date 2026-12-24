@@ -101,6 +101,12 @@ struct Pc {
     /// El programa cuyo archivo tarda en leerse, y cuánto.
     slow: Option<&'static str>,
     identify_takes: Duration,
+    /// Lo que se tarda en mirar con qué archivo está una ruta.
+    stamp_takes: Duration,
+    /// Los ratos en los que en la ruta de un programa no hay archivo.
+    missing: Vec<(&'static str, Duration, Duration)>,
+    /// El programa cuya ruta no se traduce al leerlo aparte.
+    untranslated_aside: Option<&'static str>,
     /// Si se está leyendo aparte: entonces no para al que vigila.
     aside: Cell<bool>,
     calls: Rc<RefCell<Vec<(Duration, &'static str)>>>,
@@ -132,6 +138,9 @@ impl Pc {
             swaps: Vec::new(),
             slow: None,
             identify_takes: Duration::ZERO,
+            stamp_takes: Duration::ZERO,
+            missing: Vec::new(),
+            untranslated_aside: None,
             aside: Cell::new(false),
             calls: Rc::default(),
             subscriptions: Rc::default(),
@@ -415,6 +424,9 @@ impl SystemProbe for Pc {
         Ok(true)
     }
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        if self.aside.get() && self.untranslated_aside == Some(nt_path) {
+            return Ok(None);
+        }
         Ok(Some(PathBuf::from(nt_path)))
     }
     fn service_state(&self, _: &str) -> Result<ServiceState, ProbeError> {
@@ -439,6 +451,17 @@ impl SystemProbe for Pc {
         }))
     }
     fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        if !self.aside.get() {
+            self.call("mirar");
+            self.advance(self.stamp_takes);
+        }
+        let now = self.clock.get();
+        let gone = |(app, from, to): &(&str, Duration, Duration)| {
+            path == Path::new(app) && (*from..*to).contains(&now)
+        };
+        if self.missing.iter().any(gone) {
+            return Ok(None);
+        }
         let (number, changed) = self.file(path);
         Ok(Some(FileStamp {
             volume: 1,
@@ -1282,4 +1305,42 @@ fn mientras_se_lee_un_programa_se_sigue_recibiendo() {
     assert_eq!(pc.times("preguntar"), [secs(6)]);
     assert_eq!(seen.filters(), [Some("de siempre"), Some("breve")]);
     assert_eq!(seen.signers(), [Some("v0"), Some("v0")]);
+}
+
+// --- Lo que encontró la revisión de esos arreglos ---
+
+/// Mirar el archivo no puede dejar sin explicar lo de los demás: ni a cada descarte ni a cuenta de explicar.
+#[test]
+fn una_inundacion_no_hace_mirar_el_archivo_cada_vez_ni_retrasa_a_los_demas() {
+    let flood = (0..2000u16).map(|port| (secs(5), event(OLD_FILTER, FLOOD, port)));
+    let java = [(secs(30), event(OLD_FILTER, JAVA, 443))];
+    let mut pc = Pc::new(secs(90)).with_drops(flood.chain(java));
+    pc.stamp_takes = millis(5);
+    let seen = pc.run();
+    assert!(seen.blocks.iter().any(|b| b.app == JAVA));
+    let last = *pc.times("explicar").last().expect("se explica");
+    assert!(last < secs(31), "{last:?}");
+    let looks = pc.times("mirar").len();
+    assert!(looks <= 4, "{looks} veces");
+}
+
+/// Si al recibir el descarte no había archivo, el que aparezca después no es el que se bloqueó, tenga las horas
+/// que tenga.
+#[test]
+fn el_archivo_que_aparece_despues_de_recibir_no_da_su_identidad() {
+    let mut pc = Pc::new(secs(30))
+        .with_filter(200, "nuevo", secs(4), Duration::MAX)
+        .with_drops([(secs(5), event_at(secs(5), 200, JAVA, 443))]);
+    pc.read_takes = secs(2);
+    pc.missing = vec![(JAVA, secs(4), secs(6))];
+    pc.swaps = vec![swap(JAVA, secs(6), UtcTime(1))];
+    assert_eq!(pc.run().signers(), [None]);
+}
+
+/// Lo que no se traduce al leer aparte no se lee después en el hilo que recibe, sin comprobarlo.
+#[test]
+fn sin_ruta_al_leer_aparte_no_se_lee_en_el_hilo_que_recibe() {
+    let mut pc = Pc::new(secs(30)).with_drops([(secs(5), event(OLD_FILTER, JAVA, 443))]);
+    pc.untranslated_aside = Some(JAVA);
+    assert_eq!(pc.run().signers(), [None]);
 }

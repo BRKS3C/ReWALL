@@ -147,7 +147,7 @@ mod tests {
         let request = Request {
             nt_path: LiveProbe.dos_to_nt_path(&exe).expect("tiene ruta NT"),
             since: UtcTime::from_system_time(std::time::SystemTime::now()),
-            seen: LiveProbe.file_stamp(&exe).expect("se mira"),
+            seen: LiveProbe.file_stamp(&exe).ok(),
         };
         let mut worker = Worker::new();
         worker.start(request);

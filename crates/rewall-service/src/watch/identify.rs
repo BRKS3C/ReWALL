@@ -10,6 +10,9 @@ use rewall_model::{
     UtcTime,
 };
 
+/// Con qué archivo estaba una ruta al mirarla: `None` si no se pudo saber; `Some(None)` si no había ninguno.
+pub type Seen = Option<Option<FileStamp>>;
+
 /// El programa del que se quiere saber quién es.
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -17,8 +20,8 @@ pub struct Request {
     pub nt_path: String,
     /// La hora de su primer descarte.
     pub since: UtcTime,
-    /// Con qué archivo estaba la ruta al recibirlo. `None` si no se pudo saber.
-    pub seen: Option<FileStamp>,
+    /// Con qué archivo estaba la ruta al recibirlo.
+    pub seen: Seen,
 }
 
 /// Lo que se ha leído de él.
@@ -62,7 +65,11 @@ fn read(
 ) -> Result<Option<ProgramIdentity>, ProbeError> {
     let identity = identity_since(probe, path, Some(request.since))?;
     // Y el mismo que al recibir el descarte: las horas de un archivo las puede cambiar su dueño.
-    if identity.is_some() && request.seen.is_some() && probe.file_stamp(path)? != request.seen {
+    // Si entonces no había ninguno, el de ahora tampoco es.
+    if let Some(seen) = request.seen
+        && identity.is_some()
+        && probe.file_stamp(path)? != seen
+    {
         return Err(changed_file(path));
     }
     Ok(identity)
@@ -86,10 +93,11 @@ impl SystemProbe for Prepared<'_> {
     }
 
     fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
-        match &self.done.path {
-            Some(path) if nt_path == self.done.nt_path => Ok(Some(path.clone())),
-            _ => self.inner.nt_to_dos_path(nt_path),
+        // También si no la tiene: si no, el archivo se leería aquí, sin comprobar.
+        if nt_path == self.done.nt_path {
+            return Ok(self.done.path.clone());
         }
+        self.inner.nt_to_dos_path(nt_path)
     }
 
     fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
@@ -117,5 +125,25 @@ impl SystemProbe for Prepared<'_> {
             return Ok(None);
         }
         self.inner.file_stamp(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rewall_sys::LiveProbe;
+
+    use super::*;
+
+    /// De verdad: de un programa que está ahí desde antes del descarte, y no ha cambiado, se sabe quién es.
+    #[test]
+    fn de_un_ejecutable_que_no_ha_cambiado_se_sabe_quien_es() {
+        let exe = std::env::current_exe().expect("se sabe");
+        let request = Request {
+            nt_path: LiveProbe.dos_to_nt_path(&exe).expect("tiene ruta NT"),
+            since: UtcTime::from_system_time(std::time::SystemTime::now()),
+            seen: LiveProbe.file_stamp(&exe).ok(),
+        };
+        let done = identify(&LiveProbe, &request);
+        assert!(matches!(done.identity, Ok(Some(_))), "{:?}", done.identity);
     }
 }
