@@ -266,6 +266,7 @@ impl Bytes for ProbeError {
             | ProbeReason::Offline
             | ProbeReason::ReparsePoint { .. }
             | ProbeReason::Oplock
+            | ProbeReason::Changed
             | ProbeReason::InUse
             | ProbeReason::CaseSensitive
             | ProbeReason::FolderNotProgram

@@ -14,6 +14,7 @@
 //! verdad.
 
 mod effort;
+mod identify;
 mod live;
 mod state;
 mod waiting;
@@ -25,11 +26,13 @@ use rewall_diag::{
     Diagnosis, DropGroup, DropGroups, Grouped, RenewedProbe, classify_event, explain_event,
 };
 use rewall_ipc::BlockId;
-use rewall_model::{Filter, NetEvent, SystemProbe, UtcTime, WfpReason, WfpSnapshot};
+use rewall_model::{FileStamp, Filter, NetEvent, SystemProbe, UtcTime, WfpReason, WfpSnapshot};
 use rewall_sys::service::ServiceError;
 use rewall_sys::wfp::{EventSource, Next};
 
 use effort::Effort;
+use identify::Prepared;
+pub use identify::{Identified, Request, identify};
 pub use live::LiveSystem;
 use state::State;
 use waiting::Waiting;
@@ -169,6 +172,8 @@ struct Session<'w> {
     waiting: Waiting,
     /// Con qué número se guardó cada grupo ya explicado.
     saved: HashMap<u64, BlockId>,
+    /// Con qué archivo estaba la ruta de cada grupo al recibir su primer descarte.
+    files: HashMap<u64, Option<FileStamp>>,
 }
 
 impl Watcher<'_> {
@@ -188,6 +193,7 @@ impl Watcher<'_> {
             groups: DropGroups::with_limits(MAX_GROUPS, MAX_GROUP_BYTES),
             waiting: Waiting::protecting(self.system.protected()),
             saved: HashMap::new(),
+            files: HashMap::new(),
         };
         self.health.problem = None;
         let lost_before = self.health.lost;
@@ -281,15 +287,35 @@ impl Watcher<'_> {
             Grouped::New(i) => {
                 let group = session.groups.groups().get(i);
                 if let (Some(group), Some(number)) = (group, session.groups.number(i)) {
-                    for out in session.waiting.push(number, group.clone()) {
+                    let group = group.clone();
+                    // Ahora: en la ruta puede haber otro archivo cuando le toque explicarse.
+                    let stamp = self.stamp_of(group.key.app_id.as_deref());
+                    if session.files.len() >= 2 * MAX_GROUPS {
+                        let groups = &session.groups;
+                        session.files.retain(|n, _| groups.by_number(*n).is_some());
+                    }
+                    session.files.insert(number, stamp);
+                    for out in session.waiting.push(number, group) {
                         // Olvidado, si se repite tiene otra oportunidad.
                         session.groups.forget(out);
+                        session.files.remove(&out);
                         self.unexplained(1);
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Con qué archivo está la ruta NT `app` en este momento. `None` si no se puede saber.
+    fn stamp_of(&mut self, app: Option<&str>) -> Option<FileStamp> {
+        let start = self.system.now();
+        let probe = self.probe.at(start);
+        let stamp = app
+            .and_then(|app| probe.nt_to_dos_path(app).ok().flatten())
+            .and_then(|path| probe.file_stamp(&path).ok().flatten());
+        self.effort.worked(start, self.system.now());
+        stamp
     }
 
     /// Explica el grupo al que le toca, si queda tiempo de trabajo. Sin ninguno, suelta lo que ya no vale.
@@ -321,7 +347,23 @@ impl Watcher<'_> {
         // Con lo que haya sumado mientras esperaba.
         let group = session.groups.by_number(number).unwrap_or(group);
         let probe = self.probe.at(start);
-        let diagnosis = explain_event(session.state.snapshot(), &group.latest, probe);
+        let snapshot = session.state.snapshot();
+        let diagnosis = match &group.key.app_id {
+            Some(app) => {
+                let request = Request {
+                    nt_path: app.clone(),
+                    since: group.first_seen,
+                    seen: session.files.get(&number).copied().flatten(),
+                };
+                let done = identify(probe, &request);
+                let prepared = Prepared {
+                    inner: probe,
+                    done: &done,
+                };
+                explain_event(snapshot, &group.latest, &prepared)
+            }
+            None => explain_event(snapshot, &group.latest, probe),
+        };
         if let Some(id) = self.listener.explained(group, diagnosis) {
             if session.saved.len() >= 2 * MAX_GROUPS {
                 // Los de los grupos que han salido de la tabla.

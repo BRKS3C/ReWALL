@@ -1,0 +1,108 @@
+//! Quién es el programa de un grupo: su archivo, leído y comprobado. Solo vale si es el que había cuando se
+//! descartó: en la misma ruta se puede poner otro antes de que le toque explicarse (F-b8df06e5cd).
+
+use std::path::{Path, PathBuf};
+
+use rewall_diag::{changed_file, identity_since};
+use rewall_model::{
+    FileStamp, KnownFolder, ProbeError, ProgramIdentity, ServiceState, SystemProbe, UninstallEntry,
+    UtcTime,
+};
+
+/// El programa del que se quiere saber quién es.
+#[derive(Debug, Clone)]
+pub struct Request {
+    /// Su ruta NT, el `appId` de sus descartes.
+    pub nt_path: String,
+    /// La hora de su primer descarte.
+    pub since: UtcTime,
+    /// Con qué archivo estaba la ruta al recibirlo. `None` si no se pudo saber.
+    pub seen: Option<FileStamp>,
+}
+
+/// Lo que se ha leído de él.
+#[derive(Debug, Clone)]
+pub struct Identified {
+    nt_path: String,
+    /// Su ruta normal. `None` si no tiene o no se pudo traducir.
+    path: Option<PathBuf>,
+    identity: Result<Option<ProgramIdentity>, ProbeError>,
+}
+
+pub fn identify(probe: &dyn SystemProbe, request: &Request) -> Identified {
+    let path = probe.nt_to_dos_path(&request.nt_path).ok().flatten();
+    let identity = match &path {
+        Some(path) => read(probe, path, request),
+        None => Ok(None),
+    };
+    Identified {
+        nt_path: request.nt_path.clone(),
+        path,
+        identity,
+    }
+}
+
+fn read(
+    probe: &dyn SystemProbe,
+    path: &Path,
+    request: &Request,
+) -> Result<Option<ProgramIdentity>, ProbeError> {
+    let identity = identity_since(probe, path, Some(request.since))?;
+    // Y el mismo que al recibir el descarte: las horas de un archivo las puede cambiar su dueño.
+    if identity.is_some() && request.seen.is_some() && probe.file_stamp(path)? != request.seen {
+        return Err(changed_file(path));
+    }
+    Ok(identity)
+}
+
+/// La sonda con la que se explica el grupo: de su programa responde lo que ya se leyó y comprobó.
+pub(super) struct Prepared<'a> {
+    pub(super) inner: &'a dyn SystemProbe,
+    pub(super) done: &'a Identified,
+}
+
+impl Prepared<'_> {
+    fn is_its(&self, path: &Path) -> bool {
+        self.done.path.as_deref() == Some(path)
+    }
+}
+
+impl SystemProbe for Prepared<'_> {
+    fn file_exists(&self, path: &Path) -> Result<bool, ProbeError> {
+        self.inner.file_exists(path)
+    }
+
+    fn nt_to_dos_path(&self, nt_path: &str) -> Result<Option<PathBuf>, ProbeError> {
+        match &self.done.path {
+            Some(path) if nt_path == self.done.nt_path => Ok(Some(path.clone())),
+            _ => self.inner.nt_to_dos_path(nt_path),
+        }
+    }
+
+    fn service_state(&self, name: &str) -> Result<ServiceState, ProbeError> {
+        self.inner.service_state(name)
+    }
+
+    fn uninstall_entries(&self) -> Result<Vec<UninstallEntry>, ProbeError> {
+        self.inner.uninstall_entries()
+    }
+
+    fn known_folder(&self, folder: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
+        self.inner.known_folder(folder)
+    }
+
+    fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+        if self.is_its(path) {
+            return self.done.identity.clone();
+        }
+        self.inner.program_identity(path)
+    }
+
+    fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        // Ya comprobado al leerlo.
+        if self.is_its(path) {
+            return Ok(None);
+        }
+        self.inner.file_stamp(path)
+    }
+}

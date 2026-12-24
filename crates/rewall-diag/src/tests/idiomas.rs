@@ -321,6 +321,7 @@ fn un_motivo_de_rewall_se_traduce_dentro_de_su_frase() {
     for reason in [
         ProbeReason::Link,
         ProbeReason::Oplock,
+        ProbeReason::Changed,
         ProbeReason::Registry {
             view: RegistryView::Machine64,
             error: error.clone(),

@@ -6,13 +6,13 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use rewall_diag::Case;
+use rewall_diag::{Case, IdentityStatus};
 use rewall_ipc::{BlockId, PageLimit};
 use rewall_model::{
-    ActionType, Direction, Filter, FilterAction, Flags, FolderProblem, Guid, Key, KnownFolder,
-    LayerInfo, NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider, RequestedWeight,
-    ServiceState, Signature, SnapshotParts, SubLayer, UninstallEntry, UtcTime, WfpSnapshot,
-    wellknown as wk,
+    ActionType, Direction, FileStamp, Filter, FilterAction, Flags, FolderProblem, Guid, Key,
+    KnownFolder, LayerInfo, NetEvent, NetEventKind, ProbeError, ProgramIdentity, Provider,
+    RequestedWeight, ServiceState, Signature, SignatureSource, SnapshotParts, SubLayer,
+    UninstallEntry, UtcTime, WfpSnapshot, wellknown as wk,
 };
 
 use super::*;
@@ -50,6 +50,31 @@ struct Life {
     to: Duration,
 }
 
+/// Desde `at` hay otro archivo en la ruta de `app`, con esa hora de cambio.
+#[derive(Clone, Copy)]
+struct Swap {
+    app: &'static str,
+    at: Duration,
+    changed: UtcTime,
+}
+
+fn swap(app: &'static str, at: Duration, changed: UtcTime) -> Swap {
+    Swap { app, at, changed }
+}
+
+/// La hora del reloj en un momento contado desde que se encendió el PC.
+fn clock_at(at: Duration) -> UtcTime {
+    UtcTime::from_unix_seconds(1_797_613_014 + i64::try_from(at.as_secs()).expect("cabe"))
+}
+
+/// Un descarte del programa, a la hora de ese momento.
+fn event_at(at: Duration, filter_id: u64, app: &str, port: u16) -> NetEvent {
+    NetEvent {
+        time: clock_at(at),
+        ..event(filter_id, app, port)
+    }
+}
+
 /// Los momentos se cuentan desde que se encendió el PC.
 struct Pc {
     start: Instant,
@@ -71,6 +96,13 @@ struct Pc {
     /// Lo que se tarda en escribir los bloqueos, cada cinco.
     save_takes: Duration,
     protected: Protected,
+    /// Los archivos que se ponen en la ruta de un programa.
+    swaps: Vec<Swap>,
+    /// El programa cuyo archivo tarda en leerse, y cuánto.
+    slow: Option<&'static str>,
+    identify_takes: Duration,
+    /// Si se está leyendo aparte: entonces no para al que vigila.
+    aside: Cell<bool>,
     calls: Rc<RefCell<Vec<(Duration, &'static str)>>>,
     subscriptions: Rc<Cell<usize>>,
 }
@@ -97,6 +129,10 @@ impl Pc {
             explain_takes: millis(1),
             save_takes: Duration::ZERO,
             protected: Protected::default(),
+            swaps: Vec::new(),
+            slow: None,
+            identify_takes: Duration::ZERO,
+            aside: Cell::new(false),
             calls: Rc::default(),
             subscriptions: Rc::default(),
         }
@@ -111,6 +147,18 @@ impl Pc {
     fn with_drops(self, drops: impl IntoIterator<Item = (Duration, NetEvent)>) -> Self {
         self.drops.borrow_mut().extend(drops);
         self
+    }
+
+    /// Cuál de los archivos de esa ruta está ahora (0, el primero) y cuándo cambió.
+    fn file(&self, path: &Path) -> (u64, UtcTime) {
+        let now = self.clock.get();
+        let mut file = (0, UtcTime(1));
+        for swap in &self.swaps {
+            if swap.at <= now && path == Path::new(swap.app) {
+                file = (file.0 + 1, swap.changed);
+            }
+        }
+        file
     }
 
     fn call(&self, what: &'static str) {
@@ -326,12 +374,6 @@ impl Drop for PcEvents {
 }
 
 impl SystemProbe for Pc {
-    fn file_stamp(
-        &self,
-        _: &std::path::Path,
-    ) -> Result<Option<rewall_model::FileStamp>, rewall_model::ProbeError> {
-        Ok(None)
-    }
     fn file_exists(&self, _: &Path) -> Result<bool, ProbeError> {
         Ok(true)
     }
@@ -347,12 +389,26 @@ impl SystemProbe for Pc {
     fn known_folder(&self, _: KnownFolder) -> Result<Option<PathBuf>, ProbeError> {
         Ok(None)
     }
-    fn program_identity(&self, _: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+    fn program_identity(&self, path: &Path) -> Result<Option<ProgramIdentity>, ProbeError> {
+        if !self.aside.get() && self.slow.is_some_and(|slow| path == Path::new(slow)) {
+            self.advance(self.identify_takes);
+        }
         Ok(Some(ProgramIdentity {
             version: None,
-            signature: Signature::Unknown {
-                reason: rewall_model::SignatureReason::NoChain,
+            signature: Signature::Valid {
+                signer: Some(format!("v{}", self.file(path).0)),
+                source: SignatureSource::Embedded,
             },
+        }))
+    }
+    fn file_stamp(&self, path: &Path) -> Result<Option<FileStamp>, ProbeError> {
+        let (number, changed) = self.file(path);
+        Ok(Some(FileStamp {
+            volume: 1,
+            id: u128::from(number),
+            size: 1,
+            created: UtcTime(1),
+            changed,
         }))
     }
 }
@@ -380,6 +436,8 @@ struct Block {
     provider: Option<String>,
     case: Option<Case>,
     count: u64,
+    /// Quién firma el programa que se cuenta. `None` si no se sabe.
+    signer: Option<String>,
 }
 
 impl Listener for Seen<'_> {
@@ -393,6 +451,13 @@ impl Listener for Seen<'_> {
             provider: diagnosis.provider.map(|provider| provider.name),
             case: diagnosis.case,
             count: group.count,
+            signer: match diagnosis.program.identity {
+                Some(IdentityStatus::Known(ProgramIdentity {
+                    signature: Signature::Valid { signer, .. },
+                    ..
+                })) => signer,
+                _ => None,
+            },
         });
         let id = BlockId(self.blocks.len() as u64);
         self.saves.then_some(id)
@@ -420,6 +485,10 @@ impl Listener for Seen<'_> {
 impl Seen<'_> {
     fn last_health(&self) -> &Health {
         self.health.last().expect("siempre se dice cómo está")
+    }
+
+    fn signers(&self) -> Vec<Option<&str>> {
+        self.blocks.iter().map(|b| b.signer.as_deref()).collect()
     }
 
     fn filters(&self) -> Vec<Option<&str>> {
@@ -1123,4 +1192,26 @@ fn con_descartes_sin_parar_los_avisos_y_el_historial_no_esperan() {
         );
         last = *at;
     }
+}
+
+/// F-b8df06e5cd: la identidad es la del archivo que había al descartar, no la del que haya al explicar.
+#[test]
+fn un_archivo_puesto_despues_del_descarte_no_le_da_su_identidad() {
+    // El descarte del segundo 3 llega en el 5, y en el 4 ya han puesto otro.
+    let mut pc =
+        Pc::new(secs(30)).with_drops([(secs(5), event_at(secs(3), OLD_FILTER, JAVA, 443))]);
+    pc.swaps = vec![swap(JAVA, secs(4), clock_at(secs(4)))];
+    assert_eq!(pc.run().signers(), [None]);
+}
+
+/// F-b8df06e5cd: tampoco si al nuevo le ponen horas de antes, cambiándolo mientras espera.
+#[test]
+fn un_archivo_cambiado_mientras_espera_no_le_da_su_identidad() {
+    let mut pc = Pc::new(secs(30))
+        .with_filter(200, "nuevo", secs(4), Duration::MAX)
+        .with_drops([(secs(5), event_at(secs(5), 200, JAVA, 443))]);
+    // Explicarlo espera a que se vuelva a leer WFP, del segundo 5 al 7.
+    pc.read_takes = secs(2);
+    pc.swaps = vec![swap(JAVA, secs(6), UtcTime(1))];
+    assert_eq!(pc.run().signers(), [None]);
 }
