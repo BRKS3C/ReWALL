@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-25
 - **Rama**: `fix/auditoria-limites`
-- **Commit probado**: `d094801`
+- **Commit probado**: `31a3062`
 - **Qué cambia**: arregla los 8 hallazgos de límites de memoria, tiempo y pila de la auditoría de la fase 2
   (`F-9c4ae94c37`, `F-a3d869a183`, `F-c6a9de500f`, `F-e8dfba54e0`, `F-325e2a0e76`, `F-6791715b70`,
   `F-42800e870d` y `F-8325c7f489`).
@@ -45,7 +45,7 @@ Ningún test existente, fixture ni golden se ha cambiado.
 ## Problemas encontrados
 
 - El hallazgo de la revisión de la tabla de arriba.
-- El commit `e39f371` no compila por sí solo (un tipo); lo arregla el siguiente, `849ace3`.
+- El commit `3d70e3d` no compila por sí solo (un tipo); lo arregla el siguiente, `62bdfc3`.
 
 ## Veredicto
 

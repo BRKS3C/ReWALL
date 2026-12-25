@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-25
 - **Rama**: `main`
-- **Commit probado**: `c5265c3`
+- **Commit probado**: `b58368f`
 - **Qué cambia**: nada de código. Comprueba la fase 2 después de los arreglos de la auditoría (prompts
   34d a 34k), que tocaron el servicio, el pipe y la interfaz.
 

@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-25
 - **Rama**: `fix/auditoria-ventana-dueno`
-- **Commit probado**: `aeeab7c`
+- **Commit probado**: `a39bb79`
 - **Qué cambia**: arregla los 3 hallazgos de la auditoría de la fase 2 sobre la ventana y el dueño de un filtro
   (prompt 34j).
 
