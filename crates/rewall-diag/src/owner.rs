@@ -48,6 +48,7 @@ use crate::known::{
     KnownCategory, KnownName, KnownObject, VolatileProvider, known_provider, known_sublayer,
     known_volatile_provider,
 };
+use crate::simulate::short_key;
 use crate::text::display_text;
 
 /// Servicio del Firewall de Windows.
@@ -427,8 +428,8 @@ fn owner_name(
             (None, None) => OwnerName::Given(match sublayer_key {
                 Some(key) => snapshot
                     .sublayer(key)
-                    .map_or_else(|| key.to_string(), |s| s.name.clone()),
-                None => provider_key.map_or_else(String::new, ToString::to_string),
+                    .map_or_else(|| short_key(key), |s| s.name.clone()),
+                None => provider_key.map_or_else(String::new, short_key),
             }),
         },
     }

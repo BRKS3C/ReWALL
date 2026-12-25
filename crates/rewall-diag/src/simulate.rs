@@ -39,7 +39,9 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use rewall_model::{ActionType, Filter, Key, SubLayer, WfpSnapshot, flags, known_name};
+use rewall_model::{
+    ActionType, Filter, Key, MAX_NAME_CHARS, SubLayer, WfpSnapshot, cut_text, flags, known_name,
+};
 
 use crate::diagnosis::{
     ExceptionGroup, ExceptionReason, FilterRef, LayerSimulation, SubLayerDecision, SubLayerResult,
@@ -50,6 +52,13 @@ use crate::query::{Query, Truth};
 
 /// Cuántos filtros se citan como ejemplo (excepciones y bloqueos superados).
 pub(crate) const MAX_EXAMPLES: usize = 3;
+
+/// Cuántos grupos de excepciones por datos que no se saben se separan. Cada combinación distinta
+/// de campos es un grupo y cada grupo cita filtros, así que sin tope la memoria crecía con
+/// grupos × longitud de lo citado (auditoría de la fase 2, F-c6a9de500f). Lo que sobra se junta,
+/// por veredicto, en un grupo de campos "…".
+const MAX_UNKNOWN_GROUPS: usize = 32;
+const OTHER_FIELDS: &str = "…";
 
 /// Qué hace un filtro si coincide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,7 +496,14 @@ fn run(p: &Prepared<'_>) -> Run {
 fn sublayer_name(group: &Group<'_>) -> String {
     group
         .sublayer
-        .map_or_else(|| group.key.to_string(), |s| s.name.clone())
+        .map_or_else(|| short_key(group.key), |s| s.name.clone())
+}
+
+/// La clave para citarla: una desconocida puede ser enorme, y los nombres ya vienen recortados.
+pub(crate) fn short_key(key: &Key) -> String {
+    let mut text = key.to_string();
+    cut_text(&mut text, MAX_NAME_CHARS);
+    text
 }
 
 fn filter_ref(p: &Prepared<'_>, index: usize) -> FilterRef {
@@ -501,7 +517,7 @@ fn filter_ref(p: &Prepared<'_>, index: usize) -> FilterRef {
         name: filter.name.clone(),
         action: filter.action.action_type.name().to_owned(),
         weight_range: filter.weight_range(),
-        sublayer: group.map_or_else(|| filter.sublayer_key.to_string(), sublayer_name),
+        sublayer: group.map_or_else(|| short_key(&filter.sublayer_key), sublayer_name),
         sublayer_weight: group.and_then(|g| g.sublayer).map(|s| s.weight),
     }
 }
@@ -617,6 +633,7 @@ fn exceptions(p: &Prepared<'_>, general: &Run) -> Vec<ExceptionGroup> {
     let reach = Reach::new(&decisions);
     let mut groups: Vec<(ExceptionReason, Verdict, Vec<usize>)> = Vec::new();
     let mut group_index: HashMap<(ExceptionReason, Verdict), usize> = HashMap::new();
+    let mut unknown_groups = 0usize;
     for (g, (group, (decision, _))) in p.groups.iter().zip(&general.decisions).enumerate() {
         // Peso del filtro normal que decide la subcapa, para saber si un callout empata.
         let decider_weight = match decision {
@@ -650,9 +667,21 @@ fn exceptions(p: &Prepared<'_>, general: &Run) -> Vec<ExceptionGroup> {
             if verdict == general.verdict {
                 continue;
             }
+            let mut reason = reason;
+            if matches!(reason, ExceptionReason::Unknown { .. })
+                && unknown_groups >= MAX_UNKNOWN_GROUPS
+                && !group_index.contains_key(&(reason.clone(), verdict))
+            {
+                reason = ExceptionReason::Unknown {
+                    fields: vec![OTHER_FIELDS.to_owned()],
+                };
+            }
             match group_index.get(&(reason.clone(), verdict)) {
                 Some(&k) => groups[k].2.push(i),
                 None => {
+                    if matches!(reason, ExceptionReason::Unknown { .. }) {
+                        unknown_groups += 1;
+                    }
                     group_index.insert((reason.clone(), verdict), groups.len());
                     groups.push((reason, verdict, vec![i]));
                 }
