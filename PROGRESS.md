@@ -6,6 +6,7 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 ## Estado actual
 
 - **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
+  Arreglos de la auditoría de la fase 2 (34a–34k) terminados el 2026-12-25; **siguiente**: el cierre, `prompts/35-cierre-fase2.md`.
 - **Último hito**: prompt 33, **aceptación de la fase 2**: CA7–CA13 cumplidos en Windows 11 y Windows 10
   (`feat/fase2-aceptacion`, fusionada; informe `tests/reports/2026-12-23-feat-fase2-aceptacion.md`).
 - **Antes**: prompt 32b, fondos y apariencia (`feat/fondos`, informe `tests/reports/2026-12-23-feat-fondos.md`).
@@ -118,6 +119,16 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 - **Siguiente paso**: `prompts/34k-arreglos-limites.md`.
 
 ## Historial
+
+### 2026-12-25 — Prompt 34k: límites de memoria, tiempo y pila al leer y explicar
+
+- Arreglados `F-9c4ae94c37`, `F-a3d869a183`, `F-c6a9de500f`, `F-e8dfba54e0`, `F-325e2a0e76`, `F-6791715b70`,
+  `F-42800e870d` y `F-8325c7f489`. Rama `fix/auditoria-limites`, fusionada.
+- `netsh` rechaza más de 64 niveles, más de 16 CDATA y claves de más de 256 bytes; toda foto de WFP recorta
+  nombres (512) y descripciones (1024). Falta que el usuario revise I109–I111 de `THREAT-MODEL.md`.
+- `check.ps1` (966 tests) y los de administrador (83 y 130) en verde, sin restos; la revisión halló un fallo
+  `low` del propio cambio, ya arreglado. Informe `tests/reports/2026-12-25-fix-auditoria-limites.md`.
+- Siguiente: `prompts/35-cierre-fase2.md`.
 
 ### 2026-12-25 — Prompt 34j: la ventana y el dueño de un filtro
 
