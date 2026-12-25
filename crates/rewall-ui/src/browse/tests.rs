@@ -302,6 +302,33 @@ fn una_recarga_no_cambia_lo_elegido() {
 }
 
 #[test]
+fn un_bloqueo_nuevo_no_cambia_el_que_se_esta_viendo() {
+    // El botón de silenciar no lleva número: si un bloqueo que llega cambia lo que se ve, se puede silenciar
+    // otro programa (F-30594b319b).
+    let mut newer = three();
+    newer.entries.insert(0, entry(4, None, "curl.exe"));
+    // Sin haber elegido nada, con el pedido ausente y con lo elegido fuera de la búsqueda.
+    let mut searched = loaded(three());
+    searched.select(BlockId(1));
+    searched.search("java");
+    for mut browser in [loaded(three()), Browser::new(Some(BlockId(9))), searched] {
+        browser.loaded(Ok(three()));
+        let before = chosen(&screen(&browser, Lang::Es));
+        assert_eq!(before, Some(3));
+        browser.loaded(Ok(newer.clone()));
+        browser.search("");
+        let after = chosen(&screen(&browser, Lang::Es));
+        assert_eq!(browser.mute_change().map(|(id, _)| id.0), after);
+        assert!(after == Some(3) || after == Some(1), "{after:?}");
+    }
+    // El que se pidió y aún no había llegado, sí sale elegido al llegar.
+    let mut browser = Browser::new(Some(BlockId(4)));
+    browser.loaded(Ok(three()));
+    browser.loaded(Ok(newer));
+    assert_eq!(chosen(&screen(&browser, Lang::Es)), Some(4));
+}
+
+#[test]
 fn pedir_otro_bloqueo_con_la_ventana_abierta_lo_elige_y_quita_la_busqueda() {
     let mut browser = loaded(three());
     browser.search("java");

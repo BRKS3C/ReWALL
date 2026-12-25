@@ -121,8 +121,11 @@ pub struct Browser {
     history: Option<History>,
     down: Option<Down>,
     search: String,
-    /// El que ha elegido el usuario, o el pedido al abrir. Si no se ve, se enseña el primero.
+    /// El que ha elegido el usuario, o el pedido al abrir. Si no se ve, se enseña `kept`.
     selected: Option<BlockId>,
+    /// El que se está enseñando: un bloqueo que llega no lo cambia bajo el cursor, que el botón de silenciar
+    /// actúa sobre él (F-30594b319b). Si tampoco se ve, el primero.
+    kept: Option<BlockId>,
     /// Se ha pedido uno que aún no se ha encontrado.
     wanted: Option<BlockId>,
     mute_failed: bool,
@@ -148,6 +151,7 @@ impl Browser {
                     .sort_by_key(|entry| std::cmp::Reverse(entry.id));
                 self.down = None;
                 self.history = Some(history);
+                self.keep();
             }
             Err(down) => self.down = Some(down),
         }
@@ -159,12 +163,14 @@ impl Browser {
             self.search.clear();
             self.selected = Some(wanted);
             self.wanted = Some(wanted);
+            self.keep();
         }
     }
 
     pub fn search(&mut self, text: &str) {
         text.clone_into(&mut self.search);
         self.mute_failed = false;
+        self.keep();
     }
 
     pub fn search_text(&self) -> &str {
@@ -175,6 +181,7 @@ impl Browser {
         self.selected = Some(id);
         self.wanted = None;
         self.mute_failed = false;
+        self.keep();
     }
 
     /// Las flechas: `by` filas arriba o abajo de lo que se ve.
@@ -229,10 +236,16 @@ impl Browser {
 
     /// La posición del elegido en lo que se ve.
     fn chosen(&self, shown: &[&BlockEntry]) -> Option<usize> {
-        let at = shown
-            .iter()
-            .position(|entry| Some(entry.id) == self.selected);
-        at.or((!shown.is_empty()).then_some(0))
+        let at = |id: Option<BlockId>| shown.iter().position(|entry| Some(entry.id) == id);
+        at(self.selected)
+            .or_else(|| at(self.kept))
+            .or((!shown.is_empty()).then_some(0))
+    }
+
+    /// Anota el que se enseña.
+    fn keep(&mut self) {
+        let shown = self.shown();
+        self.kept = self.chosen(&shown).map(|i| shown[i].id);
     }
 
     /// La pantalla en el idioma `lang`. `when` escribe una hora como la del usuario.
