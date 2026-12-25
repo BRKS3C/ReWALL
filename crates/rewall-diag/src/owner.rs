@@ -17,7 +17,9 @@
 //! Las reglas, en orden:
 //! - Cualquier prueba de que está gana: es lo prudente, porque no se ofrece borrar lo de un
 //!   programa que quizá sigue ahí.
-//! - Sin ninguna, un servicio declarado que ya no existe dice "no instalado".
+//! - Sin ninguna, un servicio declarado que ya no existe dice "no instalado", salvo que haya
+//!   quedado sin comprobar uno de los programas de sus filtros (también los del tope): puede
+//!   seguir instalado con el servicio renombrado.
 //! - Un programa que no está, ni él ni su carpeta (de sus filtros o de la tabla), también, salvo
 //!   que haya quedado sin comprobar su servicio o uno de los programas de sus filtros (también
 //!   los que deja sin mirar el tope [`MAX_OWN_PROGRAMS`]): lo que no se pudo comprobar impide el
@@ -604,7 +606,7 @@ pub(crate) fn decide(evidence: &[Evidence]) -> InstallState {
     let weak_missing = own_weak_missing || (known_counts && known_weak_missing);
     if present {
         InstallState::Installed
-    } else if service_missing || (strong_missing && !service_unchecked && !own_unchecked) {
+    } else if !own_unchecked && (service_missing || (strong_missing && !service_unchecked)) {
         InstallState::NotInstalled
     } else if strong_missing || weak_missing || known_service_missing {
         InstallState::ProbablyNotInstalled

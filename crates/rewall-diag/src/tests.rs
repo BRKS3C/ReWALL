@@ -668,6 +668,47 @@ fn caso_d_tambien_si_su_servicio_ya_no_existe() {
 }
 
 #[test]
+fn caso_d_no_con_su_servicio_ausente_y_un_programa_sin_comprobar() {
+    // Su servicio ya no existe, pero uno de sus filtros nombra un programa suyo en un volumen
+    // que no se puede mirar: puede seguir instalado, y no se ofrece borrar nada (F-bce9c59602).
+    let mut own = filter(
+        501,
+        "OtroWall permit",
+        ActionType::Permit,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    own.conditions = vec![app_id(r"\device\harddiskvolume9\otrowall\otrowall.exe")];
+    let block = filter(
+        500,
+        "OtroWall block",
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "OtroWall", Some("otrowallsvc"))],
+        vec![sublayer(
+            OTHER_SUBLAYER,
+            "OtroWall sublayer",
+            0x1000,
+            Some(OTHER_PROVIDER),
+        )],
+        vec![block, own],
+    );
+    let d = explain_event(&snap, &drop_event(500), &FakeProbe::default());
+    assert_eq!(d.owner.as_ref().unwrap().state, InstallState::Unknown);
+    assert!(
+        !d.actions.iter().any(|a| matches!(
+            a,
+            Action::DeleteProviderObjects { .. } | Action::DeleteFilter { .. }
+        )),
+        "{:?}",
+        d.actions
+    );
+}
+
+#[test]
 fn caso_e_callout() {
     let mut f = filter(
         800,
