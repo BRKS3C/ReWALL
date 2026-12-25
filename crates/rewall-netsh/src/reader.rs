@@ -35,6 +35,12 @@ use crate::{NetshError, Place};
 /// Nombre de la raíz de `netsh wfp show state`.
 const ROOT: &str = "wfpstate";
 
+/// Tope de bytes de una clave. netsh escribe un GUID (38) o el nombre de una constante (49 el más
+/// largo de las copias medidas); una clave enorme se copiaría una vez por cada filtro (auditoría de
+/// la fase 2, F-6791715b70 y F-325e2a0e76). La `subLayerKey` no se limita: cada filtro trae la suya
+/// (no se multiplica) y, si no está en la foto, se recorta al imprimirla.
+pub(crate) const MAX_KEY_BYTES: usize = 256;
+
 pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
     // Antes de construir el árbol: lo que pasa de los topes ni se empieza a leer.
     scan::check(xml)?;
@@ -83,7 +89,7 @@ pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
 
 fn read_provider(item: Node<'_, '_>) -> Result<Provider, NetshError> {
     let ctx = || Place::Provider { line: line(item) };
-    let key = Key::parse(required_text(item, "providerKey", &ctx)?);
+    let key = read_key(item, required_text(item, "providerKey", &ctx)?)?;
     let (name, description) = display_data(item);
     Ok(Provider {
         key,
@@ -112,7 +118,7 @@ fn read_sublayer(item: Node<'_, '_>) -> Result<SubLayer, NetshError> {
         name,
         description,
         flags: read_flags(item, &SUBLAYER_FLAGS),
-        provider_key: optional_text(item, "providerKey").map(Key::parse),
+        provider_key: read_optional_key(item, "providerKey")?,
         weight,
     })
 }
@@ -133,7 +139,7 @@ fn read_layer_item(item: Node<'_, '_>, parts: &mut SnapshotParts) -> Result<(), 
     };
     let id_text = required_text(layer, "layerId", &ctx)?;
     let layer_id = parse_uint_as(id_text).ok_or_else(|| invalid(&ctx, "layerId", id_text, 16))?;
-    let key = Key::parse(key_text);
+    let key = read_key(layer, key_text)?;
     let (name, _) = display_data(layer);
     parts.layers.push(LayerInfo {
         key: key.clone(),
@@ -163,9 +169,12 @@ fn read_filter(item: Node<'_, '_>, layer_key: &Key) -> Result<Filter, NetshError
     };
     let ctx: Ctx<'_> = &ctx;
 
-    let key = Key::parse(required_text(item, "filterKey", ctx)?);
+    let key = read_key(item, required_text(item, "filterKey", ctx)?)?;
     let (name, description) = display_data(item);
-    let layer_key = optional_text(item, "layerKey").map_or_else(|| layer_key.clone(), Key::parse);
+    let layer_key = match optional_text(item, "layerKey") {
+        Some(text) => read_key(item, text)?,
+        None => layer_key.clone(),
+    };
     let sublayer_key = Key::parse(required_text(item, "subLayerKey", ctx)?);
     let weight = read_weight(required(item, "weight", ctx)?, ctx)?;
     let effective_weight = read_effective_weight(required(item, "effectiveWeight", ctx)?, ctx)?;
@@ -183,7 +192,7 @@ fn read_filter(item: Node<'_, '_>, layer_key: &Key) -> Result<Filter, NetshError
         name,
         description,
         flags: read_flags(item, &FILTER_FLAGS),
-        provider_key: optional_text(item, "providerKey").map(Key::parse),
+        provider_key: read_optional_key(item, "providerKey")?,
         layer_key,
         sublayer_key,
         weight,
@@ -191,6 +200,24 @@ fn read_filter(item: Node<'_, '_>, layer_key: &Key) -> Result<Filter, NetshError
         action,
         conditions,
     })
+}
+
+/// La clave `text`, leída de `node`. Una de más de [`MAX_KEY_BYTES`] se rechaza antes de copiarla.
+fn read_key(node: Node<'_, '_>, text: &str) -> Result<Key, NetshError> {
+    if text.len() > MAX_KEY_BYTES {
+        return Err(NetshError::KeyTooLong {
+            line: line(node),
+            max: MAX_KEY_BYTES,
+        });
+    }
+    Ok(Key::parse(text))
+}
+
+/// La clave del elemento `name` de `node`, si la trae.
+fn read_optional_key(node: Node<'_, '_>, name: &'static str) -> Result<Option<Key>, NetshError> {
+    optional_text(node, name)
+        .map(|text| read_key(node, text))
+        .transpose()
 }
 
 /// `<weight>`: `FWP_EMPTY` (lo calcula BFE), `FWP_UINT8` (rango) o `FWP_UINT64` (exacto).
@@ -228,7 +255,7 @@ fn read_action(action: Node<'_, '_>, ctx: Ctx<'_>) -> Result<FilterAction, Netsh
     });
     Ok(FilterAction {
         action_type,
-        callout_key: callout.map(Key::parse),
+        callout_key: callout.map(|text| read_key(action, text)).transpose()?,
     })
 }
 
@@ -237,7 +264,7 @@ fn read_condition(item: Node<'_, '_>, filter_ctx: Ctx<'_>) -> Result<Condition, 
         filter: Box::new(filter_ctx()),
         line: line(item),
     };
-    let field = Key::parse(required_text(item, "fieldKey", &ctx)?);
+    let field = read_key(item, required_text(item, "fieldKey", &ctx)?)?;
     let match_type = MatchType::from_name(required_text(item, "matchType", &ctx)?);
     let value = read_value(required(item, "conditionValue", &ctx)?, &ctx)?;
     Ok(Condition {

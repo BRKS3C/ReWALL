@@ -49,6 +49,26 @@ pub enum NetshError {
         max: usize,
     },
 
+    /// Más tramos CDATA que [`crate::scan::MAX_CDATA_SECTIONS`]: netsh no escribe ninguno, y a
+    /// roxmltree juntar muchos seguidos le cuesta un tiempo cuadrático.
+    TooManyCdataSections {
+        max: usize,
+    },
+
+    /// Más niveles de elementos anidados que [`crate::scan::MAX_DEPTH`]: `roxmltree` recorre los
+    /// hijos por recursión, y netsh anida muchos menos.
+    TooDeep {
+        line: usize,
+        max: usize,
+    },
+
+    /// Una clave (capa, subcapa, proveedor, campo o callout) de más de
+    /// [`crate::reader::MAX_KEY_BYTES`] bytes: netsh escribe un GUID o el nombre de una constante.
+    KeyTooLong {
+        line: u32,
+        max: usize,
+    },
+
     /// `netsh wfp` escribe UTF-8 (con o sin BOM); cualquier otra cosa se rechaza.
     NotUtf8 {
         offset: usize,
@@ -131,6 +151,27 @@ impl NetshError {
                  se lee",
                 "the XML has more than {max} “=” signs, many more than netsh wfp writes: it is not \
                  read"
+            ),
+            Self::TooManyCdataSections { max } => tr!(
+                lang,
+                "el XML tiene más de {max} tramos CDATA, y netsh wfp no escribe ninguno: se \
+                 rechaza",
+                "the XML has more than {max} CDATA sections, and netsh wfp writes none: it is \
+                 rejected"
+            ),
+            Self::TooDeep { line, max } => tr!(
+                lang,
+                "línea {line}: el XML anida más de {max} niveles, muchos más de los que escribe \
+                 netsh wfp: se rechaza",
+                "line {line}: the XML nests more than {max} levels, many more than netsh wfp \
+                 writes: it is rejected"
+            ),
+            Self::KeyTooLong { line, max } => tr!(
+                lang,
+                "línea {line}: una clave tiene más de {max} bytes, y netsh wfp escribe un GUID o \
+                 el nombre de una constante: se rechaza",
+                "line {line}: a key is longer than {max} bytes, and netsh wfp writes a GUID or the \
+                 name of a constant: it is rejected"
             ),
             Self::NotUtf8 { offset } => tr!(
                 lang,

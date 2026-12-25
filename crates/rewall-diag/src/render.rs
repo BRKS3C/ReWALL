@@ -6,6 +6,7 @@
 //!
 //! Aquí se decide qué filas salen y cómo se colocan; las frases están en `texts.rs`.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use rewall_model::{Direction, Lang};
@@ -295,15 +296,22 @@ fn ip_label(simulation: &LayerSimulation) -> &'static str {
 
 /// Junta líneas iguales de varias capas: `IPv4 e IPv6: …`.
 fn merge_by_layer(lang: Lang, items: impl Iterator<Item = (&'static str, String)>) -> Vec<String> {
+    // El índice por texto evita comparar cada línea con todas las anteriores (auditoría de la
+    // fase 2, F-9c4ae94c37).
     let mut merged: Vec<(Vec<&'static str>, String)> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
     for (label, text) in items {
-        match merged.iter_mut().find(|(_, t)| *t == text) {
+        rewall_model::work::charge(1);
+        match positions.get(&text).and_then(|&i| merged.get_mut(i)) {
             Some((labels, _)) => {
                 if !labels.contains(&label) {
                     labels.push(label);
                 }
             }
-            None => merged.push((vec![label], text)),
+            None => {
+                positions.insert(text.clone(), merged.len());
+                merged.push((vec![label], text));
+            }
         }
     }
     merged
@@ -405,4 +413,22 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         lines.push(line);
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Auditoría de la fase 2, `F-9c4ae94c37`: con muchas excepciones distintas, juntarlas
+    /// comparaba cada una con todas las anteriores.
+    #[test]
+    fn juntar_excepciones_distintas_no_es_cuadratico() {
+        let items = (0..5_000).map(|i| ("IPv4", format!("excepción {i}")));
+        let (merged, _) =
+            rewall_model::work::with_budget(20_000, || merge_by_layer(Lang::Es, items));
+        assert_eq!(merged.len(), 5_000);
+        // Las iguales de las dos capas se siguen juntando.
+        let both = [("IPv4", "x".to_owned()), ("IPv6", "x".to_owned())];
+        assert_eq!(merge_by_layer(Lang::Es, both.into_iter()).len(), 1);
+    }
 }

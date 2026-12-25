@@ -588,3 +588,129 @@ fn los_blancos_que_no_son_espacios_no_empiezan_lineas() {
     }
     assert!(text.contains(&long_path), "la ruta se corta:\n{text}");
 }
+
+/// Auditoría de la fase 2, `F-a3d869a183`: el nombre y las pruebas del dueño se copiaban en
+/// cada subcapa, así que un nombre enorme con miles de subcapas agotaba la memoria.
+#[test]
+fn status_no_multiplica_nombres_ni_pruebas_por_subcapa() {
+    const SUBLAYERS: u128 = 600;
+    let long = format!("otrowall {}", "x".repeat(64 * 1024));
+    let path = format!(
+        r"\device\harddiskvolume2\{}\otrowall\otrowall.exe",
+        "a".repeat(100_000)
+    );
+    let mut sublayers: Vec<SubLayer> = (0..SUBLAYERS)
+        .map(|i| {
+            let key = Guid::from_u128(0x0a3d_0000_0000_4000_8000_0000_0000_0000 | i);
+            sublayer(key, &long, 5, Some(OTHER_PROVIDER))
+        })
+        .collect();
+    // La misma clave repetida (WFP no lo permite, una copia sí).
+    sublayers.extend((0..20).map(|_| {
+        let key = Guid::from_u128(0x0a3d_0000_0000_4000_8000_0000_0000_0000);
+        sublayer(key, &long, 5, Some(OTHER_PROVIDER))
+    }));
+    let mut block = filter(
+        1,
+        &long,
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    block.conditions = vec![app_id(&path)];
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "otrowall", None)],
+        sublayers,
+        vec![block],
+    );
+    let report = status_report(&snap, &FakeProbe::default(), StateSource::Live);
+
+    assert_eq!(report.sublayers.len() as u128, SUBLAYERS + 1);
+    let chars = |text: &str| text.chars().count();
+    for s in &report.sublayers {
+        assert!(chars(&s.name) <= 513, "{} caracteres", chars(&s.name));
+        for e in &s.owner.evidence {
+            if let Evidence::Program { nt_path, .. } = e {
+                assert!(chars(nt_path) <= 1024, "{} caracteres", chars(nt_path));
+            }
+        }
+    }
+    let with_evidence = report
+        .sublayers
+        .iter()
+        .filter(|s| !s.windows && !s.owner.evidence.is_empty())
+        .count();
+    assert!(with_evidence <= 256, "{with_evidence} subcapas con pruebas");
+    for tie in &report.ties {
+        assert!(tie.sublayers.len() as u128 <= SUBLAYERS);
+        assert!(tie.sublayers.iter().all(|name| chars(name) <= 513));
+    }
+}
+
+/// Auditoría de la fase 2, `F-e8dfba54e0`: la ordenación pasaba los nombres a minúsculas en cada
+/// comparación. Cada nombre se convierte una vez.
+#[test]
+fn status_convierte_cada_nombre_una_sola_vez_al_ordenar() {
+    const MANY: u128 = 500;
+    let name = "Z".repeat(500);
+    let providers = (0..MANY)
+        .map(|i| {
+            provider(
+                Guid::from_u128(0x0b20_0000_0000_4000_8000_0000_0000_0000 | i),
+                &name,
+                None,
+            )
+        })
+        .collect();
+    let sublayers = (0..MANY)
+        .map(|i| {
+            let key = Guid::from_u128(0x0b30_0000_0000_4000_8000_0000_0000_0000 | i);
+            sublayer(key, &name, 5, None)
+        })
+        .collect();
+    let snap = snapshot(providers, sublayers, Vec::new());
+    // Dos ordenaciones de unos 500 nombres de 500 bytes: unos 500 000 pasos de minúsculas.
+    let budget = 700_000;
+    let (report, used) = rewall_model::work::with_budget(budget, || {
+        status_report(&snap, &FakeProbe::default(), StateSource::Live)
+    });
+    assert!(used <= budget, "{used} pasos");
+    assert_eq!(report.sublayers.len() as u128, MANY + 1);
+}
+
+/// Revisión del cambio (`F-a3d869a183`): recortar lo que se guarda no quita ninguna comprobación.
+/// Un programa propio con una ruta larga pero válida que existe sigue contando como presente.
+#[test]
+fn un_programa_de_ruta_larga_que_existe_sigue_contando() {
+    let folder = "a".repeat(2000);
+    let nt = format!(r"\device\harddiskvolume2\{folder}\otrowall\otrowall.exe");
+    let dos: &'static str =
+        Box::leak(format!(r"C:\{folder}\otrowall\otrowall.exe").into_boxed_str());
+    let mut block = filter(
+        600,
+        "b",
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    block.conditions = vec![app_id(&nt)];
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "otrowall", None)],
+        vec![sublayer(OTHER_SUBLAYER, "s", 5, Some(OTHER_PROVIDER))],
+        vec![block],
+    );
+    let report = status_report(&snap, &FakeProbe::with_files(&[dos]), StateSource::Live);
+    let owner = &report
+        .providers
+        .iter()
+        .find(|p| p.key == Key::Guid(OTHER_PROVIDER))
+        .expect("está")
+        .owner;
+    assert_eq!(owner.state, InstallState::Installed, "{:?}", owner.state);
+    for e in &owner.evidence {
+        if let Evidence::Program { nt_path, path, .. } = e {
+            assert!(nt_path.chars().count() <= 1024);
+            assert!(path.as_ref().is_none_or(|p| p.chars().count() <= 1024));
+        }
+    }
+}

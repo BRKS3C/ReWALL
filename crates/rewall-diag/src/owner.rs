@@ -35,6 +35,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use rewall_model::cut_text;
 use rewall_model::{
     Filter, Key, KnownFolder, Provider, ServiceState, SubLayer, SystemProbe, UninstallEntry,
     WfpSnapshot, known_name, wellknown as wk,
@@ -48,6 +49,7 @@ use crate::known::{
     KnownCategory, KnownName, KnownObject, VolatileProvider, known_provider, known_sublayer,
     known_volatile_provider,
 };
+use crate::simulate::short_key;
 use crate::text::display_text;
 
 /// Servicio del Firewall de Windows.
@@ -56,6 +58,14 @@ const FIREWALL_SERVICE: &str = "mpssvc";
 /// Como mucho se comprueban estos programas por proveedor: el estado de WFP viene de fuera y
 /// no debe provocar un número de consultas sin límite.
 pub(crate) const MAX_OWN_PROGRAMS: usize = 8;
+
+/// La ruta NT más larga que admite Windows.
+const MAX_NT_PATH_CHARS: usize = 32_767;
+
+/// Tope de caracteres de las rutas que se guardan en una prueba: se copian en cada subcapa del
+/// proveedor (auditoría de la fase 2, F-a3d869a183). Recortar no quita la comprobación, que usa la
+/// ruta entera.
+const MAX_EVIDENCE_PATH_CHARS: usize = 1024;
 
 /// Como mucho se citan estas entradas de "Programas instalados" que se parecen al dueño.
 pub(crate) const MAX_UNINSTALL_MATCHES: usize = 3;
@@ -424,8 +434,8 @@ fn owner_name(
             (None, None) => OwnerName::Given(match sublayer_key {
                 Some(key) => snapshot
                     .sublayer(key)
-                    .map_or_else(|| key.to_string(), |s| s.name.clone()),
-                None => provider_key.map_or_else(String::new, ToString::to_string),
+                    .map_or_else(|| short_key(key), |s| s.name.clone()),
+                None => provider_key.map_or_else(String::new, short_key),
             }),
         },
     }
@@ -671,6 +681,11 @@ fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> OwnPrograms {
         if matching_folder(&path, &name).is_none() && !exe_matches(&path, &name) {
             continue;
         }
+        // Windows no admite una ruta más larga: no hay programa que comprobar.
+        if path.chars().count() > MAX_NT_PATH_CHARS {
+            found.more = true;
+            continue;
+        }
         // Lleno el tope, el primer programa nuevo dice que hay más sin mirar: que falten los
         // que se miraron no prueba que el dueño no esté (auditoría de la fase 1, F-e4eea91b07).
         if paths.len() == MAX_OWN_PROGRAMS {
@@ -735,14 +750,19 @@ fn check_program(nt_path: &str, provider_name: &str, probe: &dyn SystemProbe) ->
             folder = Some(dir.to_string_lossy().into_owned());
         }
     }
+    // Con el `…` que añade el recorte, 1024.
+    let short = |mut text: String| {
+        cut_text(&mut text, MAX_EVIDENCE_PATH_CHARS - 1);
+        text
+    };
     Evidence::Program {
-        nt_path: nt_path.to_owned(),
+        nt_path: short(nt_path.to_owned()),
         path: dos
             .as_deref()
             .map(Path::to_string_lossy)
-            .map(|p| p.into_owned()),
+            .map(|p| short(p.into_owned())),
         exists,
-        folder,
+        folder: folder.map(short),
         folder_exists,
         error,
     }

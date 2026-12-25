@@ -767,3 +767,37 @@ fn el_arreglo_no_cambia_lo_que_decide_el_simulador_ni_quien_lo_decide() {
     }
     assert!(checked > 6_000, "{checked}");
 }
+
+/// Auditoría de la fase 2, `F-c6a9de500f`: cada combinación distinta de datos que no se saben
+/// creaba un grupo, y cada grupo copiaba el nombre (o la clave) de la subcapa, sin tope de
+/// grupos.
+#[test]
+fn los_grupos_de_excepciones_tienen_tope_y_no_copian_claves_enormes() {
+    const MANY: u64 = 200;
+    let key = Key::Unknown("s".repeat(1 << 16));
+    let filters = (0..MANY)
+        .map(|i| {
+            let mut f = filter(i + 1, ActionType::Block, 0, HIGH, 8);
+            f.sublayer_key = key.clone();
+            with(
+                f,
+                Condition {
+                    field: Key::Unknown(format!("campo {i}")),
+                    match_type: MatchType::Equal,
+                    value: ConditionValue::U16(1),
+                },
+            )
+        })
+        .collect();
+    let sim = simulate(&snapshot(Vec::new(), filters), &java());
+    assert!(
+        sim.exceptions.len() <= 36,
+        "{} grupos",
+        sim.exceptions.len()
+    );
+    assert_eq!(sim.exceptions.iter().map(|e| e.count).sum::<usize>(), 200);
+    for example in sim.exceptions.iter().flat_map(|e| &e.examples) {
+        assert!(example.sublayer.chars().count() <= 513);
+    }
+    assert!(sim.sublayers.iter().all(|s| s.name.chars().count() <= 513));
+}

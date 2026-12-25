@@ -641,6 +641,121 @@ mod tests {
         parse(&format!("<wfpstate>{}</wfpstate>", "=".repeat(max)));
     }
 
+    /// Auditoría de la fase 2, `F-6791715b70`: cada filtro sin `layerKey` copiaba entera la
+    /// clave de su capa, así que una clave enorme multiplicada por muchos filtros agotaba la
+    /// memoria. netsh escribe un GUID o el nombre de una constante.
+    #[test]
+    fn una_clave_de_capa_enorme_se_rechaza() {
+        let filters: String = (1..=50)
+            .map(|i| filter_xml(&format!("<filterId>{i}</filterId>"), ""))
+            .collect();
+        let xml = |key: String| {
+            sample(&filters).replace(
+                "<layerKey>FWPM_LAYER_ALE_AUTH_CONNECT_V4</layerKey>",
+                &format!("<layerKey>{key}</layerKey>"),
+            )
+        };
+        let max = reader::MAX_KEY_BYTES;
+        parse(&xml("x".repeat(max)));
+        let err = parse_state_str(&xml("x".repeat(max + 1))).unwrap_err();
+        assert!(
+            matches!(err, NetshError::KeyTooLong { max: m, .. } if m == max),
+            "{err}"
+        );
+    }
+
+    /// Auditoría de la fase 2, `F-325e2a0e76`: la `providerKey` de una subcapa se hereda en cada
+    /// filtro que no trae la suya, y se copiaba una vez por cada uno: ninguna clave que se copie
+    /// puede ser enorme (la `subLayerKey` no se multiplica: cada filtro trae la suya).
+    #[test]
+    fn ninguna_clave_que_se_copia_puede_ser_enorme() {
+        let long = "x".repeat(reader::MAX_KEY_BYTES + 1);
+        let filter = filter_xml("<filterId>7</filterId>", "");
+        let good = sample(&filter);
+        let sublayer_provider = format!(
+            "<providerKey>{AMWALL_PROVIDER}</providerKey>\n\t\t\t<providerData/>\n\t\t\t<weight>"
+        );
+        assert_eq!(good.matches(&sublayer_provider).count(), 1);
+        let cases = [
+            good.replace(
+                &sublayer_provider,
+                &format!("<providerKey>{long}</providerKey><weight>"),
+            ),
+            good.replace(AMWALL_PROVIDER, &long),
+            sample(&filter.replace("{00000000-0000-0000-0000-000000000001}", &long)),
+            sample(&filter_xml(
+                "<filterId>7</filterId>",
+                &format!("<providerKey>{long}</providerKey>"),
+            )),
+            sample(&filter_xml(
+                "<filterId>7</filterId>",
+                &format!("<layerKey>{long}</layerKey>"),
+            )),
+            sample(&filter.replace(
+                "<action>",
+                &format!(
+                    "<filterCondition><item><fieldKey>{long}</fieldKey><matchType>FWP_MATCH_EQUAL\
+                     </matchType><conditionValue><type>FWP_UINT16</type><uint16>1</uint16>\
+                     </conditionValue></item></filterCondition><action>"
+                ),
+            )),
+            sample(&filter.replace(
+                "<type>FWP_ACTION_PERMIT</type><filterType/>",
+                &format!("<type>FWP_ACTION_CALLOUT_UNKNOWN</type><calloutKey>{long}</calloutKey>"),
+            )),
+        ];
+        for (i, xml) in cases.iter().enumerate() {
+            let err = parse_state_str(xml).map(|_| ()).unwrap_err();
+            assert!(
+                matches!(err, NetshError::KeyTooLong { .. }),
+                "caso {i}: {err}"
+            );
+        }
+    }
+
+    /// Auditoría de la fase 2, `F-42800e870d`: `roxmltree` entra en cada elemento hijo por
+    /// recursión, así que un anidamiento muy hondo podría desbordar la pila. netsh anida como
+    /// mucho una docena de niveles.
+    #[test]
+    fn too_deep_nesting_is_rejected() {
+        let nested = |levels: usize| {
+            format!(
+                "<wfpstate>{}{}</wfpstate>",
+                "<a>".repeat(levels - 1),
+                "</a>".repeat(levels - 1)
+            )
+        };
+        let max = scan::MAX_DEPTH;
+        parse(&nested(max));
+        for levels in [max + 1, 100_000] {
+            let err = error(&nested(levels));
+            assert!(
+                matches!(err, NetshError::TooDeep { max: m, .. } if m == max),
+                "{err}"
+            );
+        }
+        // Los elementos vacíos y los comentarios no suben de nivel.
+        parse(&format!(
+            "<wfpstate>{}</wfpstate>",
+            "<a/><!--<b>-->".repeat(max * 2)
+        ));
+    }
+
+    /// Auditoría de la fase 2, `F-8325c7f489`: `roxmltree` junta los tramos CDATA contiguos en
+    /// un solo texto, copiando cada vez lo acumulado (coste cuadrático), y netsh no escribe
+    /// ninguno.
+    #[test]
+    fn too_many_cdata_sections_are_rejected() {
+        let document = |n: usize| format!("<wfpstate>x{}</wfpstate>", "<![CDATA[y]]>".repeat(n));
+        let max = scan::MAX_CDATA_SECTIONS;
+        parse(&document(max));
+        let err = error(&document(max + 1));
+        assert!(
+            matches!(err, NetshError::TooManyCdataSections { max: m } if m == max),
+            "{err}"
+        );
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());

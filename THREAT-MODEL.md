@@ -17,6 +17,7 @@ Lo del prompt 34g (los cambios de I23 e I42 e I108) lleva `(assumed)`: falta que
 Lo del prompt 34h (los cambios de I56 e I96) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34i (los añadidos de I34, I35 e I37) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34j (la ruta nueva de S14 y el cambio de I100) lleva `(assumed)`: falta que lo revise.
+Lo del prompt 34k (I109 a I111) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -181,6 +182,13 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     `MAX_EQUALS_SIGNS` (2²⁰) signos `=`; el `nodes_limit` de `roxmltree` queda como segunda
     barrera. Enforced: `crates/rewall-netsh/src/scan.rs` `check`,
     `crates/rewall-netsh/src/reader.rs` `read_document`.
+  - I109 (assumed) Además se rechazan más de `MAX_DEPTH` (64) niveles de elementos, más de
+    `MAX_CDATA_SECTIONS` (16) tramos CDATA y, salvo la `subLayerKey`, una clave de más de
+    `MAX_KEY_BYTES` (256) bytes. Enforced: `crates/rewall-netsh/src/scan.rs` `scan`,
+    `crates/rewall-netsh/src/reader.rs` `read_key`.
+  - I110 (assumed) Toda foto (netsh o API en vivo) recorta los nombres a `MAX_NAME_CHARS` (512)
+    caracteres y las descripciones a `MAX_DESCRIPTION_CHARS` (1024). Enforced:
+    `crates/rewall-model/src/snapshot.rs` `cut_names`.
 - sinks: la memoria del árbol de `roxmltree` y el `WfpSnapshot` que consume el motor (S3).
 
 ### S2 Consultas al sistema: `rewall-sys` y `LiveProbe`
@@ -329,6 +337,12 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
     usan una sonda que no consulta nada y nunca salen "no instalado". El trabajo es lineal en el
     tamaño de la foto. Enforced: `crates/rewall-diag/src/cache.rs` `CachedProbe`, `Unchecked`;
     `crates/rewall-diag/src/status.rs` `status_report`.
+  - I111 (assumed) Lo que se copia al explicar y al listar está acotado: como mucho 32 grupos de
+    excepciones por datos desconocidos (más uno por veredicto), las subcapas repetidas se quedan con
+    la primera, solo `MAX_CHECKED_OWNERS` subcapas copian las pruebas de su dueño y las rutas de una
+    prueba se recortan a 1024 caracteres. Enforced: `crates/rewall-diag/src/simulate.rs`
+    `exceptions`, `short_key`; `crates/rewall-diag/src/status.rs` `status_report`;
+    `crates/rewall-diag/src/owner.rs` `check_program`.
   - I40 El `ALE_APP_ID` de un filtro se compara byte a byte con la ruta de la consulta como la
     escribe el kernel, nunca con la minúscula Unicode; "depende" queda solo para letras plegables
     fuera del latín, el griego y el cirílico (D14). Un permiso que no casa solo por las mayúsculas
