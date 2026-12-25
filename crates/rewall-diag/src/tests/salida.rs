@@ -646,3 +646,34 @@ fn status_no_multiplica_nombres_ni_pruebas_por_subcapa() {
         assert!(tie.sublayers.iter().all(|name| chars(name) <= 513));
     }
 }
+
+/// Auditoría de la fase 2, `F-e8dfba54e0`: la ordenación pasaba los nombres a minúsculas en cada
+/// comparación. Cada nombre se convierte una vez.
+#[test]
+fn status_convierte_cada_nombre_una_sola_vez_al_ordenar() {
+    const MANY: u128 = 500;
+    let name = "Z".repeat(500);
+    let providers = (0..MANY)
+        .map(|i| {
+            provider(
+                Guid::from_u128(0x0b20_0000_0000_4000_8000_0000_0000_0000 | i),
+                &name,
+                None,
+            )
+        })
+        .collect();
+    let sublayers = (0..MANY)
+        .map(|i| {
+            let key = Guid::from_u128(0x0b30_0000_0000_4000_8000_0000_0000_0000 | i);
+            sublayer(key, &name, 5, None)
+        })
+        .collect();
+    let snap = snapshot(providers, sublayers, Vec::new());
+    // Dos ordenaciones de unos 500 nombres de 500 bytes: unos 500 000 pasos de minúsculas.
+    let budget = 700_000;
+    let (report, used) = rewall_model::work::with_budget(budget, || {
+        status_report(&snap, &FakeProbe::default(), StateSource::Live)
+    });
+    assert!(used <= budget, "{used} pasos");
+    assert_eq!(report.sublayers.len() as u128, MANY + 1);
+}

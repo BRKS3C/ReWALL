@@ -182,6 +182,12 @@ pub struct WeightTie {
     pub sublayers: Vec<String>,
 }
 
+/// El nombre por el que se ordena.
+fn sort_name(name: &str) -> String {
+    rewall_model::work::charge(name.len());
+    name.to_lowercase()
+}
+
 /// El dueño sin sus pruebas: el nombre, la categoría y el estado.
 fn without_evidence(owner: &OwnerStatus) -> OwnerStatus {
     OwnerStatus {
@@ -285,11 +291,14 @@ pub fn status_report(
             }
         })
         .collect();
-    providers.sort_by(|a, b| {
-        b.top_weight
-            .cmp(&a.top_weight)
-            .then(b.filters.cmp(&a.filters))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    // La clave, con el nombre en minúsculas, se calcula una vez por elemento (auditoría de la
+    // fase 2, F-e8dfba54e0).
+    providers.sort_by_cached_key(|p| {
+        (
+            std::cmp::Reverse(p.top_weight),
+            std::cmp::Reverse(p.filters),
+            sort_name(&p.name),
+        )
     });
 
     // El primero de cada clave, como haría buscarlo en orden.
@@ -348,11 +357,14 @@ pub fn status_report(
             }
         })
         .collect();
-    sublayers.sort_by(|a, b| {
-        b.weight
-            .cmp(&a.weight)
-            .then(b.filters.cmp(&a.filters))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    // La clave, con el nombre en minúsculas, se calcula una vez por elemento (auditoría de la
+    // fase 2, F-e8dfba54e0).
+    sublayers.sort_by_cached_key(|p| {
+        (
+            std::cmp::Reverse(p.weight),
+            std::cmp::Reverse(p.filters),
+            sort_name(&p.name),
+        )
     });
 
     let mut by_weight: BTreeMap<u16, Vec<String>> = BTreeMap::new();
