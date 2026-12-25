@@ -888,10 +888,25 @@ fn decision_un_programa_propio_sin_comprobar() {
         ]),
         Installed
     );
-    // El servicio que declaró y ya no existe es la prueba más fiable (cabecera de `owner`):
-    // sigue diciendo "no instalado".
+    // Tampoco basta con que ya no exista el servicio que declaró (I13, W2; F-bce9c59602): el
+    // programa puede seguir ahí, con el servicio renombrado. Sin otra prueba, no se sabe.
+    let missing = service(ServiceState::Missing);
+    let more = Evidence::MoreProgramsUnchecked { checked: 3 };
+    for unchecked in [program(None, None), more] {
+        assert_eq!(decide(&[missing.clone(), unchecked.clone()]), Unknown);
+        // Con otra ausencia comprobada, solo "probablemente".
+        assert_eq!(
+            decide(&[
+                missing.clone(),
+                unchecked,
+                program(Some(false), Some(false))
+            ]),
+            ProbablyNotInstalled
+        );
+    }
+    // Con todos sus programas comprobados, el servicio que no existe sigue bastando.
     assert_eq!(
-        decide(&[service(ServiceState::Missing), program(None, None)]),
+        decide(&[missing, program(Some(false), Some(true))]),
         NotInstalled
     );
 }

@@ -31,6 +31,7 @@ mod paths;
 mod pe;
 pub mod pipe;
 mod private_folder;
+mod profile_folder;
 mod registry;
 mod security;
 pub mod service;
@@ -51,6 +52,7 @@ pub use files::read_local_file;
 pub use lang::ui_lang;
 pub use live::LiveProbe;
 pub use private_folder::{FolderOwner, HeldFolder, PrivateFolder, folder_owner, program_data};
+pub use profile_folder::ProfileFolder;
 
 use rewall_model::{WindowsCode, WindowsError};
 use windows::Win32::Foundation::WIN32_ERROR;

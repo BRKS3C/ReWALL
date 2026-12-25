@@ -220,7 +220,8 @@ Cómo se decide en `rewall-diag` (prompt 07):
   `0xFFFF` (D4), así que nadie pesa más. El empate se dice como tal.
 - **Dueño, versión mínima** (el prompt 09 añade desinstalaciones y proveedores conocidos):
   instalado si su servicio existe o si su programa sigue en su sitio; **no instalado** si
-  su servicio ya no existe, o si no declara servicio y ni su programa ni su carpeta existen;
+  su servicio ya no existe, o si no declara servicio y ni su programa ni su carpeta existen
+  (en ningún caso si quedó sin comprobar un programa de sus filtros);
   **probablemente no** si solo falta el programa; si no hay pruebas, **no se sabe**, y
   entonces no se ofrece borrar nada.
 - En el caso D, si ReWALL pesa más que la subcapa, se ofrece también un permiso duro como

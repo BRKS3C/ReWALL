@@ -1472,6 +1472,14 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
   visible no vacío.
 - **Comprobado**: 2026-12-24 (Windows 11).
 
+### Escribir en una carpeta que otro programa puede cambiar por un enlace
+- **Cuándo**: guardar un archivo en el perfil de un usuario desde un proceso que puede estar elevado.
+- **Cómo**: `rewall_sys::ProfileFolder::open_or_create(carpeta)?.replace_file(nombre, temporal, bytes)`. No
+  comprobar la ruta y después escribir por ella con `std::fs`: cada llamada la vuelve a resolver.
+- **Para probarlo**: llamar a algo entre abrir la carpeta y escribir, y en ese momento cambiarla de nombre o,
+  si está vacía, convertirla con `rewall_sys::test_support::link_in_place` (`settings.rs`, `save_after`).
+- **Comprobado**: 2026-12-25.
+
 ### Borrar una clave del registro que puede ser un enlace
 - **Ojo**: `RegDeleteKeyW(handle, "")` sobre un enlace abierto con `REG_OPTION_OPEN_LINK` **borra el destino** y
   deja el enlace. Para borrar la clave del handle: `NtDeleteKey`.

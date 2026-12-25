@@ -16,6 +16,7 @@ Lo del prompt 34f (I107 y los cambios de I63 e I90) lleva `(assumed)`: falta que
 Lo del prompt 34g (los cambios de I23 e I42 e I108) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34h (los cambios de I56 e I96) lleva `(assumed)`: falta que lo revise.
 Lo del prompt 34i (los añadidos de I34, I35 e I37) lleva `(assumed)`: falta que lo revise.
+Lo del prompt 34j (la ruta nueva de S14 y el cambio de I100) lleva `(assumed)`: falta que lo revise.
 Primera versión: borrador del prompt 10a (I23–I27, del prompt 10b). Los cambios
 de este archivo los revisa el usuario (`CLAUDE.md`, "Revisión de seguridad de cada cambio").
 
@@ -682,7 +683,8 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
 
 ### S14 Los ajustes de apariencia de cada usuario (prompt 32b) (assumed)
 - paths: `crates/rewall-ui/src/settings.rs`, `crates/rewall-ui/src/window/dressing.rs`,
-  `crates/rewall-sys/src/ui_setup.rs`, `crates/rewall-sys/src/files.rs`
+  `crates/rewall-sys/src/ui_setup.rs`, `crates/rewall-sys/src/files.rs`,
+  `crates/rewall-sys/src/profile_folder.rs`
 - reached by: P2 (escribe en `%LOCALAPPDATA%\ReWALL` de su cuenta), P1 (crea enlaces o rutas en su perfil
   antes de que un administrador desinstale), P5
 - input: el archivo `settings.json`, sus nombres de fondo y de tema, y lo que haya en el camino hasta él.
@@ -690,8 +692,10 @@ dejar un script en sus carpetas permitidas y lanzarlo elevado (`scripts/claude-a
   - I99 (assumed) Solo valen nombres de una lista fija; nunca una ruta. Lo demás, enorme, malformado o de una
     versión posterior, se queda como de fábrica. Enforced: `crates/rewall-ui/src/settings.rs` `parse`,
     `MAX_BYTES`.
-  - I100 (assumed) La ventana lee sin seguir enlaces ni tocar la red, y no escribe a través de una carpeta
-    que sea un enlace. Enforced: `crates/rewall-ui/src/settings.rs` `load`, `save`.
+  - I100 (assumed) La ventana lee sin seguir enlaces ni tocar la red, y al guardar no escribe ni borra a
+    través de ningún enlace, tampoco uno puesto mientras guarda: abre la carpeta, la mantiene abierta y lo
+    hace todo relativo a su handle. Enforced: `crates/rewall-ui/src/settings.rs` `load`, `save`;
+    `crates/rewall-sys/src/profile_folder.rs` `ProfileFolder`.
   - I101 (assumed) Al desinstalar, un administrador borra los ajustes de cada perfil **sin seguir enlaces**:
     cada archivo por su handle, y la carpeta solo si se queda vacía. Solo se miran los perfiles de `ProfileList`
     (`HKLM`) de cuentas de personas. Enforced: `crates/rewall-sys/src/files.rs` `remove_from_folder`,

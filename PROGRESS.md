@@ -111,13 +111,22 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
   `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
 - **Arreglos**: repartidos en prompts (34c). Hechos el 34d (scripts de administrador y carga de DLL, con el
   alto), el 34e (identidad del programa bloqueado y vigilancia), el 34f (servicio y clientes del pipe), el 34g
-  (archivos, firma y registro), el 34h (WFP, named pipe y procesos) y el 34i (`rewall` y lo que escribe en la
-  consola); quedan `prompts/34j` y `34k`.
+  (archivos, firma y registro), el 34h (WFP, named pipe y procesos), el 34i (`rewall` y lo que escribe en la
+  consola) y el 34j (la ventana y el dueño de un filtro); queda `prompts/34k`.
   **Para el usuario**: el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I108
-  (y los cambios de I23, I42, I56, I63, I90 e I96) de `THREAT-MODEL.md` por revisar.
-- **Siguiente paso**: `prompts/34j-arreglos-ventana-dueno.md`.
+  (y los cambios de I23, I42, I56, I63, I90, I96 e I100) de `THREAT-MODEL.md` por revisar.
+- **Siguiente paso**: `prompts/34k-arreglos-limites.md`.
 
 ## Historial
+
+### 2026-12-25 — Prompt 34j: la ventana y el dueño de un filtro
+
+- Arreglados `F-30594b319b`, `F-9ffbfe630a` y `F-bce9c59602`. Rama `fix/auditoria-ventana-dueno`, fusionada.
+- El usuario decidió que, con un programa sin comprobar, el servicio ausente ya no basta para «no instalado»,
+  y aprobó cambiar el test que lo exigía.
+- `check.ps1` (956 tests) y los de administrador (83 y 130) en verde, sin restos; revisión sin hallazgos.
+  Informe `tests/reports/2026-12-25-fix-auditoria-ventana-dueno.md`.
+- Siguiente: `prompts/34k-arreglos-limites.md`.
 
 ### 2026-12-25 — Prompt 34i: `rewall` y lo que escribe en la consola
 
