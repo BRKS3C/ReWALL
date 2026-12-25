@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-25
 - **Rama**: `fix/auditoria-cli-consola`
-- **Commit probado**: `7d78c36`
+- **Commit probado**: `43e55d7`
 - **Qué cambia**: arregla los 7 hallazgos de la auditoría de la fase 2 sobre `rewall` y lo que escribe en
   la consola (prompt 34i).
 

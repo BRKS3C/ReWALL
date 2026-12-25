@@ -2,7 +2,7 @@
 
 - **Fecha**: 2026-12-24
 - **Rama**: `fix/auditoria-servicio-pipe`
-- **Commit probado**: `2db1951`
+- **Commit probado**: `516c49f`
 - **Qué cambia**: prompt 34f. Arregla siete hallazgos de la auditoría de la fase 2 en el servicio: lo que ve
   cada usuario por el pipe, el reparto del trabajo caro, la instalación y el borrado del historial. El detalle
   de cada hallazgo está en el `FINAL-REPORT.md` de la auditoría, que no se sube.
