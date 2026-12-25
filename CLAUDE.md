@@ -19,11 +19,12 @@ internet?"**. Cuando un programa se queda sin red, ReWALL avisa y dice:
 3. **Ofrece darle acceso, y lo consigue de verdad**. Si una regla propia no basta para ganar a
    la ajena, ofrece desactivar o borrar la ajena, con confirmación y copia previa de WFP.
 
-Arquitectura propuesta (se valida en el plan): un servicio de Windows que gestiona WFP, una app
-de bandeja por usuario que habla con él por named pipe y un motor de diagnóstico independiente
-y testeable. La prueba de aceptación es el incidente real del 2026-12-18 (ver `MEMORY.md`).
-La especificación completa está en `prompts/especificacion.md`; los requisitos, fases y
-decisiones, en `PLANS.md`.
+Arquitectura: un servicio de Windows que habla con WFP, una interfaz por usuario (bandeja, avisos
+y ventana) que habla con él por named pipe y un motor de diagnóstico independiente y testeable.
+Hechas la fase 1 (diagnóstico) y la 2 (servicio y avisos): ReWALL explica los bloqueos, pero
+todavía no escribe filtros en WFP ni permite o bloquea nada (fases 3 y 4). La prueba de
+aceptación es el incidente real del 2026-12-18 (ver `MEMORY.md`). La especificación completa está
+en `prompts/especificacion.md`; los requisitos, fases y decisiones, en `PLANS.md`.
 
 ## Memoria del proyecto (se carga sola)
 
@@ -296,8 +297,7 @@ instalada en `~\.claude\skills\security-audit` y sustituye a `/security-review` 
 - **Secretos**: nunca se suben certificados de firma (`*.pfx`, `*.p12`), claves, `.env` ni
   credenciales. `.gitignore` ya los excluye.
 - **Licencias**: si se porta código o lógica sustancial de un proyecto de terceros (por
-  ejemplo, de simplewall), se conserva su aviso de copyright en `THIRD_PARTY_NOTICES.md` (se
-  creará cuando haga falta).
+  ejemplo, de simplewall), se conserva su aviso de copyright en `THIRD_PARTY_NOTICES.md`.
 
 ## Herramientas de Claude en este proyecto
 
@@ -325,7 +325,9 @@ instalada en `~\.claude\skills\security-audit` y sustituye a `/security-review` 
 ReWALL/
 ├── CLAUDE.md  MEMORY.md  PROGRESS.md  PLANS.md  SKILLS.md
 ├── THREAT-MODEL.md        Modelo de amenazas que lee la skill security-audit en cada revisión
-├── .gitignore  .gitattributes  .graphifyignore
+├── THIRD_PARTY_NOTICES.md Avisos de las licencias de terceros
+├── .gitignore  .gitattributes  .graphifyignore  clippy.toml
+├── .cargo/config.toml     La biblioteca de C va dentro de los .exe (D32)
 ├── Cargo.toml  Cargo.lock Workspace de Cargo (edición 2024); Cargo.lock sí se sube
 ├── crates/                Un crate por pieza (ver PLANS.md, "Arquitectura" → "Piezas")
 │   ├── rewall-model/      Tipos puros de WFP y el trait SystemProbe
@@ -335,7 +337,7 @@ ReWALL/
 │   ├── rewall-sys/        El único crate con unsafe: API de Windows
 │   ├── rewall-service/    Servicio de Windows, y su instalación para el desarrollo
 │   ├── rewall-cli/        Binario rewall
-│   └── rewall-ui/         Binario rewall-ui: icono de bandeja (y la ventana desde el prompt 32)
+│   └── rewall-ui/         Binario rewall-ui: icono de bandeja, avisos y ventana
 ├── assets/logo/           Logo e iconos (SVG y .ico); los .ico los genera scripts/logo
 ├── scripts/               check.ps1 (comprobaciones de la regla de oro), generadores (logo/) y
 │                          claude-admin/ (copia del ejecutor de administrador)
@@ -345,6 +347,7 @@ ReWALL/
     ├── admin/             Tests que necesitan administrador (WFP real, servicio)
     ├── fixtures/          Estados de WFP y eventos de ejemplo, anonimizados
     ├── golden/            Salidas esperadas para comparar
+    ├── support/           Código que comparten los tests de varios crates
     └── reports/           Informe de cada ejecución de tests antes de fusionar
 ```
 

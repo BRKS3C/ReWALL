@@ -634,6 +634,10 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
 
 ### Fase 2 — Servicio y avisos
 
+**Hecha el 2026-12-25** (prompt 35): CA7–CA13 cumplidos, auditoría completa con sus 46 hallazgos y su
+primitiva arreglados e informes en `tests/reports/` (`2026-12-23-feat-fase2-aceptacion.md`,
+`2026-12-24-auditoria-fase2.md`, los `fix-auditoria` del 24 y el 25 y `2026-12-25-cierre-fase2.md`).
+
 - Primero, el prototipo de interfaz que decide D1 (RAM y arranque medidos).
 - Antes de los textos de la bandeja y los avisos, separar los textos que ve el usuario para
   traducirlos (R42, D9). Hecho: los del diagnóstico y `status` están en `rewall-diag/src/texts/`
@@ -646,7 +650,7 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
   día pidió el logo, el estilo y los fondos: hechos en los prompts 17b y 17c (D24, D25), y 32b.
 - Hecha cuando un programa bloqueado produce un solo aviso con la explicación, y el servicio
   y la bandeja cumplen R35 (medido): CA7–CA13. **Aceptada en el prompt 33** (2026-12-23), en Windows 11 y
-  Windows 10 (`tests/reports/2026-12-23-feat-fase2-aceptacion.md`); quedan la auditoría (34) y el cierre (35).
+  Windows 10 (`tests/reports/2026-12-23-feat-fase2-aceptacion.md`).
 - **Bloques repetidos** (visto en la aceptación de la fase 1; hecho en el prompt 20): los descartes
   de filtros que ya no existen (caso G) se juntan en uno por programa, destino, capa y dirección, que
   suma las veces y dice cuántos filtros eran (`DropGroup::gone_filters`, hasta 64; a partir de ahí,
@@ -670,7 +674,16 @@ hallazgos arreglados e informe en `tests/reports/2026-12-20-feat-fase1-aceptacio
 4. Reglas persistentes, reconciliación al arrancar y `serviceName` (D5); lista blanca y
    negra, lo imprescindible, temporales, por servicio y por paquete.
 - Hecha cuando las reglas sobreviven a un reinicio, `remove-all` no deja nada y los avisos
-  permiten o bloquean.
+  llevan a permitir o bloquear.
+- **Lo aprendido en la fase 2 que la condiciona**:
+  - Desde un aviso solo se puede silenciar (D29): cualquier programa del usuario puede imitar el clic.
+    «Permitir» abre la ventana y se confirma allí.
+  - Los cambios solo se aceptan del `rewall-ui.exe` instalado (R30, D26).
+  - Las reglas van por la ruta que escribe el kernel (D14), tomada del propio descarte. La identidad de
+    un bloqueo (firma, editor) puede ser la de otro archivo en casos raros
+    (`tests/reports/2026-12-24-fix-auditoria-identidad-vigilancia.md`): sirve para explicar, no para
+    decidir qué se permite.
+  - Cada usuario ve solo lo suyo (D19): hay que decidir si una regla es de un usuario o de todo el PC.
 
 ### Fase 4 — Permitir aunque esté bloqueado
 

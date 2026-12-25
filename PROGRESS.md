@@ -5,120 +5,46 @@ entrada indica qué se hizo, el estado de los tests y el siguiente paso.
 
 ## Estado actual
 
-- **Fase**: 2 (servicio y avisos), **planificada el 2026-12-22** en los prompts 16 a 35. La 1 (diagnóstico de solo lectura) se cerró el mismo día.
-  Arreglos de la auditoría de la fase 2 (34a–34k) terminados el 2026-12-25; **siguiente**: el cierre, `prompts/35-cierre-fase2.md`.
-- **Último hito**: prompt 33, **aceptación de la fase 2**: CA7–CA13 cumplidos en Windows 11 y Windows 10
-  (`feat/fase2-aceptacion`, fusionada; informe `tests/reports/2026-12-23-feat-fase2-aceptacion.md`).
-- **Antes**: prompt 32b, fondos y apariencia (`feat/fondos`, informe `tests/reports/2026-12-23-feat-fondos.md`).
-- **Hito anterior**: prompt 32, la ventana «Por qué» (`feat/ventana`, informe
-  `tests/reports/2026-12-23-feat-ventana.md`).
-- **Antes**: prompt 14d. `feat/fase1-aceptacion` está fusionada en `main`: CA1–CA6
-  cumplidos, los 25 hallazgos de la auditoría completa y los 4 del *diff review* arreglados,
-  437 tests y 24 de administrador en verde, sin restos (informe
-  `tests/reports/2026-12-20-feat-fase1-aceptacion.md`). El binario `rewall` tiene `why`,
-  `why --last`, `why --watch`, `status` y `--state`.
-- **Modelo de amenazas**: `THREAT-MODEL.md`, **revisado entero por el usuario**: el 2026-12-20,
-  W1–W8, V1–V5, I23–I27 y N1; el 2026-12-22 (prompt 14c7) dio por buenas todas las que llevaban
-  `(assumed)` (I21, I28–I38, las entradas de S4 y las notas de S2) y aprobó las propuestas de
-  los prompts 14c1 a 14c6, ya escritas (I39–I43 y los cambios de I1, I5, I13, I23, I24, I26,
-  I28, I33, I34, I37 e I38). No rechazó ninguna. El mismo día aprobó también lo del named pipe (prompt 23:
-  S7, con I50–I58, N2, y los cambios de System, W1, S2 e I46), y el 2026-12-23 (prompt 29b) lo del
-  servicio (S8–S11, I59–I77, A9, A10 y la ampliación de N2). Pendientes, los `(assumed)` de abajo.
-  Quedan los controles que faltan (no tienen invariante): la escritura en WFP de reglas y la copia previa
-  aún no tienen código.
-- **Para decidir** (problemas 3 a 5 del informe `tests/reports/2026-12-19-feat-diag-owner.md`):
-  hay casos raros en los que el dueño aún puede salir "NO instalado" sin haberlo comprobado
-  todo:
-  - una pista de la tabla sin comprobar no frena a otra;
-  - un simplewall portable cuyos filtros no nombran su programa.
-
-  Ninguno lo provoca un atacante, y borrar siempre pide confirmación. (El de "más de 8
-  programas propios" lo resolvió el 14c2: ya no puede salir «NO instalado», aunque, como con
-  cualquier prueba pendiente, puede salir «probablemente no instalado».)
-- **Copia del ejecutor de administrador**: fusionada en `main`.
-  `scripts/claude-admin/` tiene el `install.ps1` corregido, que se niega si
-  `C:\ProgramData\ClaudeAdmin` ya existe y la crea de forma atómica; el instalado no se usa
-  para nada.
-- **Seguridad**: desde el 2026-12-20, todas las búsquedas de vulnerabilidades y auditorías,
-  con la skill `security-audit` (`CLAUDE.md`, "Revisión de seguridad de cada cambio"). El
-  hallazgo medio de su primera revisión (`install.ps1`) está arreglado (prompt 10c), el bajo
-  del prompt 11 (copia sin límite de lo que da WFP), también, y los dos bajos del prompt 12
-  (cola de la suscripción sin tope de bytes; un escaneo de puertos llenaba la tabla de grupos),
-  también, igual que los cuatro bajos del prompt 13 (consultas sin caché ni tope en `status` y
-  `--watch`, candidatos sin tope y el origen de un programa elegido por los descartes).
-- **Interfaz (D1, cerrada)**: la ventana se hace con **Slint** (elección del usuario). Los
-  prototipos siguen en la rama `proto/ui`, sin fusionar: los usan los prompts 30, 32 y 32b, y se
-  borran en el 35.
-- **Peticiones del usuario** (2026-12-22): logo (R43, hecho), fondos para elegir (R44, prompt 32b) y
-  botón de actualizar (R45, D22, prompts 90 a 92, fase 5).
-- **Logo** (D24): **elegido por el usuario**, un escudo atravesado por un pulso, en `assets/logo/`. El
-  prototipo de `proto/ui` aún lleva la sirena; la ventana de verdad (prompt 32) usará el nuevo.
-- **Estilo y fondos** (D25): tema propio y siete fondos, con `muro` de fábrica, elegidos por Claude por
-  encargo. **El usuario no los quiere animados**: van quietos y sin ajuste de movimiento. Falta su visto
-  bueno al resto; en el prototipo se ven quietos con `prototypes\ui\target\release\proto-slint.exe`
-  (F2 cambia de fondo).
-- **Textos** (R42): todo lo que imprime `rewall` sale en español o en inglés, según Windows.
-- **Servicio** (prompts 24 a 27): `rewall-service` recibe los descartes, explica cada bloqueo una vez, lo guarda en su
-  historial, que sobrevive a un reinicio, y decide cuándo avisar (D28: solo lo de salida). Se consulta por el pipe; la
-  bandeja cuenta los avisos y enseña los *toast* (prompt 31). Enciende la recogida de eventos si está apagada, y al quitarlo queda como estaba. En
-  reposo, 2,9 MB y 0,04 % de un núcleo (R35). LocalSystem con un solo privilegio (D7, comprobado en vivo). `rewall service install` y `uninstall` lo ponen y lo quitan; en este PC **no está
-  instalado**. Probado en Windows 10 con reinicio (prompt 33). **Sin probar**: que vuelva a
-  conectar si BFE se cae de verdad (solo con un PC falso).
-- **Bandeja** (prompt 30, fusionada): `rewall-ui.exe` pone el icono, que dice si el servicio funciona, si hay
-  bloqueos nuevos o si está parado o no responde, con menú propio accesible. `rewall service install` la deja
-  arrancando con la sesión y `uninstall` la quita entera. En este PC **no está instalada**. **Sin probar**:
-  un lector de pantalla real (solo el árbol de UI Automation), escalas mayores del 100 % en pantalla y el
-  reinicio del Explorador (solo con su mensaje).
-- **Avisos** (prompt 31, fusionada): la bandeja enseña un *toast* por programa con la explicación, lo pone al día
-  sin volver a enseñarlo y junta varios en un resumen. «Silenciar este programa» funciona con la bandeja abierta
-  o cerrada. `uninstall` quita el registro, los avisos y lo que Windows apuntó. **Sin probar**: «No
-  molestar» activado, un lector de pantalla con el aviso y los avisos de otro usuario sin su bandeja (caducan
-  solos a los 3 días).
-- **Named pipe** (prompts 21 a 23, 28 y 29): el servicio lo atiende (estado, historial, explicar, avisos y
-  silenciar) y `rewall log`, `status` y `why` le preguntan sin administrador. El rechazo por la red, probado en
-  Windows 10. **Sin probar**: dos usuarios a la vez contra el servicio de verdad.
-- **Límites a resolver**: el servicio es LocalSystem y no ve lo instalado solo para un usuario (su `HKCU` es
-  otro): **antes de ofrecer borrar nada** (fase 4) hay que resolverlo.
-- **Para que lo mire el usuario** (prompts 18 a 21, 26, 27 y 30):
-  - las capturas de la bandeja (se le enviaron; aprobó el prompt 30 antes de verlas) y las de los avisos en claro
-    y oscuro (prompt 31);
-  - `THREAT-MODEL.md`: S13, I85–I94, el nuevo I79 y la ampliación de N2, con `(assumed)`;
-  - `THREAT-MODEL.md`: S12, I78–I84 y los añadidos de S9 y G1, con `(assumed)`;
-  - D28: los bloqueos de entrada no avisan; lo decidió Claude por encargo;
-  - el límite de "Servicio (fase 2)": mientras otro programa de la misma cuenta invente miles, uno sin firmar y
-    fuera de Archivos de programa puede quedarse sin aviso propio;
-  - D27 en `PLANS.md`: una entrada del historial por programa y causa, sin la lista de todos los destinos;
-  - los añadidos `(assumed)` de S2, S4, I33 e I40 en `THREAT-MODEL.md`, y la superficie nueva S6
-    (I44–I49, el protocolo del pipe; I46 ya está aprobado) y `rewall-ipc` en G1;
-  - el test `probe::tests::trait_object`, que ahora espera las comillas de «el servicio «secreto»»
-    (motivo, en `tests/reports/2026-12-22-feat-textos-diag.md`);
-  - el test `lang::tests::este_pc_tiene_windows_en_espanol` (`rewall-sys`) solo pasa en un Windows en
-    español, y eso no cuadra con R41: ¿se quita? El anterior a él ya comprueba lo mismo en cualquier PC.
-- **Ventana** (prompt 32, fusionada): `rewall-ui.exe --window`, en Slint, con la lista de bloqueos, la
-  explicación de `rewall why --last`, silenciar y «Acerca de». Probada en Windows 10, sin OpenGL y en inglés.
-  **Sin probar**: contraste alto y 200 % reales (solo simulados) y un lector de pantalla. Para el
-  usuario: I95–I98 de `THREAT-MODEL.md`, con `(assumed)`.
-- **Apariencia** (prompt 32b, D31): página «Apariencia» con los siete fondos quietos y los temas Como
-  Windows, Claro, Oscuro y Modo hacker; Mica con «El de Windows»; ajustes por usuario que desinstalar quita.
-  Medido: CPU 0 en reposo y 89–103 MB con la ventana abierta. **Para que lo mire el usuario**: el aspecto
-  (capturas en `Escritorio\ReWALL-capturas`; delegó el visto bueno) e I99–I102 de `THREAT-MODEL.md`, con
-  `(assumed)`.
-- **Windows 10** (D33, 2026-12-24): ya no se prueba. Borrados VirtualBox, la máquina virtual, la ISO
-  (`C:\VMs`, 20 GB) y `scripts/vm/`. Los tests que allí fallaban dejan de ser algo pendiente.
-- **Para que lo mire el usuario** (prompt 33): el visto bueno del aspecto, con las capturas en
-  `Escritorio\ReWALL-capturas`.
-- **Auditoría completa de la fase 2, hecha** (prompts 34 y 34b): 46 hallazgos (1 alto, 7 medios, 38 bajos)
-  y 1 primitiva, **sin arreglar**. Resumen en `tests/reports/2026-12-24-auditoria-fase2.md`; detalle en
-  `%LOCALAPPDATA%\security-audit\ReWALL\2026-12-24-fase2\FINAL-REPORT.md`.
-- **Arreglos**: repartidos en prompts (34c). Hechos el 34d (scripts de administrador y carga de DLL, con el
-  alto), el 34e (identidad del programa bloqueado y vigilancia), el 34f (servicio y clientes del pipe), el 34g
-  (archivos, firma y registro), el 34h (WFP, named pipe y procesos), el 34i (`rewall` y lo que escribe en la
-  consola) y el 34j (la ventana y el dueño de un filtro); queda `prompts/34k`.
-  **Para el usuario**: el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin actualizar, e I103–I108
-  (y los cambios de I23, I42, I56, I63, I90, I96 e I100) de `THREAT-MODEL.md` por revisar.
-- **Siguiente paso**: `prompts/34k-arreglos-limites.md`.
+- **Fase**: la 1 (diagnóstico de solo lectura) se cerró el 2026-12-22 y la 2 (servicio y avisos), el
+  2026-12-25 (informe `tests/reports/2026-12-25-cierre-fase2.md`). **Siguiente**: planificar la 3 (reglas
+  propias), `prompts/36-plan-fase3.md`.
+- **Qué hay**: `rewall` (`why`, `status`, `log`, `service install`/`uninstall`), `rewall-service` (recibe
+  los descartes, los explica, historial, avisos y pipe) y `rewall-ui` (bandeja, avisos, ventana «Por qué»
+  y apariencia). Todavía no escribe filtros en WFP. En este PC ReWALL **no está instalado**.
+- **Tests**: `check.ps1` 966; de administrador, 83 y 130 de integración elevados, sin restos.
+- **Para que lo mire el usuario**:
+  - `THREAT-MODEL.md`: todo lo marcado con `(assumed)`;
+  - el aspecto (bandeja, avisos, ventana y fondos, D25 y D31): capturas en `Escritorio\ReWALL-capturas`;
+  - D27 y D28, decididas por Claude: una entrada del historial por programa y causa, y los bloqueos de
+    entrada no avisan;
+  - mientras otro programa de la misma cuenta invente miles de programas, uno sin firmar y fuera de Archivos
+    de programa puede quedarse sin aviso propio ("Servicio (fase 2)" en `PLANS.md`);
+  - el ejecutor instalado en `C:\ProgramData\ClaudeAdmin` sigue sin actualizar;
+  - el test `lang::tests::este_pc_tiene_windows_en_espanol` solo pasa en un Windows en español (R41): ¿se
+    quita? El anterior a él ya comprueba lo mismo en cualquier PC.
+- **Casos raros sin resolver**: el dueño de un filtro puede salir «NO instalado» sin haberlo comprobado
+  todo (una pista de la tabla sin comprobar no frena a otra; un simplewall portable cuyos filtros no
+  nombran su programa). Borrar siempre pedirá confirmación. Los límites que dejó la auditoría están en los
+  informes `fix-auditoria`.
+- **Antes de la fase 4**: el servicio es LocalSystem y no ve lo instalado solo para un usuario; hay que
+  resolverlo antes de ofrecer borrar nada.
+- **Sin probar**: lector de pantalla y contraste alto reales, escalas mayores del 100 %, «No molestar»,
+  reinicio del Explorador (solo con su mensaje), dos usuarios a la vez contra el servicio, que vuelva a
+  conectar si BFE se cae de verdad y, en este PC, el rechazo del pipe por la red.
+- **Pedido por el usuario y aún por hacer**: botón de actualizar (R45, D22; prompts 90 a 92, fase 5).
 
 ## Historial
+
+### 2026-12-25 — Prompt 35: cierre de la fase 2
+
+- **Fase 2 cerrada**. Los 46 hallazgos y la primitiva de la auditoría, arreglados y revisados; ninguna rama
+  sin fusionar.
+- CA7, CA10 y CA13 repetidos con ReWALL instalado: cumplidos (servicio 15,2 MB y bandeja 5,6 MB tras 30 min
+  en reposo). Informe `tests/reports/2026-12-25-cierre-fase2.md`.
+- Rama `proto/ui` borrada (último commit en `SKILLS.md`). Quedan 6,5 GB de compilación de los prototipos en
+  `prototypes\` (sin subir): se pueden borrar.
+- `check.ps1` (966) y los de administrador (83 y 130) en verde, sin restos. Sin cambios de código.
+- Prompt 35 borrado (también del historial). Siguiente: `prompts/36-plan-fase3.md`.
 
 ### 2026-12-25 — Prompt 34k: límites de memoria, tiempo y pila al leer y explicar
 
