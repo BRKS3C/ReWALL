@@ -116,8 +116,7 @@ fn plain_name(name: &str) -> io::Result<Vec<u16>> {
 }
 
 /// Cambia el nombre de un archivo abierto con `DELETE`, sin sacarlo de su carpeta y sustituyendo lo que hubiera.
-/// Con un nombre suelto y sin `RootDirectory` no se resuelve ninguna ruta. (`SetFileInformationByHandle` la
-/// completaría con la carpeta actual.)
+/// Con un nombre suelto y sin `RootDirectory` no se resuelve ninguna ruta.
 fn rename_in_place(file: &File, name: &[u16]) -> io::Result<()> {
     let bytes = name.len() * 2;
     let size = (offset_of!(FILE_RENAME_INFORMATION, FileName) + bytes)
