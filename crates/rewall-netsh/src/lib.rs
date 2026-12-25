@@ -713,6 +713,34 @@ mod tests {
         }
     }
 
+    /// Auditoría de la fase 2, `F-42800e870d`: `roxmltree` entra en cada elemento hijo por
+    /// recursión, así que un anidamiento muy hondo podría desbordar la pila. netsh anida como
+    /// mucho una docena de niveles.
+    #[test]
+    fn too_deep_nesting_is_rejected() {
+        let nested = |levels: usize| {
+            format!(
+                "<wfpstate>{}{}</wfpstate>",
+                "<a>".repeat(levels - 1),
+                "</a>".repeat(levels - 1)
+            )
+        };
+        let max = scan::MAX_DEPTH;
+        parse(&nested(max));
+        for levels in [max + 1, 100_000] {
+            let err = error(&nested(levels));
+            assert!(
+                matches!(err, NetshError::TooDeep { max: m, .. } if m == max),
+                "{err}"
+            );
+        }
+        // Los elementos vacíos y los comentarios no suben de nivel.
+        parse(&format!(
+            "<wfpstate>{}</wfpstate>",
+            "<a/><!--<b>-->".repeat(max * 2)
+        ));
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());

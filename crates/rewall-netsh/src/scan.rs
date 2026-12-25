@@ -33,6 +33,11 @@ pub(crate) const MAX_ATTRIBUTES: usize = 16;
 /// cabe cinco veces esa, son 446 veces los del fixture y la reserva no pasa de unos 64 MB.
 pub(crate) const MAX_EQUALS_SIGNS: usize = 1 << 20;
 
+/// Tope de niveles de elementos anidados, contando la raíz. netsh anida como mucho una docena;
+/// `roxmltree` recorre los hijos por recursión y sin tope propio, así que un anidamiento hondo
+/// podría desbordar la pila (auditoría de la fase 2, F-42800e870d).
+pub(crate) const MAX_DEPTH: usize = 64;
+
 /// Comprueba los topes sobre el texto del documento, ya recortado.
 pub(crate) fn check(xml: &str) -> Result<(), NetshError> {
     let bytes = xml.as_bytes();
@@ -57,6 +62,7 @@ fn scan(bytes: &[u8], max_nodes: u64) -> Result<u64, NetshError> {
     let too_many = || NetshError::TooManyNodes { max: MAX_NODES };
     let mut nodes: u64 = 1;
     let mut pos = 0;
+    let mut depth: usize = 0;
     while let Some(offset) = bytes[pos..].iter().position(|&b| b == b'<') {
         let start = pos + offset;
         // Texto desde la marca anterior.
@@ -85,8 +91,22 @@ fn scan(bytes: &[u8], max_nodes: u64) -> Result<u64, NetshError> {
                     max: MAX_ATTRIBUTES,
                 });
             }
+            let closing = rest.starts_with(b"</");
+            if closing {
+                depth = depth.saturating_sub(1);
+            } else if let Some(len) = tag.len
+                && !rest[..len].ends_with(b"/>")
+            {
+                depth += 1;
+                if depth > MAX_DEPTH {
+                    return Err(NetshError::TooDeep {
+                        line: line(),
+                        max: MAX_DEPTH,
+                    });
+                }
+            }
             // Un cierre (`</a>`) no crea ningún nodo.
-            (tag.len, !rest.starts_with(b"</"))
+            (tag.len, !closing)
         };
         if node {
             nodes += 1;
