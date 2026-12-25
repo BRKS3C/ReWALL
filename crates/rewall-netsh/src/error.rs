@@ -52,7 +52,7 @@ pub enum NetshError {
     /// Una clave (capa, subcapa, proveedor, campo o callout) de más de
     /// [`crate::reader::MAX_KEY_BYTES`] bytes: netsh escribe un GUID o el nombre de una constante.
     KeyTooLong {
-        line: usize,
+        line: u32,
         max: usize,
     },
 
