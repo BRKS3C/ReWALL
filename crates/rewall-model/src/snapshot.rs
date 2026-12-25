@@ -57,7 +57,14 @@ fn group<'a, T>(
     let mut map: HashMap<Key, Vec<usize>> = HashMap::new();
     for (i, item) in items.iter().enumerate() {
         if let Some(k) = key(item) {
-            map.entry(k.clone()).or_default().push(i);
+            // La clave se copia solo la primera vez: copiarla por cada elemento sería trabajo
+            // proporcional a elementos × longitud (auditoría de la fase 2, F-325e2a0e76).
+            match map.get_mut(k) {
+                Some(positions) => positions.push(i),
+                None => {
+                    map.insert(k.clone(), vec![i]);
+                }
+            }
         }
     }
     map

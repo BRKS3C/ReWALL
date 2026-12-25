@@ -664,6 +664,55 @@ mod tests {
         );
     }
 
+    /// Auditoría de la fase 2, `F-325e2a0e76`: la `providerKey` de una subcapa se hereda en cada
+    /// filtro que no trae la suya, y se copiaba una vez por cada uno: ninguna clave que se copie
+    /// puede ser enorme (la `subLayerKey` no se multiplica: cada filtro trae la suya).
+    #[test]
+    fn ninguna_clave_que_se_copia_puede_ser_enorme() {
+        let long = "x".repeat(reader::MAX_KEY_BYTES + 1);
+        let filter = filter_xml("<filterId>7</filterId>", "");
+        let good = sample(&filter);
+        let sublayer_provider = format!(
+            "<providerKey>{AMWALL_PROVIDER}</providerKey>\n\t\t\t<providerData/>\n\t\t\t<weight>"
+        );
+        assert_eq!(good.matches(&sublayer_provider).count(), 1);
+        let cases = [
+            good.replace(
+                &sublayer_provider,
+                &format!("<providerKey>{long}</providerKey><weight>"),
+            ),
+            good.replace(AMWALL_PROVIDER, &long),
+            sample(&filter.replace("{00000000-0000-0000-0000-000000000001}", &long)),
+            sample(&filter_xml(
+                "<filterId>7</filterId>",
+                &format!("<providerKey>{long}</providerKey>"),
+            )),
+            sample(&filter_xml(
+                "<filterId>7</filterId>",
+                &format!("<layerKey>{long}</layerKey>"),
+            )),
+            sample(&filter.replace(
+                "<action>",
+                &format!(
+                    "<filterCondition><item><fieldKey>{long}</fieldKey><matchType>FWP_MATCH_EQUAL\
+                     </matchType><conditionValue><type>FWP_UINT16</type><uint16>1</uint16>\
+                     </conditionValue></item></filterCondition><action>"
+                ),
+            )),
+            sample(&filter.replace(
+                "<type>FWP_ACTION_PERMIT</type><filterType/>",
+                &format!("<type>FWP_ACTION_CALLOUT_UNKNOWN</type><calloutKey>{long}</calloutKey>"),
+            )),
+        ];
+        for (i, xml) in cases.iter().enumerate() {
+            let err = parse_state_str(xml).map(|_| ()).unwrap_err();
+            assert!(
+                matches!(err, NetshError::KeyTooLong { .. }),
+                "caso {i}: {err}"
+            );
+        }
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());
