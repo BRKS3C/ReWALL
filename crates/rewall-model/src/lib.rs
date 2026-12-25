@@ -58,5 +58,5 @@ pub use probe_error::{
     ProbeError, ProbeReason, ProbeSubject, RegistryView, SignatureReason, UnreadableDrive,
     WindowsCode, WindowsError,
 };
-pub use snapshot::{SnapshotParts, WfpSnapshot};
+pub use snapshot::{MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, SnapshotParts, WfpSnapshot, cut_text};
 pub use wfp_reason::WfpReason;

@@ -57,6 +57,9 @@ const FIREWALL_SERVICE: &str = "mpssvc";
 /// no debe provocar un número de consultas sin límite.
 pub(crate) const MAX_OWN_PROGRAMS: usize = 8;
 
+/// Tope de caracteres de la ruta de un programa propio que se comprueba.
+const MAX_PROGRAM_PATH_CHARS: usize = 1024;
+
 /// Como mucho se citan estas entradas de "Programas instalados" que se parecen al dueño.
 pub(crate) const MAX_UNINSTALL_MATCHES: usize = 3;
 
@@ -669,6 +672,12 @@ fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> OwnPrograms {
         // archivo, y el dueño saldría "no instalado" (variante de X-e45e7450ad, prompt 14d).
         let path = path.to_ascii_lowercase();
         if matching_folder(&path, &name).is_none() && !exe_matches(&path, &name) {
+            continue;
+        }
+        // Una ruta así no la tiene ningún programa real, y se copiaría en cada subcapa del
+        // proveedor (auditoría de la fase 2, F-a3d869a183): se queda sin comprobar.
+        if path.chars().count() > MAX_PROGRAM_PATH_CHARS {
+            found.more = true;
             continue;
         }
         // Lleno el tope, el primer programa nuevo dice que hay más sin mirar: que falten los

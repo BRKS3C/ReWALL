@@ -6,6 +6,45 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::{Filter, Key, LayerInfo, Provider, SubLayer, work};
 
+/// Tope de caracteres de un nombre (filtro, subcapa, capa, proveedor y servicio). Los de las copias
+/// reales no pasan de 141. Los nombres se copian al explicar y al listar (una vez por subcapa o
+/// por excepción), así que uno enorme multiplicado agotaba la memoria (auditoría de la fase 2,
+/// F-a3d869a183, F-c6a9de500f y F-e8dfba54e0).
+pub const MAX_NAME_CHARS: usize = 512;
+/// Tope de caracteres de una descripción (las reales no pasan de 260).
+pub const MAX_DESCRIPTION_CHARS: usize = 1024;
+
+/// Recorta `text` a `max` caracteres y añade `…` si le sobraban. Recortar lo ya recortado no
+/// cambia nada.
+pub fn cut_text(text: &mut String, max: usize) {
+    if let Some((end, _)) = text.char_indices().nth(max) {
+        text.truncate(end);
+        text.push('…');
+    }
+}
+
+/// Recorta los nombres y descripciones de la foto (netsh y la API en vivo pasan por aquí).
+fn cut_names(parts: &mut SnapshotParts) {
+    let name = |t: &mut String| cut_text(t, MAX_NAME_CHARS);
+    let description = |t: &mut String| cut_text(t, MAX_DESCRIPTION_CHARS);
+    for p in &mut parts.providers {
+        name(&mut p.name);
+        description(&mut p.description);
+        p.service_name.as_mut().map(name);
+    }
+    for s in &mut parts.sublayers {
+        name(&mut s.name);
+        description(&mut s.description);
+    }
+    for l in &mut parts.layers {
+        name(&mut l.name);
+    }
+    for f in &mut parts.filters {
+        name(&mut f.name);
+        description(&mut f.description);
+    }
+}
+
 /// Lo que contiene una foto, sin índices. Es también su forma serializada.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotParts {
@@ -71,7 +110,8 @@ fn group<'a, T>(
 }
 
 impl From<SnapshotParts> for WfpSnapshot {
-    fn from(parts: SnapshotParts) -> Self {
+    fn from(mut parts: SnapshotParts) -> Self {
+        cut_names(&mut parts);
         let sublayer_by_key = index(&parts.sublayers, |s| s.key.clone());
         // Como `effective_provider`: el del filtro o, si no tiene, el de su subcapa.
         let filters_by_provider = group(&parts.filters, |f| {
@@ -429,5 +469,40 @@ mod tests {
         assert_eq!(back, snap);
         assert_eq!(back.filter_by_id(90255).unwrap().name, "filtro 90255");
         assert!(back.layer_by_id(48).is_some());
+    }
+
+    /// Auditoría de la fase 2 (`F-a3d869a183`, `F-c6a9de500f`, `F-e8dfba54e0`): los nombres y
+    /// descripciones se recortan, porque se copian al explicar y al listar.
+    #[test]
+    fn los_nombres_enormes_se_recortan() {
+        let mut parts = snapshot().into_parts();
+        let long = "ñ".repeat(100_000);
+        parts.providers[0].name = long.clone();
+        parts.providers[0].description = long.clone();
+        parts.providers[0].service_name = Some(long.clone());
+        parts.sublayers[0].name = long.clone();
+        parts.layers[0].name = long.clone();
+        parts.filters[0].name = long.clone();
+        parts.filters[0].description = long;
+        let snap = WfpSnapshot::new(parts);
+        let p = &snap.providers()[0];
+        let count = |s: &str| s.chars().count();
+        assert_eq!(count(&p.name), MAX_NAME_CHARS + 1);
+        assert!(p.name.ends_with('…'));
+        assert_eq!(count(&p.description), MAX_DESCRIPTION_CHARS + 1);
+        assert_eq!(
+            count(p.service_name.as_deref().unwrap()),
+            MAX_NAME_CHARS + 1
+        );
+        assert_eq!(count(&snap.sublayers()[0].name), MAX_NAME_CHARS + 1);
+        assert_eq!(count(&snap.parts().layers[0].name), MAX_NAME_CHARS + 1);
+        assert_eq!(count(&snap.filters()[0].name), MAX_NAME_CHARS + 1);
+        assert_eq!(
+            count(&snap.filters()[0].description),
+            MAX_DESCRIPTION_CHARS + 1
+        );
+        // Recortar lo ya recortado no cambia nada, y un nombre corto no se toca.
+        assert_eq!(WfpSnapshot::new(snap.parts().clone()), snap);
+        assert_eq!(snapshot().providers()[0].name, "amwall");
     }
 }

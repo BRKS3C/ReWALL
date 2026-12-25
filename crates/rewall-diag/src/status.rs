@@ -182,6 +182,18 @@ pub struct WeightTie {
     pub sublayers: Vec<String>,
 }
 
+/// El dueño sin sus pruebas: el nombre, la categoría y el estado.
+fn without_evidence(owner: &OwnerStatus) -> OwnerStatus {
+    OwnerStatus {
+        name: owner.name.clone(),
+        category: owner.category,
+        kind: owner.kind,
+        identified_by: owner.identified_by.clone(),
+        state: owner.state,
+        evidence: Vec::new(),
+    }
+}
+
 /// `true` si el dueño es otro programa que ya no está, o probablemente no.
 fn is_orphan(owner: &OwnerStatus) -> bool {
     owner.category == OwnerCategory::ThirdParty
@@ -285,10 +297,19 @@ pub fn status_report(
     for p in &providers {
         provider_index.entry(&p.key).or_insert(p);
     }
-    let mut sublayers: Vec<SubLayerStatus> = snapshot
+    // Las subcapas repetidas se quedan con la primera, como los proveedores.
+    let mut sublayer_keys: HashSet<&Key> = HashSet::new();
+    let unique_sublayers: Vec<&SubLayer> = snapshot
         .sublayers()
         .iter()
-        .map(|s| {
+        .filter(|s| sublayer_keys.insert(&s.key))
+        .collect();
+    // Solo las primeras MAX_CHECKED_OWNERS subcapas con proveedor copian las pruebas de su dueño:
+    // copiarlas en cada una gastaría memoria sin límite (auditoría de la fase 2, F-a3d869a183).
+    let mut inherited = 0usize;
+    let mut sublayers: Vec<SubLayerStatus> = unique_sublayers
+        .iter()
+        .map(|&s| {
             // El dueño de una subcapa con proveedor es el de su proveedor: ya está calculado.
             let owner = s
                 .provider_key
@@ -304,7 +325,14 @@ pub fn status_report(
                             assess_sublayer(snapshot, s, &unchecked)
                         }
                     },
-                    |p| p.owner.clone(),
+                    |p| {
+                        inherited += 1;
+                        if inherited <= MAX_CHECKED_OWNERS {
+                            p.owner.clone()
+                        } else {
+                            without_evidence(&p.owner)
+                        }
+                    },
                 );
             let windows = is_windows_sublayer(snapshot, s);
             SubLayerStatus {
@@ -328,7 +356,7 @@ pub fn status_report(
     });
 
     let mut by_weight: BTreeMap<u16, Vec<String>> = BTreeMap::new();
-    for s in snapshot.sublayers() {
+    for s in unique_sublayers {
         by_weight.entry(s.weight).or_default().push(s.name.clone());
     }
     let ties = by_weight

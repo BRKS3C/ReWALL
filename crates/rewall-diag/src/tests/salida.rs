@@ -588,3 +588,61 @@ fn los_blancos_que_no_son_espacios_no_empiezan_lineas() {
     }
     assert!(text.contains(&long_path), "la ruta se corta:\n{text}");
 }
+
+/// Auditoría de la fase 2, `F-a3d869a183`: el nombre y las pruebas del dueño se copiaban en
+/// cada subcapa, así que un nombre enorme con miles de subcapas agotaba la memoria.
+#[test]
+fn status_no_multiplica_nombres_ni_pruebas_por_subcapa() {
+    const SUBLAYERS: u128 = 600;
+    let long = format!("otrowall {}", "x".repeat(64 * 1024));
+    let path = format!(
+        r"\device\harddiskvolume2\{}\otrowall\otrowall.exe",
+        "a".repeat(100_000)
+    );
+    let mut sublayers: Vec<SubLayer> = (0..SUBLAYERS)
+        .map(|i| {
+            let key = Guid::from_u128(0x0a3d_0000_0000_4000_8000_0000_0000_0000 | i);
+            sublayer(key, &long, 5, Some(OTHER_PROVIDER))
+        })
+        .collect();
+    // La misma clave repetida (WFP no lo permite, una copia sí).
+    sublayers.extend((0..20).map(|_| {
+        let key = Guid::from_u128(0x0a3d_0000_0000_4000_8000_0000_0000_0000);
+        sublayer(key, &long, 5, Some(OTHER_PROVIDER))
+    }));
+    let mut block = filter(
+        1,
+        &long,
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    block.conditions = vec![app_id(&path)];
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "otrowall", None)],
+        sublayers,
+        vec![block],
+    );
+    let report = status_report(&snap, &FakeProbe::default(), StateSource::Live);
+
+    assert_eq!(report.sublayers.len() as u128, SUBLAYERS + 1);
+    let chars = |text: &str| text.chars().count();
+    for s in &report.sublayers {
+        assert!(chars(&s.name) <= 513, "{} caracteres", chars(&s.name));
+        for e in &s.owner.evidence {
+            if let Evidence::Program { nt_path, .. } = e {
+                assert!(chars(nt_path) <= 1024, "{} caracteres", chars(nt_path));
+            }
+        }
+    }
+    let with_evidence = report
+        .sublayers
+        .iter()
+        .filter(|s| !s.windows && !s.owner.evidence.is_empty())
+        .count();
+    assert!(with_evidence <= 256, "{with_evidence} subcapas con pruebas");
+    for tie in &report.ties {
+        assert!(tie.sublayers.len() as u128 <= SUBLAYERS);
+        assert!(tie.sublayers.iter().all(|name| chars(name) <= 513));
+    }
+}
