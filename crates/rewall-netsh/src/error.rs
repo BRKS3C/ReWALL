@@ -49,6 +49,13 @@ pub enum NetshError {
         max: usize,
     },
 
+    /// Una clave (capa, subcapa, proveedor, campo o callout) de más de
+    /// [`crate::reader::MAX_KEY_BYTES`] bytes: netsh escribe un GUID o el nombre de una constante.
+    KeyTooLong {
+        line: usize,
+        max: usize,
+    },
+
     /// `netsh wfp` escribe UTF-8 (con o sin BOM); cualquier otra cosa se rechaza.
     NotUtf8 {
         offset: usize,
@@ -131,6 +138,13 @@ impl NetshError {
                  se lee",
                 "the XML has more than {max} “=” signs, many more than netsh wfp writes: it is not \
                  read"
+            ),
+            Self::KeyTooLong { line, max } => tr!(
+                lang,
+                "línea {line}: una clave tiene más de {max} bytes, y netsh wfp escribe un GUID o \
+                 el nombre de una constante: se rechaza",
+                "line {line}: a key is longer than {max} bytes, and netsh wfp writes a GUID or the \
+                 name of a constant: it is rejected"
             ),
             Self::NotUtf8 { offset } => tr!(
                 lang,

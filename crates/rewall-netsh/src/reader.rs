@@ -35,6 +35,11 @@ use crate::{NetshError, Place};
 /// Nombre de la raíz de `netsh wfp show state`.
 const ROOT: &str = "wfpstate";
 
+/// Tope de bytes de una clave. netsh escribe un GUID (38) o el nombre de una constante (49 el más
+/// largo de las copias medidas); una clave enorme se copiaría una vez por cada filtro (auditoría de
+/// la fase 2, F-6791715b70 y F-325e2a0e76).
+pub(crate) const MAX_KEY_BYTES: usize = 256;
+
 pub(crate) fn read_document(xml: &str) -> Result<WfpSnapshot, NetshError> {
     // Antes de construir el árbol: lo que pasa de los topes ni se empieza a leer.
     scan::check(xml)?;
@@ -133,7 +138,7 @@ fn read_layer_item(item: Node<'_, '_>, parts: &mut SnapshotParts) -> Result<(), 
     };
     let id_text = required_text(layer, "layerId", &ctx)?;
     let layer_id = parse_uint_as(id_text).ok_or_else(|| invalid(&ctx, "layerId", id_text, 16))?;
-    let key = Key::parse(key_text);
+    let key = read_key(layer, key_text)?;
     let (name, _) = display_data(layer);
     parts.layers.push(LayerInfo {
         key: key.clone(),
@@ -165,7 +170,10 @@ fn read_filter(item: Node<'_, '_>, layer_key: &Key) -> Result<Filter, NetshError
 
     let key = Key::parse(required_text(item, "filterKey", ctx)?);
     let (name, description) = display_data(item);
-    let layer_key = optional_text(item, "layerKey").map_or_else(|| layer_key.clone(), Key::parse);
+    let layer_key = match optional_text(item, "layerKey") {
+        Some(text) => read_key(item, text)?,
+        None => layer_key.clone(),
+    };
     let sublayer_key = Key::parse(required_text(item, "subLayerKey", ctx)?);
     let weight = read_weight(required(item, "weight", ctx)?, ctx)?;
     let effective_weight = read_effective_weight(required(item, "effectiveWeight", ctx)?, ctx)?;
@@ -191,6 +199,17 @@ fn read_filter(item: Node<'_, '_>, layer_key: &Key) -> Result<Filter, NetshError
         action,
         conditions,
     })
+}
+
+/// La clave `text`, leída de `node`. Una de más de [`MAX_KEY_BYTES`] se rechaza antes de copiarla.
+fn read_key(node: Node<'_, '_>, text: &str) -> Result<Key, NetshError> {
+    if text.len() > MAX_KEY_BYTES {
+        return Err(NetshError::KeyTooLong {
+            line: line(node),
+            max: MAX_KEY_BYTES,
+        });
+    }
+    Ok(Key::parse(text))
 }
 
 /// `<weight>`: `FWP_EMPTY` (lo calcula BFE), `FWP_UINT8` (rango) o `FWP_UINT64` (exacto).

@@ -641,6 +641,29 @@ mod tests {
         parse(&format!("<wfpstate>{}</wfpstate>", "=".repeat(max)));
     }
 
+    /// Auditoría de la fase 2, `F-6791715b70`: cada filtro sin `layerKey` copiaba entera la
+    /// clave de su capa, así que una clave enorme multiplicada por muchos filtros agotaba la
+    /// memoria. netsh escribe un GUID o el nombre de una constante.
+    #[test]
+    fn una_clave_de_capa_enorme_se_rechaza() {
+        let filters: String = (1..=50)
+            .map(|i| filter_xml(&format!("<filterId>{i}</filterId>"), ""))
+            .collect();
+        let xml = |key: String| {
+            sample(&filters).replace(
+                "<layerKey>FWPM_LAYER_ALE_AUTH_CONNECT_V4</layerKey>",
+                &format!("<layerKey>{key}</layerKey>"),
+            )
+        };
+        let max = reader::MAX_KEY_BYTES;
+        parse(&xml("x".repeat(max)));
+        let err = parse_state_str(&xml("x".repeat(max + 1))).unwrap_err();
+        assert!(
+            matches!(err, NetshError::KeyTooLong { max: m, .. } if m == max),
+            "{err}"
+        );
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());
