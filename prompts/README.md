@@ -3,7 +3,7 @@
 Cada prompt es una tarea que cabe en una sesión y funciona justo después de un `/clear`. Las
 reglas están en `CLAUDE.md`, en "Prompts por partes".
 
-**Siguiente**: [`35-cierre-fase2.md`](35-cierre-fase2.md).
+**Siguiente**: [`36-plan-fase3.md`](36-plan-fase3.md).
 
 **Cómo usarlos**: abre Claude Code en esta carpeta y escribe *"Haz prompts/NN-nombre.md"*
 con el de la línea **Siguiente**, que es siempre el primero de la tabla. Van en orden: cada
@@ -17,13 +17,13 @@ esperar a nada: tampoco a que se fusione su rama ni a que acabe el prompt que lo
 
 | # | Prompt | Estado |
 | --- | --- | --- |
-| 35 | [Cierre de la fase 2](35-cierre-fase2.md) | pendiente |
+| 36 | [Plan de la fase 3 (reglas propias)](36-plan-fase3.md) | pendiente |
 | 90 | [Botón de actualizar (1/3): diseño y decisiones (D22)](90-actualizar-diseno.md) | pendiente, fase 5 |
 | 91 | [Botón de actualizar (2/3): buscar, descargar y verificar](91-actualizar-comprobar.md) | pendiente, fase 5 |
 | 92 | [Botón de actualizar (3/3): instalar y botón en la ventana](92-actualizar-instalar.md) | pendiente, fase 5 |
 
 Los prompts **90 a 92 son de la fase 5** y no tocan todavía: antes van los de las fases 3 y 4, que se
-crean al planificar cada una (con números del 36 en adelante) y se ponen por delante de ellos.
+crean al planificar cada una (con números del 37 en adelante) y se ponen por delante de ellos.
 
 `especificacion.md` **no es un prompt**: es la especificación de partida que leen los
 prompts, cada uno solo en las secciones que necesita.
