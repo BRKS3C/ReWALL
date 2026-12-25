@@ -1568,7 +1568,11 @@ dueño sigue instalado necesita heurísticas cuando el proveedor no tiene servic
 
 ## Interfaz: Slint y bandeja
 
-Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`; se borra en el prompt 35).
+Aprendido con los prototipos de la rama `proto/ui` (`prototypes/ui/`). La rama se borró al cerrar la
+fase 2 (prompt 35); su último commit es `8e6264dc9c99646694563a5fba7e3d85cbee59bf`. Las rutas
+`prototypes/ui/…` de las recetas de este archivo son de ese commit. Un `git gc --prune=now` lo quita de
+este PC; GitHub lo sirve hasta su limpieza interna: `git fetch origin <commit>` y
+`git show <commit>:prototypes/ui/<ruta>`.
 
 ### Slint: ventana, Mica y compilación
 - **Cuándo**: la ventana de ReWALL (D1; prompts 32, 32b y 92).
