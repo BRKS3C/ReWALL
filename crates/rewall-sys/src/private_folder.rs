@@ -38,7 +38,7 @@ const ACCESS: FILE_ACCESS_RIGHTS =
     FILE_ACCESS_RIGHTS(FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0 | READ_CONTROL.0);
 
 /// Sin `FILE_SHARE_DELETE`: ni se borra ni cambia de nombre mientras está abierta.
-const SHARE: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0);
+pub(crate) const SHARE: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0);
 
 /// Su ACL, en SDDL, sin decir si hereda: control total para SYSTEM y Administradores, también en lo de
 /// dentro, y nada para los demás.
@@ -112,7 +112,7 @@ fn is_expected(dacl: &str, entries: &str) -> bool {
 }
 
 /// La carpeta que contiene `path`, y su nombre.
-fn split(path: &Path) -> Result<(LocalPath, Vec<u16>), FolderProblem> {
+pub(crate) fn split(path: &Path) -> Result<(LocalPath, Vec<u16>), FolderProblem> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(ProbeReason::BadPathElement.into());
     };
@@ -276,7 +276,7 @@ impl HeldFolder {
 }
 
 /// El error de Windows, con su número.
-fn io_error(error: OpenError) -> io::Error {
+pub(crate) fn io_error(error: OpenError) -> io::Error {
     let code = match error {
         OpenError::Win32(code) => code,
         OpenError::InUse => ERROR_SHARING_VIOLATION,

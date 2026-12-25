@@ -75,7 +75,7 @@ pub fn open_after_linking(folder: &Path, name: &str, link: Link<'_>) -> Result<(
 /// Pone el punto de reanálisis sobre una carpeta vacía que ya existe: basta con escribir sus
 /// atributos, así que tenerla abierta no lo impide.
 #[allow(clippy::expect_used, reason = "solo lo usan los tests")]
-fn link_in_place(folder: &Path, link: Link<'_>) {
+pub fn link_in_place(folder: &Path, link: Link<'_>) {
     if matches!(link, Link::Symlink(_)) {
         // Un administrador lo tiene, apagado. Si no lo tiene, falla al poner el enlace.
         enable_symlink_privilege();

@@ -46,7 +46,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::mem::offset_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 
 use rewall_model::{FileStamp, ProbeError, ProbeReason, ProbeSubject, UtcTime};
@@ -436,7 +436,7 @@ pub(crate) fn create_folder(
 }
 
 /// `NtCreateFile` sobre el elemento `name` de `parent`, sin seguir un enlace aunque lo sea.
-fn child(
+pub(crate) fn child(
     parent: &OwnedHandle,
     name: &[u16],
     access: FILE_ACCESS_RIGHTS,
@@ -618,7 +618,7 @@ impl OwnedHandle {
     }
 }
 
-impl std::os::windows::io::AsRawHandle for OwnedHandle {
+impl AsRawHandle for OwnedHandle {
     fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
         self.0.0
     }
@@ -822,13 +822,13 @@ fn directory_names(bytes: &[u8]) -> Vec<OsString> {
 }
 
 /// Marca para borrar al cerrarlo lo que se abrió, que no sea una carpeta con algo dentro.
-pub(crate) fn delete_on_close(handle: &OwnedHandle) -> Result<bool, OpenError> {
+pub(crate) fn delete_on_close(handle: &impl AsRawHandle) -> Result<bool, OpenError> {
     let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: el handle es válido mientras viva `handle` y se abrió con `DELETE`; `info` es nuestra y se pasa
     // su tamaño.
     unsafe {
         SetFileInformationByHandle(
-            handle.raw(),
+            HANDLE(handle.as_raw_handle()),
             FileDispositionInfo,
             std::ptr::from_ref(&info).cast(),
             u32::try_from(std::mem::size_of::<FILE_DISPOSITION_INFO>()).unwrap_or(0),

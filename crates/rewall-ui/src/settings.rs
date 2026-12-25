@@ -4,11 +4,11 @@
 //! lista fija, nunca una ruta, y lo que no se entienda se queda como viene de fábrica. Se lee sin seguir
 //! enlaces y sin tocar la red, con un tope de tamaño.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 
 use rewall_model::identity::{SETTINGS_FILE, SETTINGS_NEW_FILE};
+use rewall_sys::ProfileFolder;
 use serde::{Deserialize, Serialize};
 
 /// La versión del formato. Con una posterior no se adivina nada.
@@ -145,37 +145,30 @@ pub fn load(folder: &Path) -> Settings {
         .unwrap_or_default()
 }
 
-/// Guarda los ajustes en `folder`, que se crea si falta. Entero o nada.
+/// Guarda los ajustes en `folder`, que se crea si falta. Entero o nada. No sigue ningún enlace, tampoco uno
+/// puesto mientras se guarda: la ventana puede estar elevada y la carpeta es de cualquier programa de la cuenta.
 pub fn save(folder: &Path, settings: Settings) -> io::Result<()> {
-    // Una carpeta que es un enlace (también una junction) llevaría a escribir en otro sitio.
-    match fs::symlink_metadata(folder) {
-        Ok(data) if data.is_dir() && !data.file_type().is_symlink() => {}
-        Ok(_) => return Err(io::ErrorKind::InvalidInput.into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(folder)?,
-        Err(error) => return Err(error),
-    }
-    let new = folder.join(SETTINGS_NEW_FILE);
-    // Borra el propio archivo, aunque fuera un enlace, no aquello a lo que lleve.
-    match fs::remove_file(&new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let write = || {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&new)?;
-        file.write_all(render(settings).as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&new, folder.join(SETTINGS_FILE))
-    };
-    write().inspect_err(|_| {
-        let _ = fs::remove_file(&new);
-    })
+    save_after(folder, settings, || {})
+}
+
+/// `opened` es solo para los tests: se llama con la carpeta ya abierta, antes de escribir en ella.
+fn save_after(folder: &Path, settings: Settings, opened: impl FnOnce()) -> io::Result<()> {
+    let folder = ProfileFolder::open_or_create(folder)?;
+    opened();
+    folder.replace_file(
+        SETTINGS_FILE,
+        SETTINGS_NEW_FILE,
+        render(settings).as_bytes(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
+
+    use rewall_sys::test_support::{Link, link_in_place};
 
     use super::*;
 
@@ -350,6 +343,64 @@ mod tests {
             render(CHOSEN).into_bytes(),
             "no se toca"
         );
+        fs::remove_dir(temp.folder()).unwrap();
+    }
+
+    #[test]
+    fn un_enlace_en_una_carpeta_de_arriba_tampoco_se_sigue() {
+        let temp = Temp::new("enlace-arriba");
+        let elsewhere = temp.0.join("otro").join("ReWALL");
+        fs::create_dir_all(&elsewhere).unwrap();
+        junction(&temp.0.join("arriba"), &temp.0.join("otro"));
+        assert!(save(&temp.0.join("arriba").join("ReWALL"), CHOSEN).is_err());
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0, "no se toca");
+        fs::remove_dir(temp.0.join("arriba")).unwrap();
+    }
+
+    /// Una carpeta ajena con archivos que se llaman como los nuestros, y la comprobación de que siguen igual.
+    fn foreign(temp: &Temp) -> (PathBuf, impl Fn() + use<>) {
+        let elsewhere = temp.0.join("ajena");
+        fs::create_dir(&elsewhere).unwrap();
+        for name in [SETTINGS_FILE, SETTINGS_NEW_FILE] {
+            fs::write(elsewhere.join(name), "ajeno").unwrap();
+        }
+        let at = elsewhere.clone();
+        (elsewhere, move || {
+            for name in [SETTINGS_FILE, SETTINGS_NEW_FILE] {
+                assert_eq!(
+                    fs::read(at.join(name)).ok().as_deref(),
+                    Some(&b"ajeno"[..]),
+                    "{name}: no se toca"
+                );
+            }
+        })
+    }
+
+    #[test]
+    fn si_la_carpeta_se_cambia_por_un_enlace_a_media_escritura_no_se_toca_fuera() {
+        let temp = Temp::new("cambiada");
+        temp.write(render(CHOSEN).as_bytes());
+        let (elsewhere, untouched) = foreign(&temp);
+        let _ = save_after(&temp.folder(), Settings::default(), || {
+            // Con la carpeta abierta como se debe, ni se deja cambiar de nombre.
+            if fs::rename(temp.folder(), temp.0.join("apartada")).is_ok() {
+                junction(&temp.folder(), &elsewhere);
+            }
+        });
+        untouched();
+        let _ = fs::remove_dir(temp.folder());
+    }
+
+    #[test]
+    fn si_la_carpeta_vacia_se_convierte_en_enlace_a_media_escritura_no_se_toca_fuera() {
+        let temp = Temp::new("convertida");
+        fs::create_dir(temp.folder()).unwrap();
+        let (elsewhere, untouched) = foreign(&temp);
+        let saved = save_after(&temp.folder(), CHOSEN, || {
+            link_in_place(&temp.folder(), Link::Junction(&elsewhere));
+        });
+        untouched();
+        assert!(saved.is_err(), "no se ha podido guardar, y se dice");
         fs::remove_dir(temp.folder()).unwrap();
     }
 
