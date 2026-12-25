@@ -20,6 +20,8 @@ pub fn cut_text(text: &mut String, max: usize) {
     if let Some((end, _)) = text.char_indices().nth(max) {
         text.truncate(end);
         text.push('…');
+        // Lo recortado no se queda ocupando memoria.
+        text.shrink_to_fit();
     }
 }
 

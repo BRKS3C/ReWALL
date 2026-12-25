@@ -677,3 +677,40 @@ fn status_convierte_cada_nombre_una_sola_vez_al_ordenar() {
     assert!(used <= budget, "{used} pasos");
     assert_eq!(report.sublayers.len() as u128, MANY + 1);
 }
+
+/// Revisión del cambio (`F-a3d869a183`): recortar lo que se guarda no quita ninguna comprobación.
+/// Un programa propio con una ruta larga pero válida que existe sigue contando como presente.
+#[test]
+fn un_programa_de_ruta_larga_que_existe_sigue_contando() {
+    let folder = "a".repeat(2000);
+    let nt = format!(r"\device\harddiskvolume2\{folder}\otrowall\otrowall.exe");
+    let dos: &'static str =
+        Box::leak(format!(r"C:\{folder}\otrowall\otrowall.exe").into_boxed_str());
+    let mut block = filter(
+        600,
+        "b",
+        ActionType::Block,
+        OTHER_SUBLAYER,
+        Some(OTHER_PROVIDER),
+    );
+    block.conditions = vec![app_id(&nt)];
+    let snap = snapshot(
+        vec![provider(OTHER_PROVIDER, "otrowall", None)],
+        vec![sublayer(OTHER_SUBLAYER, "s", 5, Some(OTHER_PROVIDER))],
+        vec![block],
+    );
+    let report = status_report(&snap, &FakeProbe::with_files(&[dos]), StateSource::Live);
+    let owner = &report
+        .providers
+        .iter()
+        .find(|p| p.key == Key::Guid(OTHER_PROVIDER))
+        .expect("está")
+        .owner;
+    assert_eq!(owner.state, InstallState::Installed, "{:?}", owner.state);
+    for e in &owner.evidence {
+        if let Evidence::Program { nt_path, path, .. } = e {
+            assert!(nt_path.chars().count() <= 1024);
+            assert!(path.as_ref().is_none_or(|p| p.chars().count() <= 1024));
+        }
+    }
+}

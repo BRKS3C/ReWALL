@@ -35,6 +35,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use rewall_model::cut_text;
 use rewall_model::{
     Filter, Key, KnownFolder, Provider, ServiceState, SubLayer, SystemProbe, UninstallEntry,
     WfpSnapshot, known_name, wellknown as wk,
@@ -58,8 +59,13 @@ const FIREWALL_SERVICE: &str = "mpssvc";
 /// no debe provocar un número de consultas sin límite.
 pub(crate) const MAX_OWN_PROGRAMS: usize = 8;
 
-/// Tope de caracteres de la ruta de un programa propio que se comprueba.
-const MAX_PROGRAM_PATH_CHARS: usize = 1024;
+/// La ruta NT más larga que admite Windows.
+const MAX_NT_PATH_CHARS: usize = 32_767;
+
+/// Tope de caracteres de las rutas que se guardan en una prueba: se copian en cada subcapa del
+/// proveedor (auditoría de la fase 2, F-a3d869a183). Recortar no quita la comprobación, que usa la
+/// ruta entera.
+const MAX_EVIDENCE_PATH_CHARS: usize = 1024;
 
 /// Como mucho se citan estas entradas de "Programas instalados" que se parecen al dueño.
 pub(crate) const MAX_UNINSTALL_MATCHES: usize = 3;
@@ -675,9 +681,8 @@ fn own_programs(snapshot: &WfpSnapshot, provider: &Provider) -> OwnPrograms {
         if matching_folder(&path, &name).is_none() && !exe_matches(&path, &name) {
             continue;
         }
-        // Una ruta así no la tiene ningún programa real, y se copiaría en cada subcapa del
-        // proveedor (auditoría de la fase 2, F-a3d869a183): se queda sin comprobar.
-        if path.chars().count() > MAX_PROGRAM_PATH_CHARS {
+        // Windows no admite una ruta más larga: no hay programa que comprobar.
+        if path.chars().count() > MAX_NT_PATH_CHARS {
             found.more = true;
             continue;
         }
@@ -745,14 +750,19 @@ fn check_program(nt_path: &str, provider_name: &str, probe: &dyn SystemProbe) ->
             folder = Some(dir.to_string_lossy().into_owned());
         }
     }
+    // Con el `…` que añade el recorte, 1024.
+    let short = |mut text: String| {
+        cut_text(&mut text, MAX_EVIDENCE_PATH_CHARS - 1);
+        text
+    };
     Evidence::Program {
-        nt_path: nt_path.to_owned(),
+        nt_path: short(nt_path.to_owned()),
         path: dos
             .as_deref()
             .map(Path::to_string_lossy)
-            .map(|p| p.into_owned()),
+            .map(|p| short(p.into_owned())),
         exists,
-        folder,
+        folder: folder.map(short),
         folder_exists,
         error,
     }
