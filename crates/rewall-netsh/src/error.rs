@@ -49,6 +49,12 @@ pub enum NetshError {
         max: usize,
     },
 
+    /// Más tramos CDATA que [`crate::scan::MAX_CDATA_SECTIONS`]: netsh no escribe ninguno, y a
+    /// roxmltree juntar muchos seguidos le cuesta un tiempo cuadrático.
+    TooManyCdataSections {
+        max: usize,
+    },
+
     /// Más niveles de elementos anidados que [`crate::scan::MAX_DEPTH`]: `roxmltree` recorre los
     /// hijos por recursión, y netsh anida muchos menos.
     TooDeep {
@@ -145,6 +151,13 @@ impl NetshError {
                  se lee",
                 "the XML has more than {max} “=” signs, many more than netsh wfp writes: it is not \
                  read"
+            ),
+            Self::TooManyCdataSections { max } => tr!(
+                lang,
+                "el XML tiene más de {max} tramos CDATA, y netsh wfp no escribe ninguno: se \
+                 rechaza",
+                "the XML has more than {max} CDATA sections, and netsh wfp writes none: it is \
+                 rejected"
             ),
             Self::TooDeep { line, max } => tr!(
                 lang,

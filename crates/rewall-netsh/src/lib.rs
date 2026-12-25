@@ -741,6 +741,21 @@ mod tests {
         ));
     }
 
+    /// Auditoría de la fase 2, `F-8325c7f489`: `roxmltree` junta los tramos CDATA contiguos en
+    /// un solo texto, copiando cada vez lo acumulado (coste cuadrático), y netsh no escribe
+    /// ninguno.
+    #[test]
+    fn too_many_cdata_sections_are_rejected() {
+        let document = |n: usize| format!("<wfpstate>x{}</wfpstate>", "<![CDATA[y]]>".repeat(n));
+        let max = scan::MAX_CDATA_SECTIONS;
+        parse(&document(max));
+        let err = error(&document(max + 1));
+        assert!(
+            matches!(err, NetshError::TooManyCdataSections { max: m } if m == max),
+            "{err}"
+        );
+    }
+
     #[test]
     fn size_limit_and_io_errors() {
         assert!(check_size(MAX_STATE_BYTES).is_ok());
